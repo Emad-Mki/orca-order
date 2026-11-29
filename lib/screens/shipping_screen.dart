@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../app_config.dart';
 import '../services/api_service.dart';
+import '../utils/entity_ids.dart';
 import '../services/shipment_draft_store.dart';
 import '../utils/permissions.dart';
 import '../utils/shipment_summary.dart';
@@ -239,7 +240,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
         ) ??
         DateTime.now();
     final clientRequestId = draft?['client_request_id']?.toString() ??
-        'shipment-${_api.currentUser?['user_id'] ?? 'user'}-${DateTime.now().microsecondsSinceEpoch}';
+        ClientRequestId.create();
     final formKey = GlobalKey<FormState>();
     var saving = false;
     String? formError;

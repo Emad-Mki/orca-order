@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'dart:math';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../models/order_offer.dart';
@@ -9,6 +8,7 @@ import '../providers/products_provider.dart';
 import '../providers/orders_provider.dart';
 import '../providers/customer_provider.dart';
 import '../services/api_service.dart';
+import '../utils/entity_ids.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/smart_product_search.dart';
@@ -1496,8 +1496,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
       if (!await _refreshOffersForSubmission(pending: hadPendingSubmission)) {
         return;
       }
-      _clientRequestId ??= 'REQ-${DateTime.now().microsecondsSinceEpoch}-'
-          '${Random.secure().nextInt(0x7fffffff)}';
+      _clientRequestId ??= ClientRequestId.create();
       if (!await _saveToDraft(immediate: true)) {
         if (!hadPendingSubmission) _clientRequestId = null;
         throw Exception('تعذر حفظ المسودة قبل إرسال الطلب');

@@ -21,10 +21,13 @@ function createServer() {
       'created_at',
     ]],
     App_Settings: [['key', 'value', 'updated_at', 'updated_by']],
+    Counters: [[
+      'prefix', 'series', 'year', 'last_number', 'updated_at',
+    ]],
     Support_Tickets: [[
       'ticket_id', 'user_id', 'username', 'created_at', 'type', 'description',
       'diagnostics_json', 'attachment_base64', 'status', 'response',
-      'updated_at', 'updated_by',
+      'updated_at', 'updated_by', 'client_request_id',
     ]],
     Customers: [[
       'customer_id', 'full_name', 'phone',
@@ -34,6 +37,9 @@ function createServer() {
   };
   const cacheValues = new Map();
   const revokedUsers = [];
+  const scriptProperties = {
+    getProperty: () => null,
+  };
   const context = vm.createContext({
     Date,
     JSON,
@@ -44,9 +50,13 @@ function createServer() {
     Number,
     Error,
     RegExp,
+    PropertiesService: {
+      getScriptProperties: () => scriptProperties,
+    },
     Utilities: {
       getUuid: () => 'uuid-12345678',
-      formatDate: () => '20261128',
+      formatDate: (_date, _zone, pattern) =>
+        pattern === 'yyyy' ? '2026' : '20261128',
       base64Decode: value => Array.from(Buffer.from(value, 'base64')),
     },
     CacheService: {
@@ -65,10 +75,41 @@ function createServer() {
   });
   vm.runInContext(source, context);
 
+  const getSheet = name => {
+    if (!tables[name]) return null;
+    return {
+      getLastRow: () => tables[name].length,
+      getLastColumn: () => (tables[name][0] || []).length,
+      getDataRange: () => ({ getValues: () => tables[name] }),
+      getRange(row, column, rowCount = 1, columnCount = 1) {
+        return {
+          getValues: () => Array.from({ length: rowCount }, (_, r) =>
+            Array.from({ length: columnCount }, (_, c) =>
+              tables[name][row - 1 + r]?.[column - 1 + c] ?? ''
+            )
+          ),
+          setValues: values => values.forEach((valueRow, r) => {
+            const targetRow = row - 1 + r;
+            while (tables[name].length <= targetRow) tables[name].push([]);
+            valueRow.forEach((value, c) => {
+              tables[name][targetRow][column - 1 + c] = value;
+            });
+          }),
+          setValue: value => {
+            while (tables[name].length < row) tables[name].push([]);
+            tables[name][row - 1][column - 1] = value;
+          },
+        };
+      },
+      appendRow: values => tables[name].push([...values]),
+    };
+  };
   context._ss = () => ({
-    getSheetByName: name => ({
-      getDataRange: () => ({ getValues: () => tables[name] || [] }),
-    }),
+    getSheetByName: getSheet,
+    insertSheet: name => {
+      tables[name] = [];
+      return getSheet(name);
+    },
   });
   context._all = name => {
     const [headers, ...rows] = tables[name] || [];
@@ -94,7 +135,6 @@ function createServer() {
     if (!headers) throw new Error(`Missing sheet ${name}`);
     tables[name].push(headers.map(header => values[header] ?? ''));
   };
-  context._ensureFeatureSheets_ = () => {};
   context._apiError = (code, message) => Object.assign(new Error(message), { code });
   context._normalizeRole = role => String(role || '').toLowerCase();
   context._digest = value => String(value);
@@ -120,8 +160,8 @@ test('ordinary accounts cannot change their full name through the API', () => {
   assert.equal(tables.Users[1][4], 'Old Name');
 });
 
-test('admin and accountant name changes are audited with old and new values', () => {
-  for (const role of ['admin', 'manager', 'accountant']) {
+test('only admin and accountant name changes are audited with old and new values', () => {
+  for (const role of ['admin', 'accountant']) {
     const { context, tables } = createServer();
     context._handleUpdateUser(
       { full_name: 'New Name' },
@@ -134,6 +174,15 @@ test('admin and accountant name changes are audited with old and new values', ()
     assert.match(audit[5], /Old Name/);
     assert.match(audit[5], /New Name/);
   }
+  const { context, tables } = createServer();
+  assert.throws(
+    () => context._handleUpdateUser(
+      { full_name: 'Branch Manager Name' },
+      { user_id: 'user-1', role: 'manager' },
+    ),
+    error => error.code === 'FORBIDDEN',
+  );
+  assert.equal(tables.Users[1][4], 'Old Name');
 });
 
 test('successful password changes sync the account name and revoke sessions', () => {
@@ -179,6 +228,7 @@ test('wrong current passwords are rate limited without recording secrets', () =>
 
 test('contact settings validate international numbers and are admin-only', () => {
   const { context, tables } = createServer();
+  assert.equal(typeof context._ensureFeatureSheets_, 'function');
   assert.throws(
     () => context._handleContactInfoUpdate_({
       settings: { contact_info: { phone: '963999999999' } },
@@ -207,9 +257,27 @@ test('contact settings validate international numbers and are admin-only', () =>
   assert.equal(tables.Audit_Log[1][2], 'UPDATE_PUBLIC_APP_SETTINGS');
 });
 
-test('support tickets are private to their owner and accept bounded images', () => {
+test('feature-sheet setup creates missing sheets and safely adds new columns', () => {
   const { context, tables } = createServer();
-  context._handleSupportTicketCreate_({
+  delete tables.App_Settings;
+  const legacyTicket = [
+    'legacy-ticket', 'user-1', 'user-one', '2026-01-01', 'bug', 'description',
+    '', '', 'open', '', '', '',
+  ];
+  tables.Support_Tickets[0].pop();
+  tables.Support_Tickets.push(legacyTicket);
+
+  context._ensureFeatureSheets_();
+
+  assert.deepEqual(tables.App_Settings[0], ['key', 'value', 'updated_at', 'updated_by']);
+  assert.equal(tables.Support_Tickets[0].at(-1), 'client_request_id');
+  assert.equal(tables.Support_Tickets[1][0], 'legacy-ticket');
+  assert.equal(tables.Support_Tickets[1].at(-1), '');
+});
+
+test('support tickets are private, retry-safe, and accept bounded images', () => {
+  const { context, tables } = createServer();
+  const body = {
     type: 'bug',
     description: 'The screen does not load',
     attach_diagnostics: true,
@@ -218,7 +286,13 @@ test('support tickets are private to their owner and accept bounded images', () 
       user_id: 'forged-id',
       password: 'must-not-be-saved',
     },
-  }, { user_id: 'user-1', username: 'user-one', role: 'customer' });
+  };
+  const user = { user_id: 'user-1', username: 'user-one', role: 'customer' };
+  const created = context._handleSupportTicketCreate_(body, user);
+  const retry = context._handleSupportTicketCreate_(body, user);
+  assert.equal(retry.ticket_id, created.ticket_id);
+  assert.equal(retry.duplicate, true);
+  assert.equal(tables.Support_Tickets.length, 2);
   assert.equal(tables.Support_Tickets[1][8], 'open');
   assert.match(tables.Support_Tickets[1][6], /"user_id":"user-1"/);
   assert.doesNotMatch(tables.Support_Tickets[1][6], /password|forged-id/);

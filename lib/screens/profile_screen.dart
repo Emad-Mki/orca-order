@@ -40,7 +40,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   bool get _canEditName => const {
         AppRole.admin,
-        AppRole.manager,
         AppRole.accountant,
       }.contains(
         PermissionHelper.fromString(_session['role']?.toString() ?? ''),

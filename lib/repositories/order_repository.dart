@@ -12,6 +12,7 @@ import '../app_config.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
 import '../services/database_service.dart';
+import '../utils/entity_ids.dart';
 import 'local_repository.dart';
 
 /// Identity of one authenticated session. [sessionIdentity] changes on login.
@@ -296,7 +297,7 @@ class OrderRepository {
 
       // توليد معرف فريد للطلب من جهة العميل لمنع التكرار في حال إعادة المحاولة
       final String clientRequestId = order.clientRequestId ??
-          'REQ-${DateTime.now().millisecondsSinceEpoch}-${_generateRandomString(6)}';
+          ClientRequestId.create();
 
       orderJson['action'] = 'create_order';
       orderJson['client_request_id'] = clientRequestId;
@@ -318,13 +319,6 @@ class OrderRepository {
       print('Error creating order: $e');
       rethrow;
     }
-  }
-
-  String _generateRandomString(int len) {
-    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    final rnd = DateTime.now().microsecondsSinceEpoch;
-    return List.generate(len, (index) => chars[(rnd + index) % chars.length])
-        .join();
   }
 
   /// تحديث حالة الطلب

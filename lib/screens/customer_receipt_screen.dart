@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../utils/entity_ids.dart';
 import '../utils/guarded_navigation.dart';
 
 class CustomerReceiptScreen extends StatefulWidget {
@@ -85,9 +86,7 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
   }
 
   String _newRequestId() {
-    final random = Random.secure();
-    return '${DateTime.now().microsecondsSinceEpoch}-'
-        '${List.generate(3, (_) => random.nextInt(1 << 32).toRadixString(16)).join()}';
+    return ClientRequestId.create();
   }
 
   Future<void> _loadCustomers() async {

@@ -11,9 +11,7 @@ function loadBackend(options = {}) {
     getProperty(name) {
       return Object.prototype.hasOwnProperty.call(this, name)
         ? this[name]
-        : name === 'SPREADSHEET_ID'
-          ? 'test-sheet'
-          : null;
+        : name === 'SPREADSHEET_ID' ? 'test-sheet' : null;
     },
     setProperty(name, value) {
       this[name] = value;
@@ -25,6 +23,9 @@ function loadBackend(options = {}) {
     },
   };
   const tables = {
+    Counters: [
+      ['prefix', 'series', 'year', 'last_number', 'updated_at'],
+    ],
     Sessions: [
       ['token', 'user_id', 'expires_at'],
       ['valid-token', 'user-1', new Date(Date.now() + 60_000).toISOString()],
@@ -63,6 +64,7 @@ function loadBackend(options = {}) {
       getUuid: () => 'request-id',
       formatDate: (date, timeZone, pattern) => {
         assert.equal(timeZone, 'UTC');
+        if (pattern === 'yyyy') return String(date.getUTCFullYear());
         assert.equal(pattern, 'yyMMdd');
         const year = String(date.getUTCFullYear()).slice(-2);
         const month = String(date.getUTCMonth() + 1).padStart(2, '0');
@@ -86,11 +88,34 @@ function loadBackend(options = {}) {
     },
     SpreadsheetApp: {
       openById: () => ({
-        getSheetByName: name => ({
-          getDataRange: () => ({
-            getValues: () => tables[name] || [],
-          }),
-        }),
+        getSheetByName(name) {
+          if (!tables[name]) return null;
+          return {
+            getLastRow: () => tables[name].length,
+            getLastColumn: () => (tables[name][0] || []).length,
+            getDataRange: () => ({ getValues: () => tables[name].map(row => [...row]) }),
+            getRange(row, column, rowCount = 1, columnCount = 1) {
+              return {
+                getValues() {
+                  return Array.from({ length: rowCount }, (_, r) =>
+                    Array.from({ length: columnCount }, (_, c) =>
+                      tables[name][row - 1 + r]?.[column - 1 + c] ?? ''
+                    )
+                  );
+                },
+                setValues(values) {
+                  values.forEach((valueRow, r) => {
+                    const targetRow = row - 1 + r;
+                    if (!tables[name][targetRow]) tables[name][targetRow] = [];
+                    valueRow.forEach((value, c) => {
+                      tables[name][targetRow][column - 1 + c] = value;
+                    });
+                  });
+                },
+              };
+            },
+          };
+        },
       }),
     },
     ContentService: {
@@ -108,6 +133,10 @@ function loadBackend(options = {}) {
     fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8'),
     context,
   );
+  context.H = vm.runInContext('H', context);
+  Object.keys(context.H).forEach(name => {
+    if (!tables[name]) tables[name] = [context.H[name]];
+  });
   return context;
 }
 
@@ -158,9 +187,12 @@ function invoiceTemplateFixture(role = 'admin') {
       getSheetByName: name => {
         if (name === 'Invoice_Template') return sheet;
         const source = original.getSheetByName(name);
-        return { getDataRange: () => ({
-          getValues: () => source.getDataRange().getValues().map(row => [...row]),
-        }) };
+        if (!source) return null;
+        return Object.assign({}, source, {
+          getDataRange: () => ({
+            getValues: () => source.getDataRange().getValues().map(row => [...row]),
+          }),
+        });
       },
     };
   };
@@ -1969,6 +2001,7 @@ test('order cancellation writes by actual sheet headers and is idempotent', () =
     }),
   });
   backend._getHeaders = () => headers;
+  backend.generateId = prefix => `${prefix}-A2600000001`;
   let reversals = 0;
   backend._reverseOrderInventoryForCancellation_ = () => reversals++;
   backend._add = () => {};

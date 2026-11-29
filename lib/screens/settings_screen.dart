@@ -28,6 +28,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _csvIdCtrl = TextEditingController();
+  final _idSequenceWidthCtrl = TextEditingController();
+  String _initialIdSequenceWidth = '';
   bool _loading = false;
   bool _savingTheme = false;
   bool _syncingNotifications = false;
@@ -44,11 +46,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final ScrollController _settingsScroll = ScrollController();
   bool get _guideControlsBusy =>
       _loading || _savingTheme || _syncingNotifications || _clearingCache;
+  bool get _hasPendingConfig =>
+      _csvIdCtrl.text.trim().isNotEmpty ||
+      (_idSequenceWidthCtrl.text.trim().isNotEmpty &&
+          _idSequenceWidthCtrl.text.trim() != _initialIdSequenceWidth);
 
   void _leaveForGuide(Object result) {
-    if (_csvIdCtrl.text.trim().isNotEmpty) {
+    if (_hasPendingConfig) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('احفظ معرف المزامنة أو امسحه قبل مغادرة الإعدادات.'),
+        content: Text('احفظ إعدادات النظام أو امسح التغييرات قبل المغادرة.'),
       ));
       return;
     }
@@ -83,6 +89,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _notificationDiagnostics = FcmService.instance.getDiagnostics();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          PermissionHelper.fromString(
+                (ApiService().currentUser ?? widget.session)['role']
+                        ?.toString() ??
+                    '',
+              ) ==
+              AppRole.admin) {
+        _loadIdNumberingConfig();
+      }
       if (mounted && _canManageImageIndex) {
         _refreshImageIndexStatus();
       }
@@ -94,6 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _imageIndexPollTimer?.cancel();
     _settingsScroll.dispose();
     _csvIdCtrl.dispose();
+    _idSequenceWidthCtrl.dispose();
     super.dispose();
   }
 
@@ -202,14 +218,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _updateConfig() async {
+    final idWidthText = _idSequenceWidthCtrl.text.trim();
+    final idWidth = idWidthText.isEmpty ? null : int.tryParse(idWidthText);
+    if (idWidthText.isNotEmpty &&
+        (idWidth == null || idWidth < 6 || idWidth > 12)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('عرض تسلسل المعرّفات يجب أن يكون بين 6 و12 خانة.'),
+      ));
+      return;
+    }
     setState(() => _loading = true);
     try {
       await ApiService().post({
         'action': 'updateConfig',
         SettingDefinitions.syncFileId.key: _csvIdCtrl.text.trim(),
+        if (idWidth != null) 'id_sequence_width': idWidth,
       });
       if (mounted) {
         _csvIdCtrl.clear();
+        _initialIdSequenceWidth = _idSequenceWidthCtrl.text.trim();
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('تم حفظ الإعدادات')));
       }
@@ -220,6 +247,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadIdNumberingConfig() async {
+    try {
+      final response = await ApiService().post({
+        'action': 'id_numbering_config_get',
+      });
+      if (!mounted) return;
+      final width = response['id_sequence_width']?.toString() ?? '8';
+      setState(() {
+        _idSequenceWidthCtrl.text = width;
+        _initialIdSequenceWidth = width;
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('تعذر تحميل إعداد ترقيم المعرّفات: $error'),
+        ));
+      }
     }
   }
 
@@ -475,7 +522,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (_loading || _savingTheme || _syncingNotifications || _clearingCache) {
       return;
     }
-    if (_csvIdCtrl.text.trim().isEmpty) {
+    if (!_hasPendingConfig) {
       popAfterGuard(context, allowPop: () => setState(() => _allowPop = true));
       return;
     }
@@ -628,7 +675,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           !_savingTheme &&
           !_syncingNotifications &&
           !_clearingCache &&
-          _csvIdCtrl.text.trim().isEmpty &&
+          !_hasPendingConfig &&
           MediaQuery.viewInsetsOf(context).bottom == 0,
       builder: (context, target) => PopScope(
         canPop: _allowPop,
@@ -719,7 +766,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: _guideControlsBusy
                           ? null
                           : () {
-                              if (_csvIdCtrl.text.trim().isNotEmpty) {
+                              if (_hasPendingConfig) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                       content: Text(
@@ -842,10 +889,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     TextField(
                       controller: _csvIdCtrl,
                       enabled: !_loading,
+                      onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(
                         labelText: 'معرف ملف CSV من Google Drive',
                         border: OutlineInputBorder(),
                         helperText: 'اتركه فارغاً للاحتفاظ بالمعرف الحالي',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _idSequenceWidthCtrl,
+                      enabled: !_loading,
+                      onChanged: (_) => setState(() {}),
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'خانات التسلسل للمعرّفات الجديدة',
+                        border: OutlineInputBorder(),
+                        helperText:
+                            'القيمة الافتراضية 8؛ لا يمكن تغييرها بعد إصدار أول معرّف.',
                       ),
                     ),
                     const SizedBox(height: 16),

@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/product.dart';
 import '../providers/products_provider.dart';
 import '../services/api_service.dart';
+import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
 import '../utils/guarded_navigation.dart';
 import '../widgets/product_image_widget.dart';
@@ -306,12 +306,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   }
 
   String _newRequestId() {
-    final random = Random.secure();
-    final suffix = List.generate(
-      4,
-      (_) => random.nextInt(1 << 32).toRadixString(16).padLeft(8, '0'),
-    ).join();
-    return '${DateTime.now().microsecondsSinceEpoch}-$suffix';
+    return ClientRequestId.create();
   }
 
   void _addProduct(Product product) {

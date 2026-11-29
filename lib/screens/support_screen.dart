@@ -9,6 +9,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../services/api_service.dart';
 import '../services/public_app_content.dart';
+import '../utils/entity_ids.dart';
 import '../utils/permissions.dart';
 import 'contact_screen.dart';
 
@@ -27,6 +28,7 @@ class _SupportScreenState extends State<SupportScreen> {
   String _ticketType = 'bug';
   bool _includeDiagnostics = false;
   bool _sending = false;
+  String? _ticketRequestId;
   bool _loadingTickets = true;
   bool _loadingContent = true;
   String? _ticketError;
@@ -164,8 +166,10 @@ class _SupportScreenState extends State<SupportScreen> {
     }
     setState(() => _sending = true);
     try {
+      _ticketRequestId ??= ClientRequestId.create();
       final response = await ApiService().post({
         'action': 'support_ticket_create',
+        'client_request_id': _ticketRequestId,
         'type': _ticketType,
         'description': description,
         'attach_diagnostics': _includeDiagnostics,
@@ -176,6 +180,7 @@ class _SupportScreenState extends State<SupportScreen> {
       if (!mounted) return;
       _descriptionController.clear();
       setState(() {
+        _ticketRequestId = null;
         _attachment = null;
         _attachmentName = null;
         _includeDiagnostics = false;

@@ -9,6 +9,7 @@ import '../providers/products_provider.dart';
 import '../services/api_service.dart';
 import '../services/invoice_product_images.dart';
 import '../services/sales_invoice_store.dart';
+import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
 import '../widgets/product_image_widget.dart';
@@ -886,7 +887,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
     if (result == null || !mounted) return false;
 
     final requestId = pending?['request_id']?.toString() ??
-        'collect-$invoiceId-${DateTime.now().microsecondsSinceEpoch}';
+        ClientRequestId.create();
     final requestPayload = <String, dynamic>{
       'client_request_id': requestId,
       'invoice_id': invoiceId,
