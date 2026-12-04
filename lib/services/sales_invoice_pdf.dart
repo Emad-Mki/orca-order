@@ -11,7 +11,7 @@ import '../utils/shipment_summary.dart';
 
 /// Renders the invoice using the HTML template and Headless WebView for PDF generation.
 class SalesInvoicePdf {
-  static const templateVersion = 'orca-invoice-a4-v3';
+  static const templateVersion = 'orca-invoice-a4-v4';
 
   // Keep these constants for backward compatibility if referenced elsewhere.
   static const defaultColumns = [
@@ -89,13 +89,16 @@ class SalesInvoicePdf {
     final isDraft =
         isUnsynced || invoice['status']?.toString().toLowerCase() == 'draft';
 
-    final invoiceType = invoice['sync_uncertain'] == true
-        ? 'مسودة محلية - حالة الإرسال غير مؤكدة'
-        : isUnsynced
-            ? (invoice['kind'] == 'order_draft'
-                ? 'مسودة طلب غير متزامنة'
-                : 'مسودة غير متزامنة')
-            : (isDraft ? 'مسودة' : (isOrder ? 'كشف طلب' : 'فاتورة مبيعات'));
+    final isSalesReturn = invoice['kind'] == 'sales_return';
+    final invoiceType = isSalesReturn
+        ? 'إشعار دائن - فاتورة مرتجع'
+        : invoice['sync_uncertain'] == true
+            ? 'مسودة محلية - حالة الإرسال غير مؤكدة'
+            : isUnsynced
+                ? (invoice['kind'] == 'order_draft'
+                    ? 'مسودة طلب غير متزامنة'
+                    : 'مسودة غير متزامنة')
+                : (isDraft ? 'مسودة' : (isOrder ? 'كشف طلب' : 'فاتورة مبيعات'));
 
     final currency = (invoice['currency'] ?? r'$').toString();
     final itemsValue = invoice['items'];
@@ -165,9 +168,14 @@ class SalesInvoicePdf {
       'accounting_invoice_no':
           (invoice['accounting_invoice_no'] ?? '').toString().trim(),
       'invoice_date': (invoice['invoice_date'] ?? '').toString(),
+      'due_date': (invoice['due_date'] ?? '').toString(),
       'customer_name': (invoice['customer_name'] ?? '').toString(),
       'invoice_type': invoiceType,
       'invoice_statement': (invoice['notes'] ?? '').toString(),
+      'subtotal_label':
+          isSalesReturn ? 'إجمالي المرتجع الكلي:' : 'مجموع الفاتورة الكلي:',
+      'discount_label': isSalesReturn ? 'الحسم الموزع:' : 'قيمة الحسم:',
+      'net_total_label': isSalesReturn ? 'صافي المرتجع:' : 'صافي الفاتورة:',
       'shipment_summary': _shipmentSummary(invoice),
       'currency': currency,
       'payment_method': (invoice['payment_method'] ?? 'آجل').toString(),
@@ -246,9 +254,9 @@ class SalesInvoicePdf {
     final subtotal =
         _firstPresent([invoice['subtotal']]) ?? _sumLineTotals(items);
     final phone = _firstPresent([
-          invoice['buyer_phone'],
-          invoice['customer_phone'],
           invoice['phone'],
+          invoice['customer_phone'],
+          invoice['buyer_phone'],
         ]) ??
         '';
     return {

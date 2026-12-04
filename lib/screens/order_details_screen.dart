@@ -17,6 +17,7 @@ import '../services/warehouse_preparation_draft_store.dart';
 import '../utils/permissions.dart';
 import '../utils/order_edit_policy.dart';
 import '../utils/shipment_summary.dart';
+import '../utils/number_utils.dart';
 import 'widgets/order_items_list_view.dart';
 import 'widgets/order_actions_widget.dart';
 import 'widgets/order_shipping_widget.dart';
@@ -118,8 +119,108 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
+  Future<String?> _requestCreditOverrideReason() async {
+    final controller = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تجاوز حد الائتمان'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          minLines: 2,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            labelText: 'سبب التجاوز المعتمد',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('إلغاء'),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) => FilledButton(
+              onPressed: value.text.trim().length < 3
+                  ? null
+                  : () => Navigator.pop(context, value.text.trim()),
+              child: const Text('اعتماد الشحن'),
+            ),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return reason;
+  }
+
+  Future<String?> _requestReservationReleaseReason() async {
+    final controller = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('فك حجز الطلب'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: 'سبب فك الحجز (مطلوب)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إلغاء'),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => FilledButton(
+                onPressed: value.text.trim().length < 3
+                    ? null
+                    : () => Navigator.pop(context, value.text.trim()),
+                child: const Text('فك الحجز'),
+              ),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _releaseOrderReservation() async {
+    final reason = await _requestReservationReleaseReason();
+    if (reason == null || !mounted) return;
+    try {
+      await ApiService().post({
+        'action': 'order_reservation_release',
+        'order_id': widget.orderId,
+        'reason': reason,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم فك حجز الطلب وتسجيل السبب')),
+      );
+      await _fetchDetails();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر فك الحجز: $error')),
+      );
+    }
+  }
+
   Future<void> _updateStatus(String newStatus,
-      {String? reason, bool proxyForCustomer = false}) async {
+      {String? reason,
+      String? creditOverrideReason,
+      bool proxyForCustomer = false}) async {
     if (_provider == null) return;
     final order = _provider!.currentOrder;
     if (newStatus == 'approved' &&
@@ -150,6 +251,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final success = await _provider!.updateStatus(
       newStatus,
       reason: reason,
+      creditOverrideReason: creditOverrideReason,
       proxyForCustomer: proxyForCustomer,
     );
 
@@ -167,6 +269,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       await orders.syncAfterMutation(
           orderId: widget.orderId, status: newStatus);
     } else {
+      final role = PermissionHelper.fromString(_role ?? '');
+      if (newStatus == 'shipping' &&
+          creditOverrideReason == null &&
+          const {AppRole.admin, AppRole.manager, AppRole.accountant}
+              .contains(role) &&
+          (_provider!.errorMessage ?? '').contains('تجاوز حد الائتمان')) {
+        final overrideReason = await _requestCreditOverrideReason();
+        if (overrideReason != null && mounted) {
+          await _updateStatus(
+            newStatus,
+            creditOverrideReason: overrideReason,
+          );
+        }
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('فشل التحديث: ${_provider!.errorMessage}')),
       );
@@ -445,6 +562,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 const SizedBox(height: 8),
                                 TextField(
                                   controller: quantityControllers[index],
+                                  inputFormatters: const [
+                                    ThousandsSeparatorInputFormatter(),
+                                  ],
                                   onChanged: (_) => scheduleDraftSave(),
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
@@ -552,7 +672,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         draftTimer?.cancel();
                         final payload = <Map<String, dynamic>>[];
                         for (var index = 0; index < items.length; index++) {
-                          final quantity = double.tryParse(
+                          final quantity = tryParseFormattedNumber(
                             quantityControllers[index].text.trim(),
                           );
                           if (quantity == null || quantity < 0) {
@@ -861,37 +981,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ],
                         ),
                       ],
-                      if (order.note?.isNotEmpty == true) ...[
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surface,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .outlineVariant),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(Icons.note,
-                                  size: 16,
-                                  color: Theme.of(context).colorScheme.primary),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  order.note!,
-                                  style: const TextStyle(
-                                      fontStyle: FontStyle.italic,
-                                      fontSize: 13),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ]
+                      if (order.note?.trim().isNotEmpty == true ||
+                          (order.accountantNotes?.trim().isNotEmpty == true &&
+                              {
+                                AppRole.admin,
+                                AppRole.manager,
+                                AppRole.accountant,
+                                AppRole.customer,
+                                AppRole.warehouse,
+                              }.contains(userRole))) ...[
+                        const SizedBox(height: 12),
+                        _buildOrderNotes(order, userRole),
+                      ],
                     ],
                   ),
                 ),
@@ -899,6 +1000,28 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   child: ListView(
                     padding: const EdgeInsets.all(8),
                     children: [
+                      if (const {'admin', 'manager'}.contains(_role) &&
+                          const {
+                            'pending',
+                            'submitted',
+                            'processing',
+                            'customer_changed',
+                            'priced',
+                            'customer_confirmed',
+                          }.contains(order.status.toLowerCase()))
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: OutlinedButton.icon(
+                              onPressed: provider.isLoading
+                                  ? null
+                                  : _releaseOrderReservation,
+                              icon: const Icon(Icons.lock_open_outlined),
+                              label: const Text('فك حجز الكميات'),
+                            ),
+                          ),
+                        ),
                       if (provider.items.isEmpty)
                         const OrderEmptyStateWidget()
                       else
@@ -940,6 +1063,76 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
+  Widget _buildOrderNotes(Order order, AppRole userRole) {
+    final theme = Theme.of(context);
+    final notes = <({String title, String? text, IconData icon, Color color})>[
+      (
+        title: 'ملاحظة الطلب',
+        text: order.note,
+        icon: Icons.chat_bubble_outline,
+        color: theme.colorScheme.primary,
+      ),
+      if (const {
+        AppRole.admin,
+        AppRole.manager,
+        AppRole.accountant,
+        AppRole.customer,
+        AppRole.warehouse,
+      }.contains(userRole))
+        (
+          title: 'ملاحظة المحاسب',
+          text: order.accountantNotes,
+          icon: Icons.edit_note,
+          color: theme.colorScheme.tertiary,
+        ),
+    ].where((note) => note.text?.trim().isNotEmpty == true).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: notes
+          .map(
+            (note) => Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: note.color.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: note.color.withValues(alpha: 0.22)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(note.icon, size: 18, color: note.color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          note.title,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: note.color,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          note.text!.trim(),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
   Widget _buildOrderFinancialSummary(OrderDetailProvider provider) {
     final order = provider.currentOrder;
     if (order == null) return const SizedBox.shrink();
@@ -966,50 +1159,140 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       (item) => item.hasConfiguredUnitPrice || item.isUnavailable,
     );
 
+    final theme = Theme.of(context);
+    final grossTotal = hasPricing ? approvedTotal : initialTotal;
     return Card(
       margin: const EdgeInsets.only(top: 16, bottom: 80),
       elevation: 2,
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('الملخص المالي',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            const Divider(),
-            if (_canEditAccountingInvoiceNo)
+            Row(
+              children: [
+                Icon(Icons.receipt_long, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'ملخص الفاتورة',
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (order.preorderAccepted) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.inventory_2_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'طلب مسبق بسبب نقص المخزون؛ لم تُخصم الكمية غير المتاحة.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_canEditAccountingInvoiceNo) ...[
               _buildAccountingInvoiceNumber(order, provider),
-            if (_canEditAccountingInvoiceNo) const Divider(),
-            if (!hasPricing && hasHistoricalPrices)
-              _summaryRow('إجمالي الكميات المطلوبة:',
-                  '${initialTotal.toStringAsFixed(2)} ${order.currency}'),
-            if (!hasHistoricalPrices && provider.items.isNotEmpty)
+              const Divider(height: 24),
+            ],
+            if (hasHistoricalPrices)
+              _summaryRow(
+                hasPricing
+                    ? 'المجموع الكلي قبل الحسم'
+                    : 'المجموع التقديري للطلب',
+                '${grossTotal.toStringAsFixed(2)} ${order.currency}',
+              )
+            else if (provider.items.isNotEmpty)
               Text(
                 'لا تتوفر أسعار محفوظة لبعض البنود.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                style: TextStyle(color: theme.colorScheme.error),
               ),
-            if (hasPricing && hasHistoricalPrices)
-              _summaryRow('إجمالي الفاتورة المسعرة:',
-                  '${approvedTotal.toStringAsFixed(2)} ${order.currency}',
-                  color: Theme.of(context).colorScheme.primary),
-            if (discount > 0)
-              _summaryRow('$discountLabel:',
-                  '-${discount.toStringAsFixed(2)} ${order.currency}',
-                  color: Theme.of(context).colorScheme.error),
-            if (shipping > 0)
-              _summaryRow('تكلفة الشحن:',
-                  '+${shipping.toStringAsFixed(2)} ${order.currency}'),
-            const Divider(),
-            _summaryRow('صافي الفاتورة:',
-                '${finalAmount.toStringAsFixed(2)} ${order.currency}',
-                isBold: true, color: Theme.of(context).primaryColor),
-            if (order.previousBalance != null) ...[
-              const SizedBox(height: 8),
-              _summaryRow('رصيد الحساب السابق:',
-                  '${order.previousBalance!.toStringAsFixed(2)} ${order.currency}'),
-              _summaryRow('الرصيد النهائي المتوقع:',
-                  '${(order.previousBalance! + finalAmount).toStringAsFixed(2)} ${order.currency}',
-                  isBold: true, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(height: 6),
+            _summaryRow(
+              discountLabel,
+              '-${discount.toStringAsFixed(2)} ${order.currency}',
+              color: discount > 0 ? theme.colorScheme.error : null,
+            ),
+            if (shipping > 0) ...[
+              const SizedBox(height: 6),
+              _summaryRow(
+                'تكلفة الشحن',
+                '+${shipping.toStringAsFixed(2)} ${order.currency}',
+              ),
+            ],
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'الصافي النهائي',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.onPrimaryContainer,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${finalAmount.toStringAsFixed(2)} ${order.currency}',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (order.financialPostingStatus == 'pending')
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  'سيُرحّل المبلغ إلى حساب العميل عند الشحن، ويُحدد تاريخ الاستحقاق وفق مدة السداد المسجلة له.',
+                  style: TextStyle(color: theme.colorScheme.tertiary),
+                ),
+              )
+            else if (order.dueDate?.isNotEmpty == true)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  'تاريخ الاستحقاق: ${order.dueDate}'
+                  ' · مدة السداد: ${order.paymentTermDays ?? 0} يوم',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            if (order.previousBalance != null &&
+                order.financialPostingStatus != 'pending') ...[
+              const SizedBox(height: 12),
+              _summaryRow(
+                'رصيد الحساب السابق',
+                '${order.previousBalance!.toStringAsFixed(2)} ${order.currency}',
+              ),
+              const SizedBox(height: 6),
+              _summaryRow(
+                'الرصيد النهائي المتوقع',
+                '${(order.previousBalance! + finalAmount).toStringAsFixed(2)} ${order.currency}',
+                isBold: true,
+                color: theme.colorScheme.primary,
+              ),
             ],
           ],
         ),
@@ -1262,6 +1545,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             ),
             TextField(
               controller: packagesController,
+              inputFormatters: const [
+                ThousandsSeparatorInputFormatter(allowDecimal: false),
+              ],
               decoration: const InputDecoration(labelText: 'عدد الطرود'),
               keyboardType: TextInputType.number,
             ),
@@ -1277,7 +1563,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               provider.setShipmentData({
                 'carrier': carrierController.text,
                 'tracking': trackingController.text,
-                'packages': packagesController.text,
+                'packages':
+                    tryParseFormattedInteger(packagesController.text.trim()) ??
+                        1,
                 'shipped_at': DateTime.now().toIso8601String(),
               });
               Navigator.pop(context);
@@ -1360,6 +1648,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       'status': order.status,
       'status_label': _getStatusText(order.status),
       'invoice_date': order.createdAt?.toIso8601String(),
+      if (canSeeFinancials && order.dueDate?.isNotEmpty == true)
+        'due_date': order.dueDate,
       'customer_name': order.customerName,
       'currency': order.currency,
       'subtotal': canSeeFinancials ? provider.subtotal : null,

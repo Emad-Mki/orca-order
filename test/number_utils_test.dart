@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orca_order/utils/number_utils.dart';
 
@@ -17,5 +18,33 @@ void main() {
   test('money parser accepts values carrying a currency code', () {
     expect(toSafeDouble('12.50 USD'), 12.5);
     expect(toSafeDouble('1500 SYP'), 1500);
+    expect(tryParseFormattedNumber('1,234.50'), 1234.5);
+    expect(tryParseFormattedNumber('١٬٢٣٤٫٥٠'), 1234.5);
+    expect(tryParseFormattedInteger('12,345'), 12345);
+  });
+
+  test('thousands formatter groups digits and preserves decimal input', () {
+    const formatter = ThousandsSeparatorInputFormatter();
+    const oldValue = TextEditingValue.empty;
+
+    final grouped = formatter.formatEditUpdate(
+      oldValue,
+      const TextEditingValue(
+        text: '1234567.80',
+        selection: TextSelection.collapsed(offset: 10),
+      ),
+    );
+    expect(grouped.text, '1,234,567.80');
+    expect(grouped.selection.extentOffset, grouped.text.length);
+
+    final integer = const ThousandsSeparatorInputFormatter(allowDecimal: false)
+        .formatEditUpdate(
+      oldValue,
+      const TextEditingValue(
+        text: '123456',
+        selection: TextSelection.collapsed(offset: 6),
+      ),
+    );
+    expect(integer.text, '123,456');
   });
 }

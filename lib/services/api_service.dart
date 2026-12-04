@@ -312,12 +312,16 @@ class OrderApiService {
 
   /// تحديث حالة الطلب
   Future<Map<String, dynamic>> updateOrderStatus(String orderId, String status,
-      {String? reason, bool proxyForCustomer = false}) async {
+      {String? reason,
+      String? creditOverrideReason,
+      bool proxyForCustomer = false}) async {
     return _apiService.post({
       'action': 'update_order_status',
       'order_id': orderId,
       'status': status,
       if (reason != null) 'reason': reason,
+      if (creditOverrideReason != null)
+        'credit_override_reason': creditOverrideReason,
       if (proxyForCustomer) 'proxy_for_customer': true,
     });
   }
@@ -622,6 +626,7 @@ class SalesApiService {
     required String receiptId,
     required String invoiceId,
     required double amountUsd,
+    required String reason,
     required String clientRequestId,
   }) =>
       _apiService.post({
@@ -629,6 +634,7 @@ class SalesApiService {
         'receipt_id': receiptId,
         'invoice_id': invoiceId,
         'amount_usd': amountUsd,
+        'reason': reason,
         'client_request_id': clientRequestId,
       });
 
@@ -685,6 +691,87 @@ class SalesApiService {
       _apiService.post({
         'action': 'sales_invoice_void',
         'invoice_id': invoiceId,
+        'reason': reason,
+      });
+
+  Future<Map<String, dynamic>> getSalesReturnSources() =>
+      _apiService.post({'action': 'sales_return_sources'});
+
+  Future<Map<String, dynamic>> createSalesReturn({
+    required String sourceId,
+    required String sourceType,
+    required String reason,
+    required List<Map<String, dynamic>> items,
+    required String clientRequestId,
+    String note = '',
+  }) =>
+      _apiService.post({
+        'action': 'sales_return_create',
+        'source_id': sourceId,
+        'source_type': sourceType,
+        'reason': reason,
+        'note': note,
+        'items': items,
+        'client_request_id': clientRequestId,
+      });
+
+  Future<Map<String, dynamic>> getSalesReturns({String query = ''}) =>
+      _apiService.post({
+        'action': 'sales_return_list',
+        if (query.trim().isNotEmpty) 'query': query.trim(),
+      });
+
+  Future<Map<String, dynamic>> approveSalesReturn({
+    required String returnId,
+    required List<Map<String, dynamic>> allocations,
+    required String clientRequestId,
+    String reason = '',
+  }) =>
+      _apiService.post({
+        'action': 'sales_return_approve',
+        'return_id': returnId,
+        'allocations': allocations,
+        'client_request_id': clientRequestId,
+        'reason': reason,
+      });
+
+  Future<Map<String, dynamic>> applySalesReturnCredit({
+    required String sourceReturnId,
+    required String invoiceId,
+    required double amountUsd,
+    required String reason,
+    required String clientRequestId,
+  }) =>
+      _apiService.post({
+        'action': 'sales_return_credit_apply',
+        'source_return_id': sourceReturnId,
+        'invoice_id': invoiceId,
+        'amount_usd': amountUsd,
+        'reason': reason,
+        'client_request_id': clientRequestId,
+      });
+
+  Future<Map<String, dynamic>> rejectSalesReturn({
+    required String returnId,
+    required String reason,
+  }) =>
+      _apiService.post({
+        'action': 'sales_return_reject',
+        'return_id': returnId,
+        'reason': reason,
+      });
+
+  Future<Map<String, dynamic>> recordSalesReturnReceipt({
+    required String returnItemId,
+    required double quantity,
+    required String clientRequestId,
+    String reason = '',
+  }) =>
+      _apiService.post({
+        'action': 'sales_return_receive',
+        'return_item_id': returnItemId,
+        'quantity': quantity,
+        'client_request_id': clientRequestId,
         'reason': reason,
       });
 

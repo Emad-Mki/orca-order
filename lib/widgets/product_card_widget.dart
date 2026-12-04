@@ -10,6 +10,7 @@ class ProductCardWidget extends StatelessWidget {
   final VoidCallback? onLongPress;
   final bool canViewPrice;
   final bool canViewWholesale;
+  final bool canViewStock;
 
   const ProductCardWidget({
     super.key,
@@ -18,6 +19,7 @@ class ProductCardWidget extends StatelessWidget {
     this.onLongPress,
     this.canViewPrice = true,
     this.canViewWholesale = false,
+    this.canViewStock = false,
   });
 
   @override
@@ -97,6 +99,28 @@ class ProductCardWidget extends StatelessWidget {
                             height: 1.2,
                           ),
                         ),
+                        if (canViewStock) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'فعلي ${product.stockQuantity ?? product.quantity}'
+                            '${product.reservedQuantity > 0 ? ' • محجوز ${product.reservedQuantity}' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          Text(
+                            'متاح ${product.availableForSale}'
+                            '${product.expectedInboundQuantity > 0 ? ' • وارد ${product.expectedInboundQuantity}' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 2),
                         Text(
                           product.code.trim().isEmpty

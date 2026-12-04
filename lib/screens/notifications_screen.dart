@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -52,14 +54,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       );
       return;
     }
-    final marked = await provider.markRead(notification.id);
-    if (!marked && mounted) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(provider.error ?? 'تعذر تحديث حالة الإشعار')),
-      );
-    }
+    unawaited(provider.markRead(notification.id).then((marked) {
+      if (!marked && mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(provider.error ?? 'تعذر تحديث حالة الإشعار')),
+        );
+      }
+    }));
     if (mounted) {
-      await DeepLinkService.openNotification(notification.toJson());
+      await DeepLinkService.openNotification(notification.toJson(),
+          markRead: false);
     }
   }
 
@@ -67,8 +71,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget build(BuildContext context) {
     final provider = context.watch<NotificationProvider>();
     final visible = provider.notifications.where(_matchesFilter).toList();
-    final isAdmin =
-        ApiService().currentUser?['role']?.toString().toLowerCase() == 'admin';
+    final role =
+        ApiService().currentUser?['role']?.toString().toLowerCase() ?? '';
+    final canRetry = role == 'admin' || role == 'manager';
 
     return Scaffold(
       appBar: AppBar(
@@ -140,7 +145,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           itemBuilder: (context, index) => NotificationTile(
                             notification: visible[index],
                             onTap: () => _open(visible[index]),
-                            onRetry: isAdmin &&
+                            onRetry: canRetry &&
                                     ['failed', 'pending']
                                         .contains(visible[index].status)
                                 ? () async {

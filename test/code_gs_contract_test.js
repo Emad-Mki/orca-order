@@ -112,6 +112,11 @@ function loadBackend(options = {}) {
                     });
                   });
                 },
+                setNumberFormat() {},
+                setValue(value) {
+                  if (!tables[name][row - 1]) tables[name][row - 1] = [];
+                  tables[name][row - 1][column - 1] = value;
+                },
               };
             },
           };
@@ -139,6 +144,18 @@ function loadBackend(options = {}) {
   });
   return context;
 }
+
+test('stores customer phone values as text without stripping leading zeroes', () => {
+  const backend = loadBackend({ role: 'admin' });
+  backend._add('Customers', {
+    customer_id: 'customer-phone-test',
+    phone: '0123456789',
+  });
+  const customer = backend._all('Customers').find(
+    row => row.customer_id === 'customer-phone-test',
+  );
+  assert.equal(customer.phone, '0123456789');
+});
 
 function invoiceTemplateFixture(role = 'admin') {
   const backend = loadBackend({ role });
@@ -214,6 +231,333 @@ function invoiceTemplateFixture(role = 'admin') {
     set busy(value) { busy = value; },
   };
 }
+
+test('order lists expose the net customer price after discount', () => {
+  const backend = loadBackend();
+  const orders = [{
+    order_id: 'order-1',
+    order_number: 'ORD-1',
+    customer_id: 'customer-1',
+    status: 'priced',
+    subtotal: 100,
+    discount: 12.5,
+    total: 100,
+    currency: 'USD',
+    created_at: '2026-01-01T00:00:00Z',
+  }];
+  backend._all = name => name === 'Orders'
+    ? orders
+    : name === 'Customers' ? [{ customer_id: 'customer-1', full_name: 'Customer' }] : [];
+
+  const result = backend._handleGetOrders(
+    {},
+    { role: 'customer', customer_id: 'customer-1' },
+  );
+  assert.equal(result.orders.length, 1);
+  assert.equal(result.orders[0].total_amount, 87.5);
+  assert.equal('subtotal' in result.orders[0], false);
+  assert.equal('discount' in result.orders[0], false);
+});
+
+test('customer balance and statement deduct an order discount exactly once', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const customer = {
+    customer_id: 'customer-1',
+    full_name: 'Customer',
+    opening_usd: 0,
+    opening_syp: 0,
+  };
+  const order = {
+    order_id: 'discounted-order',
+    customer_id: customer.customer_id,
+    status: 'shipped',
+    financial_posting_status: 'posted',
+    currency: 'USD',
+    subtotal: 100,
+    discount: 15,
+    total: 100,
+  };
+  backend._all = name => {
+    if (name === 'Customers') return [customer];
+    if (name === 'Orders') return [order];
+    return [];
+  };
+  assert.equal(backend._customerAccountSnapshot_(customer).balance, 85);
+  assert.equal(
+    backend._handleGetCustomerStatement(
+      { customer_id: customer.customer_id },
+      { role: 'manager' },
+    ).finalBalance,
+    85,
+  );
+});
+
+test('invoice collection list returns posted invoices with outstanding USD balance', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  backend.PropertiesService.getScriptProperties().setProperty('SALES_USD_DECIMALS', '2');
+  backend._all = name => {
+    if (name === 'Sales_Invoices') {
+      return [{
+        invoice_id: 'invoice-due',
+        invoice_number: 'SAL-1',
+        customer_id: 'customer-1',
+        status: 'posted',
+        currency: 'USD',
+        invoice_date: '2026-12-01',
+        net_total: 100,
+        net_received: 0,
+      }];
+    }
+    if (name === 'Customers') {
+      return [{ customer_id: 'customer-1', full_name: 'Customer' }];
+    }
+    return [];
+  };
+  const result = backend._handleListSalesInvoicesV2(
+    { customer_id: 'customer-1' },
+    { role: 'accountant', user_id: 'accountant-1' },
+  );
+  assert.equal(result.invoices.length, 1);
+  assert.equal(result.invoices[0].balance_due_usd, 100);
+  assert.equal(result.invoices[0].financial_status, 'unpaid');
+});
+
+test('order credit exposure is not posted until shipment and reports aging buckets', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const recentDueDate = new Date(Date.now() - 5 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  backend._all = name => {
+    if (name === 'Orders') {
+      return [
+        {
+          order_id: 'shipped-order',
+          customer_id: 'customer-1',
+          status: 'shipping',
+          financial_posting_status: 'posted',
+          total: 75,
+          due_date: recentDueDate,
+        },
+        {
+          order_id: 'ready-order',
+          customer_id: 'customer-1',
+          status: 'prepared',
+          financial_posting_status: 'pending',
+          total: 125,
+        },
+      ];
+    }
+    return [];
+  };
+  const customer = {
+    customer_id: 'customer-1',
+    full_name: 'Customer',
+    credit_limit_usd: 100,
+    payment_term_days: 14,
+  };
+  const snapshot = backend._customerAccountSnapshot_(customer);
+  assert.equal(backend._isOrderFinanciallyPosted_(backend._all('Orders')[0]), true);
+  assert.equal(backend._isOrderFinanciallyPosted_(backend._all('Orders')[1]), false);
+  assert.equal(snapshot.balance, 75);
+  assert.equal(snapshot.aging.overdue_1_30_usd, 75);
+  assert.equal(backend._addPaymentTermDays_('2026-12-03T10:00:00.000Z', 14), '2026-12-17');
+  assert.equal(
+    backend._invoiceAging_('2026-12-04', 20, new Date('2026-12-03T12:00:00Z')).due_status,
+    'not_due',
+  );
+});
+
+test('credit limit requires authorized, reasoned override', () => {
+  const backend = loadBackend({ role: 'manager' });
+  backend._all = name => {
+    if (name === 'Orders') {
+      return [{
+        order_id: 'posted-order',
+        customer_id: 'customer-1',
+        status: 'shipping',
+        financial_posting_status: 'posted',
+        total: 90,
+      }];
+    }
+    return [];
+  };
+  const customer = { customer_id: 'customer-1', credit_limit_usd: 100 };
+  assert.throws(
+    () => backend._creditLimitOverride_(
+      customer,
+      20,
+      { user_id: 'manager-1', role: 'manager' },
+      '',
+    ),
+    error => error.code === 'CREDIT_LIMIT_EXCEEDED',
+  );
+  const override = backend._creditLimitOverride_(
+    customer,
+    20,
+    { user_id: 'manager-1', role: 'manager' },
+    'موافقة إدارية',
+  );
+  assert.equal(override.credit_override_by, 'manager-1');
+  assert.equal(override.credit_override_reason, 'موافقة إدارية');
+});
+
+test('shipping posts a pending order financially with its due date and override audit', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const order = {
+    order_id: 'order-pending',
+    customer_id: 'customer-1',
+    status: 'prepared',
+    financial_posting_status: 'pending',
+    total: 125,
+    currency: 'USD',
+  };
+  const customer = {
+    customer_id: 'customer-1',
+    full_name: 'Customer',
+    credit_limit_usd: 100,
+    payment_term_days: 14,
+    status: 'active',
+  };
+  const auditRows = [];
+  backend._all = name => {
+    if (name === 'Orders') return [order];
+    if (name === 'Customers') return [customer];
+    return [];
+  };
+  backend._requireOrderOwnership = () => {};
+  backend._requireColumns_ = () => {};
+  backend._updateByField = (sheet, key, value, updates) => {
+    Object.assign(order, updates);
+    return true;
+  };
+  backend._add = (sheet, row) => auditRows.push({ sheet, row });
+  backend._dispatchStatusNotifications = () => {};
+
+  assert.throws(
+    () => backend._handleUpdateOrderStatus(
+      { order_id: order.order_id, status: 'shipping' },
+      { user_id: 'manager-1', role: 'manager' },
+    ),
+    error => error.code === 'CREDIT_LIMIT_EXCEEDED',
+  );
+  assert.equal(order.financial_posting_status, 'pending');
+
+  const result = backend._handleUpdateOrderStatus(
+    {
+      order_id: order.order_id,
+      status: 'shipping',
+      credit_override_reason: 'موافقة استثنائية',
+    },
+    { user_id: 'manager-1', role: 'manager' },
+  );
+  assert.equal(result.status, 'shipping');
+  assert.equal(order.financial_posting_status, 'posted');
+  assert.equal(order.payment_term_days, 14);
+  assert.equal(
+    order.due_date,
+    backend._addPaymentTermDays_(order.financial_posted_at, 14),
+  );
+  assert.equal(order.credit_override_reason, 'موافقة استثنائية');
+  assert.equal(
+    auditRows.some(entry =>
+      entry.sheet === 'Audit_Log' &&
+      entry.row.action === 'POST_ORDER_FINANCIAL_AT_SHIPMENT',
+    ),
+    true,
+  );
+});
+
+test('shipping status route posts pending order finances with the shipment', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const order = {
+    order_id: 'order-shipment-1',
+    customer_id: 'customer-1',
+    status: 'prepared',
+    financial_posting_status: 'pending',
+    total: 125,
+    currency: 'USD',
+  };
+  const customer = {
+    customer_id: 'customer-1',
+    credit_limit_usd: 0,
+    payment_term_days: 14,
+  };
+  const shipments = [
+    ['shipment_id', 'order_id', 'status'],
+    ['shipment-1', 'order-shipment-1', 'prepared'],
+  ];
+  const auditRows = [];
+  backend._all = name => {
+    if (name === 'Orders') return [order];
+    if (name === 'Customers') return [customer];
+    return [];
+  };
+  backend._requireColumns_ = () => {};
+  backend.generateId = prefix => `${prefix}-test`;
+  backend._updateByField = (sheet, key, value, updates) => {
+    Object.assign(order, updates);
+    return true;
+  };
+  backend._add = (sheet, row) => auditRows.push({ sheet, row });
+  backend._dispatchStatusNotifications = () => {};
+  backend._ss = () => ({
+    getSheetByName: name => name === 'Shipments' ? {
+      getDataRange: () => ({ getValues: () => shipments.map(row => [...row]) }),
+      getRange: (row, column) => ({
+        setValues: values => { shipments[row - 1][column - 1] = values[0][0]; },
+      }),
+    } : null,
+  });
+
+  const result = backend._handleUpdateShipmentStatus(
+    { shipment_id: 'shipment-1', status: 'shipping' },
+    { user_id: 'manager-1', role: 'manager' },
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(shipments[1][2], 'shipping');
+  assert.equal(order.status, 'shipping');
+  assert.equal(order.financial_posting_status, 'posted');
+  assert.equal(order.payment_term_days, 14);
+  assert.equal(
+    order.due_date,
+    backend._addPaymentTermDays_(order.financial_posted_at, 14),
+  );
+  assert.equal(
+    auditRows.some(entry =>
+      entry.row.action === 'POST_ORDER_FINANCIAL_AT_SHIPMENT',
+    ),
+    true,
+  );
+});
+
+test('manager collection totals convert SYP receipts to USD equivalents', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const properties = backend.PropertiesService.getScriptProperties();
+  properties.setProperty('SALES_USD_DECIMALS', '2');
+  backend._all = name => {
+    if (name === 'Payments') {
+      return [
+        { customer_id: 'customer-1', amount: 1000, currency: 'SYP', exchange_rate: 100 },
+        { customer_id: 'customer-1', amount: 50, currency: 'USD' },
+      ];
+    }
+    if (name === 'Customers') {
+      return [{ customer_id: 'customer-1', full_name: 'Customer', status: 'active' }];
+    }
+    return [];
+  };
+  assert.equal(backend._paymentEquivalentUsd_(backend._all('Payments')[0]), 10);
+  const stats = backend._handleDashboardStats({}, { role: 'manager' }).stats;
+  assert.equal(
+    stats.find(item => item.title === 'إجمالي التحصيلات').value,
+    '60.00 $',
+  );
+  assert.equal(
+    backend._handleGetCustomers({}, { role: 'manager' }).customers[0].balance,
+    -60,
+  );
+});
 
 test('invoice template actions enforce authentication and reader/writer roles', () => {
   for (const role of ['admin', 'manager', 'accountant', 'salesperson', 'customer', 'warehouse']) {
@@ -1806,7 +2150,12 @@ test('sales invoice create is role-checked, globally numbered and idempotent', (
       { user_id: 'admin-1', role: 'admin', status: 'active' },
     ],
     Customers: [
-      { customer_id: 'customer-1', full_name: 'Customer', status: 'active' },
+      {
+        customer_id: 'customer-1',
+        full_name: 'Customer',
+        phone: '0123456789',
+        status: 'active',
+      },
     ],
     Products: [
       {
@@ -1912,6 +2261,7 @@ test('sales invoice create is role-checked, globally numbered and idempotent', (
     searchResults.invoices[0].invoice_number,
     salespersonInvoice.invoice_number,
   );
+  assert.equal(searchResults.invoices[0].phone, '0123456789');
 
   for (const [userId, role] of [
     ['manager-1', 'manager'],
@@ -1976,8 +2326,26 @@ test('order cancellation writes by actual sheet headers and is idempotent', () =
     'updated_at',
     'cancelled_at',
     'cancelled_by',
+    'reservation_status',
+    'reservation_released_at',
+    'reservation_released_by',
+    'reservation_release_reason',
   ];
-  const row = ['order-1', 'customer-1', 'Customer', 'pending', '', '', '', '', ''];
+  const row = [
+    'order-1',
+    'customer-1',
+    'Customer',
+    'pending',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ];
   const writes = [];
   backend._all = name => {
     if (name === 'Orders') {
@@ -2025,4 +2393,52 @@ test('order cancellation writes by actual sheet headers and is idempotent', () =
   assert.equal(row[4], 'duplicate');
   assert.equal(reversals, 1);
   assert.ok(writes.every(write => write.rowNumber === 2));
+});
+
+test('inventory reservations preserve physical stock and prioritize confirmed orders', () => {
+  const backend = loadBackend();
+  backend._all = name => {
+    if (name === 'Products') {
+      return [{
+        code: 'A',
+        quantity: 10,
+        isolated_quantity: 1,
+        damaged_quantity: 1,
+        expected_inbound_quantity: 7,
+      }];
+    }
+    if (name === 'Orders') {
+      return [
+        {
+          order_id: 'pending-first',
+          status: 'pending',
+          reservation_status: 'reserved',
+          created_at: '2026-01-01T10:00:00.000Z',
+        },
+        {
+          order_id: 'confirmed-later',
+          status: 'customer_confirmed',
+          reservation_status: 'reserved',
+          created_at: '2026-01-02T10:00:00.000Z',
+        },
+      ];
+    }
+    if (name === 'Order_Items') {
+      return [
+        { order_id: 'pending-first', code: 'A', quantity_requested: 8 },
+        { order_id: 'confirmed-later', code: 'A', quantity_requested: 5 },
+      ];
+    }
+    return [];
+  };
+
+  const summary = backend._reservationSummaryByCode_().A;
+  assert.equal(summary.physical_quantity, 10);
+  assert.equal(summary.saleable_physical_quantity, 8);
+  assert.equal(summary.reserved_quantity, 13);
+  assert.equal(summary.allocated_by_order['confirmed-later'], 5);
+  assert.equal(summary.allocated_by_order['pending-first'], 3);
+  assert.equal(summary.available_for_sale, 0);
+  assert.equal(summary.reservation_shortage_quantity, 5);
+  assert.equal(summary.expected_inbound_quantity, 7);
 });

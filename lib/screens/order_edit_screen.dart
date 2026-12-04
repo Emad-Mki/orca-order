@@ -12,6 +12,7 @@ import '../services/database_service.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/smart_product_search.dart';
+import '../utils/number_utils.dart';
 
 class OrderEditScreen extends StatefulWidget {
   final Order order;
@@ -175,9 +176,9 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
             );
           },
         );
-        searchDebounce?.cancel();
       },
     );
+    searchDebounce?.cancel();
 
     if (selectedProduct == null || !mounted) return;
     if (_items.any((item) => item.code == selectedProduct.code)) {
@@ -203,13 +204,14 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
 
     final updates = <Map<String, dynamic>>[];
     for (final item in _items) {
-      final quantity = double.tryParse(item.quantityController.text.trim());
+      final quantity =
+          tryParseFormattedNumber(item.quantityController.text.trim());
       if (quantity == null || !quantity.isFinite || quantity <= 0) {
         _showError('أدخل كمية صحيحة للصنف ${item.name}');
         return;
       }
 
-      final price = double.tryParse(item.priceController.text.trim());
+      final price = tryParseFormattedNumber(item.priceController.text.trim());
       if (_canEditPrice &&
           item.priceController.text.trim().isNotEmpty &&
           (price == null || !price.isFinite || price < 0)) {
@@ -343,6 +345,9 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
                 Expanded(
                   child: TextField(
                     controller: item.quantityController,
+                    inputFormatters: const [
+                      ThousandsSeparatorInputFormatter(),
+                    ],
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
@@ -367,6 +372,9 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
               const SizedBox(height: 8),
               TextField(
                 controller: item.priceController,
+                inputFormatters: const [
+                  ThousandsSeparatorInputFormatter(),
+                ],
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(

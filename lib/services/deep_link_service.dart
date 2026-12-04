@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/notification_model.dart';
@@ -45,10 +47,26 @@ class DeepLinkService {
         (targetUser.isEmpty || targetUser == session['user_id']?.toString());
   }
 
-  static Future<void> openNotification(Map<String, dynamic> data) async {
+  static Future<void> openNotification(
+    Map<String, dynamic> data, {
+    bool markRead = true,
+  }) async {
     _pendingNotification = Map<String, dynamic>.from(data);
+    final notificationId = data['notification_id']?.toString().trim() ??
+        data['id']?.toString().trim();
+    if (markRead && notificationId != null && notificationId.isNotEmpty) {
+      unawaited(_markNotificationRead(notificationId));
+    }
     GuideCoordinator.interrupt();
     await resumePendingNotification();
+  }
+
+  static Future<void> _markNotificationRead(String notificationId) async {
+    try {
+      await ApiService().notifications.markRead(notificationId);
+    } catch (error) {
+      debugPrint('Unable to mark opened notification as read: $error');
+    }
   }
 
   static Future<void> resumePendingNotification() async {
@@ -65,12 +83,32 @@ class DeepLinkService {
     if (data == null) return;
     _pendingNotification = null;
     final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 20),
+        content: Row(
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            ),
+            SizedBox(width: 12),
+            Text('جارٍ تحميل محتوى الإشعار...'),
+          ],
+        ),
+      ),
+    );
 
     final notification = NotificationModel.fromJson(data);
     final role = PermissionHelper.fromString(
       session['role']?.toString().trim() ?? '',
     );
     if (!canOpenForSession(notification, session)) {
+      messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(
         const SnackBar(content: Text('لا تملك صلاحية فتح هذا الإشعار')),
       );
@@ -78,6 +116,7 @@ class DeepLinkService {
     }
     final uri = Uri.tryParse(notification.deepLink);
     if (uri == null || uri.hasScheme || uri.hasAuthority) {
+      messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(
         const SnackBar(content: Text('رابط الإشعار غير صالح')),
       );
@@ -100,7 +139,6 @@ class DeepLinkService {
           throw StateError('لا تملك صلاحية عرض الطلبات');
         }
         final token = ApiService().token;
-        await ApiService().orders.getOrderDetails(orderId);
         if (token == null ||
             ApiService().token != token ||
             navigatorKey.currentState != navigator ||
@@ -113,6 +151,7 @@ class DeepLinkService {
             session: session,
           ),
         ));
+        messenger?.hideCurrentSnackBar();
         return;
       }
 
@@ -125,6 +164,7 @@ class DeepLinkService {
         navigator.push(MaterialPageRoute(
           builder: (_) => SalesInvoicesScreen(session: session),
         ));
+        messenger?.hideCurrentSnackBar();
         return;
       }
 
@@ -145,6 +185,7 @@ class DeepLinkService {
         navigator.push(MaterialPageRoute(
           builder: (_) => const CustomerStatementScreen(),
         ));
+        messenger?.hideCurrentSnackBar();
         return;
       }
 
@@ -183,11 +224,13 @@ class DeepLinkService {
                 session: session,
               ),
             ));
+            messenger?.hideCurrentSnackBar();
             return;
           }
         }
       }
     } catch (error) {
+      messenger?.hideCurrentSnackBar();
       if (messenger != null) {
         messenger.showSnackBar(
           SnackBar(content: Text('تعذر فتح تفاصيل الإشعار: $error')),
@@ -196,6 +239,7 @@ class DeepLinkService {
       return;
     }
 
+    messenger?.hideCurrentSnackBar();
     navigator.push(MaterialPageRoute(
       builder: (_) => const NotificationsScreen(),
     ));

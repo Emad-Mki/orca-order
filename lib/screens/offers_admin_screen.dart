@@ -6,6 +6,7 @@ import '../providers/products_provider.dart';
 import '../services/api_service.dart';
 import '../services/offers_change_notifier.dart';
 import '../utils/permissions.dart';
+import '../utils/number_utils.dart';
 import '../widgets/product_image_widget.dart';
 
 typedef OfferRequest = Future<Map<String, dynamic>> Function(
@@ -603,7 +604,7 @@ class _OfferEditorState extends State<_OfferEditor> {
 
   String? _number(String? value, {bool positive = false}) {
     final text = value?.trim() ?? '';
-    final number = double.tryParse(text);
+    final number = tryParseFormattedNumber(text);
     if (number == null ||
         !number.isFinite ||
         (positive ? number <= 0 : number < 0)) {
@@ -663,6 +664,9 @@ class _OfferEditorState extends State<_OfferEditor> {
             ),
             TextFormField(
               controller: item.quantity,
+              inputFormatters: const [
+                ThousandsSeparatorInputFormatter(allowDecimal: false),
+              ],
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: false),
               decoration: const InputDecoration(
@@ -675,6 +679,9 @@ class _OfferEditorState extends State<_OfferEditor> {
                 Expanded(
                   child: TextFormField(
                     controller: item.oldPrice,
+                    inputFormatters: const [
+                      ThousandsSeparatorInputFormatter(),
+                    ],
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
@@ -687,6 +694,9 @@ class _OfferEditorState extends State<_OfferEditor> {
                 Expanded(
                   child: TextFormField(
                     controller: item.offerPrice,
+                    inputFormatters: const [
+                      ThousandsSeparatorInputFormatter(),
+                    ],
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
@@ -707,9 +717,10 @@ class _OfferEditorState extends State<_OfferEditor> {
     var oldTotal = 0.0;
     var offerTotal = 0.0;
     for (final item in _bundleItems) {
-      final quantity = double.tryParse(item.quantity.text) ?? 0;
-      oldTotal += quantity * (double.tryParse(item.oldPrice.text) ?? 0);
-      offerTotal += quantity * (double.tryParse(item.offerPrice.text) ?? 0);
+      final quantity = tryParseFormattedNumber(item.quantity.text) ?? 0;
+      oldTotal += quantity * (tryParseFormattedNumber(item.oldPrice.text) ?? 0);
+      offerTotal +=
+          quantity * (tryParseFormattedNumber(item.offerPrice.text) ?? 0);
     }
     return Card(
       color: Theme.of(context).colorScheme.primaryContainer,
@@ -752,9 +763,9 @@ class _OfferEditorState extends State<_OfferEditor> {
       }
       final keys = <String>{};
       for (final item in _bundleItems) {
-        final quantity = double.tryParse(item.quantity.text.trim());
-        final oldPrice = double.tryParse(item.oldPrice.text.trim());
-        final offerPrice = double.tryParse(item.offerPrice.text.trim());
+        final quantity = tryParseFormattedNumber(item.quantity.text.trim());
+        final oldPrice = tryParseFormattedNumber(item.oldPrice.text.trim());
+        final offerPrice = tryParseFormattedNumber(item.offerPrice.text.trim());
         final key = '${item.product.code}\u001f${item.unit}';
         final regularPrice =
             item.unit == null ? null : item.product.priceForUnit(item.unit!);
@@ -809,17 +820,21 @@ class _OfferEditorState extends State<_OfferEditor> {
           _bundleMode ? bundleItems.first['product_code'] : _product!.code,
       'title': _title.text.trim(),
       'unit': _bundleMode ? 'حزمة' : _unit,
-      'old_price': _bundleMode ? oldTotal : double.parse(_oldPrice.text.trim()),
-      'offer_price':
-          _bundleMode ? offerTotal : double.parse(_offerPrice.text.trim()),
+      'old_price': _bundleMode
+          ? oldTotal
+          : tryParseFormattedNumber(_oldPrice.text.trim()) ?? 0,
+      'offer_price': _bundleMode
+          ? offerTotal
+          : tryParseFormattedNumber(_offerPrice.text.trim()) ?? 0,
       'currency': _currency,
-      'min_quantity': _bundleMode ? 1 : double.parse(_quantity.text.trim()),
+      'min_quantity':
+          _bundleMode ? 1 : tryParseFormattedNumber(_quantity.text.trim()) ?? 0,
       if (_bundleMode) 'bundle_items': bundleItems,
       'starts_at': _start?.toUtc().toIso8601String(),
       'ends_at': _end?.toUtc().toIso8601String(),
       'note': _note.text.trim(),
       'enabled': _isEnabled,
-      'sort_order': int.parse(_sort.text.trim()),
+      'sort_order': tryParseFormattedInteger(_sort.text.trim()) ?? 0,
     };
     return result;
   }
@@ -887,6 +902,9 @@ class _OfferEditorState extends State<_OfferEditor> {
               ),
               TextFormField(
                   controller: _oldPrice,
+                  inputFormatters: const [
+                    ThousandsSeparatorInputFormatter(),
+                  ],
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
@@ -896,6 +914,9 @@ class _OfferEditorState extends State<_OfferEditor> {
                   validator: _number),
               TextFormField(
                   controller: _offerPrice,
+                  inputFormatters: const [
+                    ThousandsSeparatorInputFormatter(),
+                  ],
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
@@ -904,6 +925,9 @@ class _OfferEditorState extends State<_OfferEditor> {
                   validator: _number),
               TextFormField(
                   controller: _quantity,
+                  inputFormatters: const [
+                    ThousandsSeparatorInputFormatter(),
+                  ],
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
@@ -931,11 +955,15 @@ class _OfferEditorState extends State<_OfferEditor> {
                     value?.trim().isNotEmpty == true ? null : 'العنوان مطلوب'),
             TextFormField(
                 controller: _sort,
+                inputFormatters: const [
+                  ThousandsSeparatorInputFormatter(allowDecimal: false),
+                ],
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'ترتيب العرض'),
-                validator: (value) => int.tryParse(value?.trim() ?? '') == null
-                    ? 'أدخل عدداً صحيحاً'
-                    : null),
+                validator: (value) =>
+                    tryParseFormattedInteger(value?.trim() ?? '') == null
+                        ? 'أدخل عدداً صحيحاً'
+                        : null),
             TextFormField(
                 controller: _note,
                 decoration: const InputDecoration(labelText: 'ملاحظة'),

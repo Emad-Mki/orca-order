@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../utils/number_utils.dart';
 
 class CashBoxesScreen extends StatefulWidget {
   const CashBoxesScreen({super.key});
@@ -30,17 +31,19 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
     try {
       final response = await ApiService().sales.getCashBoxBalances();
       final balances = response['balances'];
-      if (balances is! Map) throw StateError('استجابة أرصدة الصناديق غير صالحة');
+      if (balances is! Map)
+        throw StateError('استجابة أرصدة الصناديق غير صالحة');
       if (!mounted) return;
       setState(() {
         _balances = Map<String, dynamic>.from(balances);
         _loading = false;
       });
     } catch (error) {
-      if (mounted) setState(() {
-        _error = _message(error);
-        _loading = false;
-      });
+      if (mounted)
+        setState(() {
+          _error = _message(error);
+          _loading = false;
+        });
     }
   }
 
@@ -64,16 +67,22 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
           children: [
             TextField(
               controller: amount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: 'الرصيد الافتتاحي $currency'),
+              inputFormatters: const [ThousandsSeparatorInputFormatter()],
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration:
+                  InputDecoration(labelText: 'الرصيد الافتتاحي $currency'),
             ),
             if (currency == 'SYP')
               TextField(
                 controller: rate,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [ThousandsSeparatorInputFormatter()],
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
                   labelText: 'سعر تاريخي (ل.س لكل USD)',
-                  helperText: 'اتركه فارغًا إن لم يكن موثقًا؛ سيطلب كشف الصندوق مراجعة.',
+                  helperText:
+                      'اتركه فارغًا إن لم يكن موثقًا؛ سيطلب كشف الصندوق مراجعة.',
                 ),
               ),
             TextField(
@@ -83,7 +92,9 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إلغاء')),
           FilledButton(
             onPressed: () => Navigator.pop(context, {
               'amount': amount.text.trim(),
@@ -99,8 +110,10 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
     rate.dispose();
     reason.dispose();
     if (values == null) return;
-    final parsed = double.tryParse(values['amount']!);
-    if (parsed == null || !parsed.isFinite || parsed < 0 ||
+    final parsed = tryParseFormattedNumber(values['amount']);
+    if (parsed == null ||
+        !parsed.isFinite ||
+        parsed < 0 ||
         values['reason']!.length < 3) {
       setState(() => _error = 'أدخل رصيدًا صالحًا وسببًا واضحًا.');
       return;
@@ -113,13 +126,14 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
             reason: values['reason']!,
             exchangeRate: values['rate']!.isEmpty
                 ? null
-                : double.tryParse(values['rate']!),
+                : tryParseFormattedNumber(values['rate']),
             clientRequestId:
                 '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}',
           );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم تسجيل الرصيد الافتتاحي مع سجل تدقيق.')),
+        const SnackBar(
+            content: Text('تم تسجيل الرصيد الافتتاحي مع سجل تدقيق.')),
       );
       await _load();
     } catch (error) {
@@ -167,9 +181,7 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                             final isReceive = row['action_type'] != 'pay';
                             return ListTile(
                               leading: Icon(
-                                isReceive
-                                    ? Icons.south_west
-                                    : Icons.north_east,
+                                isReceive ? Icons.south_west : Icons.north_east,
                                 color: isReceive
                                     ? Theme.of(context).colorScheme.primary
                                     : Theme.of(context).colorScheme.error,
@@ -218,7 +230,9 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('الصناديق والحركات'),
-        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh))],
+        actions: [
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh))
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -228,7 +242,9 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      OutlinedButton(onPressed: _load, child: const Text('إعادة المحاولة')),
+                      OutlinedButton(
+                          onPressed: _load,
+                          child: const Text('إعادة المحاولة')),
                     ],
                   ),
                 )
@@ -242,11 +258,14 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                       Card(
                         child: ListTile(
                           leading: Icon(
-                            box == 'cash_box' ? Icons.payments_outlined : Icons.account_balance_wallet_outlined,
+                            box == 'cash_box'
+                                ? Icons.payments_outlined
+                                : Icons.account_balance_wallet_outlined,
                             color: theme.colorScheme.primary,
                           ),
                           title: Text('${_boxName(box)} · $currency'),
-                          subtitle: Text('${_balances[_key(box, currency)] ?? 0} $currency'),
+                          subtitle: Text(
+                              '${_balances[_key(box, currency)] ?? 0} $currency'),
                           trailing: Wrap(
                             spacing: 4,
                             children: [
@@ -267,7 +286,8 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                     if (_error != null)
                       Padding(
                         padding: const EdgeInsets.all(8),
-                        child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+                        child: Text(_error!,
+                            style: TextStyle(color: theme.colorScheme.error)),
                       ),
                   ],
                 ),

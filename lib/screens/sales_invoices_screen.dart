@@ -15,6 +15,7 @@ import '../utils/permissions.dart';
 import '../widgets/product_image_widget.dart';
 import 'sales_invoice_screen.dart';
 import 'sales_invoice_pdf_screen.dart';
+import 'sales_returns_screen.dart';
 
 class SalesInvoicesScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -343,6 +344,12 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         AppRole.salesperson,
       }.contains(_role);
 
+  bool get _canManageReturns => const {
+        AppRole.admin,
+        AppRole.accountant,
+        AppRole.manager,
+      }.contains(_role);
+
   void _showDetails(Map<String, dynamic> invoice) {
     final items = (invoice['items'] as List? ?? const [])
         .whereType<Map>()
@@ -359,6 +366,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
     final creatorName =
         (invoice['creator_name'] ?? invoice['seller_name'] ?? '').toString();
     final creatorRole = invoice['creator_role']?.toString() ?? '';
+    final daysOverdue = toSafeDouble(invoice['days_overdue']).toInt();
     final detailNavigator = Navigator.of(context);
     showDialog<void>(
       context: context,
@@ -370,7 +378,8 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
             const SizedBox(height: 4),
             Text(
               '${invoice['invoice_date'] ?? ''} · '
-              '${_financialStatusName(invoice['financial_status']?.toString())}',
+              '${_financialStatusName(invoice['financial_status']?.toString())} · '
+              'الاستحقاق: ${_dueStatusName(invoice['due_status']?.toString())}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -404,6 +413,22 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                             '${creatorRole.isEmpty ? '' : ' · ${PermissionHelper.getRoleNameAr(PermissionHelper.fromString(creatorRole))}'}',
                           ),
                         Text('مرجع داخلي: ${invoice['invoice_id']}'),
+                        Text(
+                          'تاريخ الاستحقاق: ${invoice['due_date'] ?? 'غير محدد'}'
+                          ' · ${_dueStatusName(invoice['due_status']?.toString())}'
+                          '${daysOverdue > 0 ? ' · متأخرة $daysOverdue يوم' : ''}',
+                        ),
+                        if ((invoice['credit_override_reason'] ?? '')
+                            .toString()
+                            .trim()
+                            .isNotEmpty)
+                          Text(
+                            'تجاوز ائتماني معتمد: ${invoice['credit_override_reason']}',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         if ((invoice['shipment_summary'] ?? '')
                             .toString()
                             .isNotEmpty)
@@ -543,6 +568,32 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
           ),
         ),
         actions: [
+          if (_canManageReturns &&
+              !_offline &&
+              invoice['status'] == 'posted' &&
+              items.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                detailNavigator.pop();
+                final created = await showDialog<bool>(
+                  context: context,
+                  builder: (_) => SalesReturnCreateDialog(
+                    invoice: invoice,
+                    items: items,
+                  ),
+                );
+                if (!context.mounted) return;
+                if (created == true) {
+                  await _load();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('تم إرسال المرتجع بانتظار الاعتماد')),
+                  );
+                }
+              },
+              child: const Text('مرتجع'),
+            ),
           TextButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
@@ -626,13 +677,14 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) {
           double totalUsd() => lines.fold(0, (total, line) {
-                final amount = double.tryParse(line.amount.text) ?? 0;
+                final amount = tryParseFormattedNumber(line.amount.text) ?? 0;
                 if (!line.isSyp) return total + amount;
-                final equivalent = double.tryParse(line.equivalent.text.trim());
+                final equivalent =
+                    tryParseFormattedNumber(line.equivalent.text.trim());
                 if (equivalent != null && equivalent > 0) {
                   return total + equivalent;
                 }
-                final rate = double.tryParse(line.rate.text.trim());
+                final rate = tryParseFormattedNumber(line.rate.text.trim());
                 return rate != null && rate > 0 ? total + amount / rate : total;
               });
 
@@ -710,6 +762,9 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                     child: TextField(
                                       controller: line.amount,
                                       enabled: !isRetry,
+                                      inputFormatters: const [
+                                        ThousandsSeparatorInputFormatter(),
+                                      ],
                                       keyboardType:
                                           const TextInputType.numberWithOptions(
                                               decimal: true),
@@ -737,6 +792,9 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                       child: TextField(
                                         controller: line.equivalent,
                                         enabled: !isRetry,
+                                        inputFormatters: const [
+                                          ThousandsSeparatorInputFormatter(),
+                                        ],
                                         keyboardType: const TextInputType
                                             .numberWithOptions(decimal: true),
                                         decoration: const InputDecoration(
@@ -749,6 +807,9 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                       child: TextField(
                                         controller: line.rate,
                                         enabled: !isRetry,
+                                        inputFormatters: const [
+                                          ThousandsSeparatorInputFormatter(),
+                                        ],
                                         keyboardType: const TextInputType
                                             .numberWithOptions(decimal: true),
                                         decoration: const InputDecoration(
@@ -827,7 +888,8 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                   final payloadLines = <Map<String, dynamic>>[];
                   try {
                     for (final line in lines) {
-                      final amount = double.tryParse(line.amount.text.trim());
+                      final amount =
+                          tryParseFormattedNumber(line.amount.text.trim());
                       if (amount == null || !amount.isFinite || amount <= 0) {
                         throw StateError('أدخل مبلغًا موجبًا لكل سطر.');
                       }
@@ -838,9 +900,10 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                         'note': line.note.text.trim(),
                       };
                       if (line.isSyp) {
-                        final equivalent =
-                            double.tryParse(line.equivalent.text.trim());
-                        final rate = double.tryParse(line.rate.text.trim());
+                        final equivalent = tryParseFormattedNumber(
+                            line.equivalent.text.trim());
+                        final rate =
+                            tryParseFormattedNumber(line.rate.text.trim());
                         if ((equivalent == null || equivalent <= 0) &&
                             (rate == null || rate <= 0)) {
                           throw StateError(
@@ -886,8 +949,8 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
     }
     if (result == null || !mounted) return false;
 
-    final requestId = pending?['request_id']?.toString() ??
-        ClientRequestId.create();
+    final requestId =
+        pending?['request_id']?.toString() ?? ClientRequestId.create();
     final requestPayload = <String, dynamic>{
       'client_request_id': requestId,
       'invoice_id': invoiceId,
@@ -899,8 +962,22 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
     };
     setState(() => _collectingInvoiceIds.add(invoiceId));
     try {
-      await ApiService().sales.collectInvoicePayment(requestPayload);
+      final response =
+          await ApiService().sales.collectInvoicePayment(requestPayload);
       _pendingCollections.remove(invoiceId);
+      final customerCredit =
+          double.tryParse('${response['customer_credit_usd'] ?? 0}') ?? 0;
+      if (mounted && customerCredit > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تم حفظ الزيادة ${customerCredit.toStringAsFixed(2)} USD '
+              'كرصيد دائن في السند ${response['credit_receipt_id'] ?? ''} '
+              'لتخصيصها لاحقًا بقرار موثق.',
+            ),
+          ),
+        );
+      }
       return true;
     } catch (error) {
       if (mounted) {
@@ -989,6 +1066,14 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         _ => 'غير محددة',
       };
 
+  String _dueStatusName(String? status) => switch (status) {
+        'not_due' => 'غير مستحقة',
+        'overdue' => 'متأخرة',
+        'settled' => 'مسددة',
+        'unknown_due_date' => 'تاريخ الاستحقاق غير محدد',
+        _ => 'غير محددة',
+      };
+
   Future<void> _selectDateRange() async {
     final today = DateTime.now();
     final selected = await showDateRangePicker(
@@ -1017,6 +1102,16 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
       appBar: AppBar(
         title: const Text('فواتيري ومقبوضاتي'),
         actions: [
+          if (_canManageReturns)
+            IconButton(
+              tooltip: 'مرتجعات المبيعات',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SalesReturnsScreen(),
+                ),
+              ),
+              icon: const Icon(Icons.assignment_return),
+            ),
           IconButton(
             onPressed: _load,
             tooltip: 'تحديث',
@@ -1381,9 +1476,10 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                           '${invoice['creator_name'] ?? invoice['seller_name'] ?? ''} · '
                           '${invoice['invoice_date'] ?? ''} · '
                           '${_financialStatusName(invoice['financial_status']?.toString())} · '
+                          'استحقاق ${_dueStatusName(invoice['due_status']?.toString())} (${invoice['due_date'] ?? '—'}) · '
                           'مدفوع ${formatMoneyShort(invoice['total_paid_usd'] ?? invoice['net_received'] ?? 0, currency: 'USD')} · '
                           'متبقٍ ${formatMoneyShort(invoice['balance_due_usd'] ?? 0, currency: 'USD')}',
-                          maxLines: 2,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
                         dense: true,

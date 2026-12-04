@@ -75,13 +75,26 @@ void main() {
     expect(item.pricedLineTotal, 22);
   });
 
+  test('customer item notes accept the Code.gs note field alias', () {
+    final item = OrderItem.fromJson({
+      'item_id': 'item-notes',
+      'note': 'ملاحظة الزبون',
+      'accountant_note': 'ملاحظة المحاسب',
+      'warehouse_note': 'ملاحظة المستودع',
+    });
+
+    expect(item.customerNote, 'ملاحظة الزبون');
+    expect(item.accountantNote, 'ملاحظة المحاسب');
+    expect(item.warehouseNote, 'ملاحظة المستودع');
+  });
+
   test('stock availability accepts decimal JSON numbers', () {
     final item = OrderItem.fromJson({
       'item_id': 'item-5',
       'stock_available': 12.5,
     });
 
-    expect(item.stockAvailable, 12);
+    expect(item.stockAvailable, 12.5);
   });
 
   test('product derives alternate unit prices from the base unit price', () {

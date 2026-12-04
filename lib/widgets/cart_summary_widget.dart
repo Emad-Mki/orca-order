@@ -269,12 +269,16 @@ class CartSummaryWidget extends StatelessWidget {
                                         width: 72,
                                         child: TextField(
                                           controller: controller,
+                                          inputFormatters: const [
+                                            ThousandsSeparatorInputFormatter(),
+                                          ],
                                           keyboardType: const TextInputType
                                               .numberWithOptions(decimal: true),
                                           textAlign: TextAlign.center,
                                           enabled: editable,
                                           onChanged: (value) {
-                                            final next = double.tryParse(value);
+                                            final next =
+                                                tryParseFormattedNumber(value);
                                             if (next == null ||
                                                 !next.isFinite ||
                                                 next <= 0) {

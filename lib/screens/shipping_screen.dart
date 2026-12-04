@@ -10,6 +10,7 @@ import '../utils/entity_ids.dart';
 import '../services/shipment_draft_store.dart';
 import '../utils/permissions.dart';
 import '../utils/shipment_summary.dart';
+import '../utils/number_utils.dart';
 
 class ShippingScreen extends StatefulWidget {
   const ShippingScreen({super.key});
@@ -91,8 +92,50 @@ class _ShippingScreenState extends State<ShippingScreen> {
     }
   }
 
+  Future<String?> _requestCreditOverrideReason() async {
+    final controller = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('تجاوز حد الائتمان'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: 'سبب التجاوز المعتمد',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إلغاء'),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => FilledButton(
+                onPressed: value.text.trim().length < 3
+                    ? null
+                    : () => Navigator.pop(context, value.text.trim()),
+                child: const Text('اعتماد الشحن'),
+              ),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
   Future<void> _updateShipmentStatus(
-      Map<String, dynamic> shipment, String newStatus) async {
+    Map<String, dynamic> shipment,
+    String newStatus, {
+    String? creditOverrideReason,
+  }) async {
     if (!_canUpdateStatus) return;
     if (_isLocked(shipment) && !_isAdmin) {
       _showMessage('لا يمكن تعديل شحنة مسلّمة أو مقفلة');
@@ -103,11 +146,27 @@ class _ShippingScreenState extends State<ShippingScreen> {
         'action': 'updateShipmentStatus',
         'shipmentId': shipment['shipment_id'],
         'status': newStatus,
+        if (creditOverrideReason != null)
+          'credit_override_reason': creditOverrideReason,
       });
       if (!mounted) return;
       _showMessage('تم تحديث حالة الشحنة');
       await _fetchShipments();
     } catch (error) {
+      if (error is ApiException &&
+          error.code == 'CREDIT_LIMIT_EXCEEDED' &&
+          creditOverrideReason == null &&
+          const {'admin', 'manager'}.contains(_role)) {
+        final reason = await _requestCreditOverrideReason();
+        if (reason != null && mounted) {
+          await _updateShipmentStatus(
+            shipment,
+            newStatus,
+            creditOverrideReason: reason,
+          );
+        }
+        return;
+      }
       if (mounted) _showMessage('تعذر تحديث الحالة: $error');
     }
   }
@@ -239,8 +298,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
               '',
         ) ??
         DateTime.now();
-    final clientRequestId = draft?['client_request_id']?.toString() ??
-        ClientRequestId.create();
+    final clientRequestId =
+        draft?['client_request_id']?.toString() ?? ClientRequestId.create();
     final formKey = GlobalKey<FormState>();
     var saving = false;
     String? formError;
@@ -274,7 +333,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
                 'count': _readCount(customCountController)
               },
           ],
-          'weight_kg': weightController.text.trim(),
+          'weight_kg':
+              tryParseFormattedNumber(weightController.text.trim()) ?? '',
           'dimensions': dimensionsController.text.trim(),
           'note': notesController.text.trim(),
           'client_request_id': clientRequestId,
@@ -494,7 +554,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
                         controller: customCountController,
                         onChanged: () => setSheetState(() {}),
                         validator: (value) {
-                          final count = int.tryParse(value?.trim() ?? '');
+                          final count =
+                              tryParseFormattedInteger(value?.trim() ?? '');
                           if (count == null || count < 0) {
                             return 'أدخل عددًا صحيحًا غير سالب';
                           }
@@ -518,6 +579,9 @@ class _ShippingScreenState extends State<ShippingScreen> {
                           Expanded(
                             child: TextFormField(
                               controller: weightController,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(),
+                              ],
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
@@ -529,7 +593,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
                                 if (value == null || value.trim().isEmpty) {
                                   return null;
                                 }
-                                final number = double.tryParse(value.trim());
+                                final number =
+                                    tryParseFormattedNumber(value.trim());
                                 return number == null ||
                                         !number.isFinite ||
                                         number <= 0
@@ -670,8 +735,10 @@ class _ShippingScreenState extends State<ShippingScreen> {
                                           'shipping_date':
                                               shippingDate!.toIso8601String(),
                                           'package_types': packageTypes,
-                                          'weight_kg':
-                                              weightController.text.trim(),
+                                          'weight_kg': tryParseFormattedNumber(
+                                                  weightController.text
+                                                      .trim()) ??
+                                              '',
                                           'dimensions':
                                               dimensionsController.text.trim(),
                                           'note': notesController.text.trim(),
@@ -1161,7 +1228,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
           IconButton(
             tooltip: 'إنقاص',
             onPressed: () {
-              final current = int.tryParse(controller.text.trim()) ?? 0;
+              final current =
+                  tryParseFormattedInteger(controller.text.trim()) ?? 0;
               controller.text = (current > 0 ? current - 1 : 0).toString();
               onChanged();
             },
@@ -1173,14 +1241,16 @@ class _ShippingScreenState extends State<ShippingScreen> {
               controller: controller,
               textAlign: TextAlign.center,
               keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              inputFormatters: const [
+                ThousandsSeparatorInputFormatter(allowDecimal: false),
+              ],
               decoration: const InputDecoration(
                 border: OutlineInputBorder(),
                 isDense: true,
               ),
               validator: validator ??
                   (value) {
-                    final count = int.tryParse(value?.trim() ?? '');
+                    final count = tryParseFormattedInteger(value?.trim() ?? '');
                     return count == null || count < 0 ? 'عدد صحيح' : null;
                   },
               onChanged: (_) => onChanged(),
@@ -1189,7 +1259,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
           IconButton(
             tooltip: 'زيادة',
             onPressed: () {
-              final current = int.tryParse(controller.text.trim()) ?? 0;
+              final current =
+                  tryParseFormattedInteger(controller.text.trim()) ?? 0;
               controller.text = (current + 1).toString();
               onChanged();
             },
@@ -1216,7 +1287,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
   }
 
   int _readCount(TextEditingController controller) =>
-      int.tryParse(controller.text.trim()) ?? 0;
+      tryParseFormattedInteger(controller.text.trim()) ?? 0;
 
   bool _isLocked(Map<String, dynamic> shipment) =>
       const {'delivered', 'closed', 'locked'}.contains(_status(shipment));

@@ -12,6 +12,7 @@ import '../utils/entity_ids.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/smart_product_search.dart';
+import '../utils/number_utils.dart';
 import 'product_detail_screen.dart';
 import '../widgets/widgets.dart';
 
@@ -843,7 +844,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                           IconButton(
                             tooltip: 'إنقاص الكمية',
                             onPressed: () {
-                              final value = double.tryParse(qtyCtrl.text) ?? 1;
+                              final value =
+                                  tryParseFormattedNumber(qtyCtrl.text) ?? 1;
                               setSheetState(() {
                                 qtyCtrl.text = (value - 1)
                                     .clamp(1, double.infinity)
@@ -855,6 +857,9 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                           Expanded(
                             child: TextField(
                               controller: qtyCtrl,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(),
+                              ],
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
@@ -868,7 +873,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                           IconButton(
                             tooltip: 'زيادة الكمية',
                             onPressed: () {
-                              final value = double.tryParse(qtyCtrl.text) ?? 0;
+                              final value =
+                                  tryParseFormattedNumber(qtyCtrl.text) ?? 0;
                               setSheetState(() {
                                 qtyCtrl.text = (value + 1).toString();
                               });
@@ -944,7 +950,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                         ? null
                         : () {
                             if (adding) return;
-                            final qty = double.tryParse(qtyCtrl.text);
+                            final qty = tryParseFormattedNumber(qtyCtrl.text);
                             if (qty == null || !qty.isFinite || qty <= 0) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
@@ -1119,6 +1125,9 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                     ),
                   TextField(
                     controller: controller,
+                    inputFormatters: const [
+                      ThousandsSeparatorInputFormatter(allowDecimal: false),
+                    ],
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: false,
                     ),
@@ -1147,7 +1156,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             ),
             FilledButton(
               onPressed: () {
-                final count = double.tryParse(controller.text.trim());
+                final count = tryParseFormattedNumber(controller.text.trim());
                 if (count == null ||
                     !count.isFinite ||
                     count <= 0 ||
@@ -1445,7 +1454,10 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     return true;
   }
 
-  Future<void> _submitOrder({bool fromReviewDialog = false}) async {
+  Future<void> _submitOrder({
+    bool fromReviewDialog = false,
+    bool preorderAccepted = false,
+  }) async {
     if (_cart.isEmpty || _isSubmitting) return;
     if ((_customerId ?? '').isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1485,6 +1497,50 @@ class _NewOrderScreenState extends State<NewOrderScreen>
       }
     }
 
+    if (_isStaffOrder) {
+      final shortages = _cart.where((item) {
+        final requestedBaseQuantity =
+            (item.quantity ?? 0) * (item.unitFactor ?? 1);
+        return requestedBaseQuantity > item.stockAvailable;
+      }).toList();
+      if (shortages.isNotEmpty && !preorderAccepted) {
+        final details = shortages.map((item) {
+          final requested = (item.quantity ?? 0) * (item.unitFactor ?? 1);
+          final shortfall = requested - item.stockAvailable;
+          return '• ${item.name}: المطلوب ${requested.toStringAsFixed(2)}، '
+              'المتاح ${item.stockAvailable.toString()}، '
+              'النقص ${shortfall.toStringAsFixed(2)}';
+        }).join('\n');
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('طلب مسبق لنقص المخزون'),
+            content: Text(
+              '$details\n\nيمكن إرسال الطلب كطلب مسبق. لن تُخصم كمية من '
+              'المخزون الفعلي، وقد يتأخر اعتماده حتى توفر المواد. هل تريد المتابعة؟',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('العودة'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('إرسال كطلب مسبق'),
+              ),
+            ],
+          ),
+        );
+        if (accepted == true && mounted) {
+          await _submitOrder(
+            fromReviewDialog: fromReviewDialog,
+            preorderAccepted: true,
+          );
+        }
+        return;
+      }
+    }
+
     setState(() => _isSubmitting = true);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
@@ -1517,6 +1573,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
         status: 'pending',
         currency: _cart.first.currency,
         note: _orderNoteCtrl.text,
+        preorderAccepted: preorderAccepted,
         clientRequestId: clientRequestId,
         items: _cart
             .map((i) => OrderItem(
@@ -1698,9 +1755,10 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                                 : GridView.builder(
                                     padding: const EdgeInsets.all(8),
                                     gridDelegate:
-                                        const SliverGridDelegateWithFixedCrossAxisCount(
+                                        SliverGridDelegateWithFixedCrossAxisCount(
                                       crossAxisCount: 2,
-                                      childAspectRatio: 0.75,
+                                      childAspectRatio:
+                                          _isStaffOrder ? 0.68 : 0.75,
                                       crossAxisSpacing: 8,
                                       mainAxisSpacing: 8,
                                     ),
@@ -1711,9 +1769,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                                         widget.session['role']?.toString() ??
                                             '',
                                       );
-                                      final wholesalePermission =
-                                          widget.session[
-                                              'can_view_wholesale_price'];
+                                      final wholesalePermission = widget
+                                          .session['can_view_wholesale_price'];
                                       return ProductCardWidget(
                                         product: p,
                                         canViewWholesale:
@@ -1723,6 +1780,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                                                 wholesalePermission == 1 ||
                                                 wholesalePermission == '1' ||
                                                 wholesalePermission == 'true',
+                                        canViewStock: _isStaffOrder,
                                         onTap: () => _showAddItemDialog(p),
                                         onLongPress: () =>
                                             _showProductDetails(p),

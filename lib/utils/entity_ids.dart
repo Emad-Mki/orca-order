@@ -21,6 +21,9 @@ class EntityIdPrefixes {
   static const auditLog = 'AUD';
   static const salesInvoiceAudit = 'AIA';
   static const notifications = 'NTF';
+  static const salesReturns = 'RMA';
+  static const salesReturnItems = 'RIT';
+  static const salesReturnAllocations = 'RAL';
 
   static const all = <String>{
     users,
@@ -41,6 +44,9 @@ class EntityIdPrefixes {
     auditLog,
     salesInvoiceAudit,
     notifications,
+    salesReturns,
+    salesReturnItems,
+    salesReturnAllocations,
   };
 
   static bool isNewFormat(

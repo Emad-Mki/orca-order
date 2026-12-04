@@ -287,7 +287,9 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
 
   /// تحديث حالة الطلب
   Future<bool> updateStatus(String newStatus,
-      {String? reason, bool proxyForCustomer = false}) async {
+      {String? reason,
+      String? creditOverrideReason,
+      bool proxyForCustomer = false}) async {
     if (_currentOrder == null || _isLoading) return false;
 
     _isLoading = true;
@@ -299,6 +301,7 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
         _currentOrder!.orderId,
         newStatus,
         reason: reason,
+        creditOverrideReason: creditOverrideReason,
         proxyForCustomer: proxyForCustomer,
       );
 

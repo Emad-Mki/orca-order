@@ -9,12 +9,14 @@ import '../services/api_service.dart';
 import '../services/fcm_service.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
+import '../utils/number_utils.dart';
 import '../widgets/app_update_settings_tile.dart';
 import '../widgets/guided_tour.dart';
 import '../services/guide_coordinator.dart';
 import 'profile_screen.dart';
 import 'sales_settings_screen.dart';
 import 'offers_admin_screen.dart';
+import 'admin_notification_create_screen.dart';
 
 /// شاشة الإعدادات
 class SettingsScreen extends StatefulWidget {
@@ -219,7 +221,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _updateConfig() async {
     final idWidthText = _idSequenceWidthCtrl.text.trim();
-    final idWidth = idWidthText.isEmpty ? null : int.tryParse(idWidthText);
+    final idWidth =
+        idWidthText.isEmpty ? null : tryParseFormattedInteger(idWidthText);
     if (idWidthText.isNotEmpty &&
         (idWidth == null || idWidth < 6 || idWidth > 12)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -293,15 +296,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             final message = entry['message'] ?? entry.toString();
             return [
               if (row != null) 'السطر $row',
-              if (code != null && code.toString().isNotEmpty)
-                'المنتج $code',
+              if (code != null && code.toString().isNotEmpty) 'المنتج $code',
               message.toString(),
             ].join(' — ');
           }
 
           final reportLines = <String>[
-            if (response['message'] != null)
-              response['message'].toString(),
+            if (response['message'] != null) response['message'].toString(),
             if (errors.isNotEmpty) 'الأخطاء:',
             ...errors.map(formatEntry),
             if (warnings.isNotEmpty) 'التنبيهات:',
@@ -310,9 +311,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           await showDialog<void>(
             context: context,
             builder: (dialogContext) => AlertDialog(
-              title: Text(errors.isEmpty
-                  ? 'تقرير المزامنة'
-                  : 'تقرير أخطاء الاستيراد'),
+              title: Text(
+                  errors.isEmpty ? 'تقرير المزامنة' : 'تقرير أخطاء الاستيراد'),
               content: SizedBox(
                 width: 440,
                 height: 320,
@@ -800,6 +800,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 target(1, 'راجع حالة الإشعارات وأعد مزامنة الجهاز عند الحاجة.',
                     _buildNotificationDiagnostics()),
+                if (role == AppRole.admin || role == AppRole.manager) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.campaign_outlined),
+                      title: const Text('إرسال إشعار عبر التطبيق'),
+                      subtitle: const Text(
+                          'إنشاء إشعار يدوي للزبائن المحددين أو جميع الزبائن'),
+                      trailing: const Icon(Icons.chevron_left),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const AdminNotificationCreateScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
                 target(
                     2,
                     'اختر المظهر الفاتح أو الداكن أو إعداد الجهاز.',
@@ -899,6 +920,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 16),
                     TextField(
                       controller: _idSequenceWidthCtrl,
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(
+                          allowDecimal: false,
+                        ),
+                      ],
                       enabled: !_loading,
                       onChanged: (_) => setState(() {}),
                       keyboardType: TextInputType.number,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../utils/permissions.dart';
+import '../utils/number_utils.dart';
 import '../widgets/order_skeleton.dart';
 import '../widgets/sales_customer_form.dart';
 import 'customer_statement_screen.dart';
@@ -55,6 +56,23 @@ class _CustomersScreenState extends State<CustomersScreen> {
         !(_searchDebounce?.isActive ?? false)) {
       _loadPage(_revision, _nextOffset!);
     }
+  }
+
+  String? _agingSummary(dynamic raw) {
+    if (raw is! Map) return null;
+    double read(String key) {
+      final value = raw[key];
+      return value is num ? value.toDouble() : double.tryParse('$value') ?? 0;
+    }
+
+    final notDue = read('not_due_usd');
+    final overdue = read('overdue_1_30_usd') +
+        read('overdue_31_60_usd') +
+        read('overdue_61_90_usd') +
+        read('overdue_over_90_usd');
+    if (notDue <= 0.005 && overdue <= 0.005) return null;
+    return 'غير مستحق: \$${notDue.toStringAsFixed(2)}'
+        ' · متأخر: \$${overdue.toStringAsFixed(2)}';
   }
 
   void _filtersChanged() {
@@ -336,7 +354,30 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                            '${c['company_name'] ?? ''}\n${c['phone'] ?? ''} | ${c['province'] ?? ''}\nالحالة: ${c['status'] ?? '-'}'),
+                                          '${c['company_name'] ?? ''}\n'
+                                          '${c['phone'] ?? ''} | ${c['province'] ?? ''}\n'
+                                          'الحالة: ${c['status'] ?? '-'}',
+                                        ),
+                                        if (toSafeDouble(
+                                                    c['credit_limit_usd']) >
+                                                0 ||
+                                            toSafeDouble(
+                                                    c['payment_term_days']) >
+                                                0)
+                                          Text(
+                                            'حد الائتمان: ${toSafeDouble(c['credit_limit_usd']) <= 0 ? 'غير محدد' : '\$${toSafeDouble(c['credit_limit_usd']).toStringAsFixed(2)}'}'
+                                            ' · مدة السداد: ${c['payment_term_days'] ?? 0} يوم',
+                                          ),
+                                        if (c['credit_exceeded'] == true)
+                                          Text(
+                                            'تجاوز حد الائتمان',
+                                            style: TextStyle(
+                                              color: theme.colorScheme.error,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        if (_agingSummary(c['aging']) != null)
+                                          Text(_agingSummary(c['aging'])!),
                                         if ({
                                               AppRole.admin,
                                               AppRole.manager,
@@ -452,9 +493,16 @@ class _CustomerDetails extends StatelessWidget {
         'phone',
         'province',
         'address',
-        'notes'
+        'notes',
+        'credit_limit_usd',
+        'payment_term_days',
       ])
-        field: TextEditingController(text: customer[field]?.toString() ?? ''),
+        field: TextEditingController(
+          text: customer[field]?.toString() ??
+              (field == 'credit_limit_usd' || field == 'payment_term_days'
+                  ? '0'
+                  : ''),
+        ),
     };
     var saving = false;
     final route = DialogRoute<bool>(
@@ -476,9 +524,23 @@ class _CustomerDetails extends StatelessWidget {
                     'province': 'المدينة',
                     'address': 'العنوان',
                     'notes': 'الملاحظات',
+                    'credit_limit_usd': 'حد الائتمان (USD، صفر = غير محدد)',
+                    'payment_term_days': 'مدة السداد (بالأيام)',
                   }.entries)
                     TextField(
                       controller: fields[entry.key],
+                      keyboardType: entry.key == 'credit_limit_usd' ||
+                              entry.key == 'payment_term_days'
+                          ? const TextInputType.numberWithOptions(decimal: true)
+                          : TextInputType.text,
+                      inputFormatters: entry.key == 'credit_limit_usd' ||
+                              entry.key == 'payment_term_days'
+                          ? [
+                              ThousandsSeparatorInputFormatter(
+                                allowDecimal: entry.key == 'credit_limit_usd',
+                              ),
+                            ]
+                          : null,
                       decoration: InputDecoration(labelText: entry.value),
                     ),
                 ],
@@ -499,13 +561,38 @@ class _CustomerDetails extends StatelessWidget {
                           );
                           return;
                         }
+                        final creditLimit = tryParseFormattedNumber(
+                              fields['credit_limit_usd']!.text,
+                            ) ??
+                            0;
+                        final paymentTermDays = tryParseFormattedInteger(
+                              fields['payment_term_days']!.text,
+                            ) ??
+                            0;
+                        if (!creditLimit.isFinite ||
+                            creditLimit < 0 ||
+                            paymentTermDays < 0 ||
+                            paymentTermDays > 3650) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'تحقق من حد الائتمان ومدة السداد (0 إلى 3650 يومًا)',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
                         setDialogState(() => saving = true);
                         try {
                           await ApiService().customers.updateCustomer(
                             customer['customer_id'].toString(),
                             {
                               for (final entry in fields.entries)
-                                entry.key: entry.value.text.trim()
+                                if (entry.key != 'credit_limit_usd' &&
+                                    entry.key != 'payment_term_days')
+                                  entry.key: entry.value.text.trim(),
+                              'credit_limit_usd': creditLimit,
+                              'payment_term_days': paymentTermDays,
                             },
                           );
                           if (context.mounted) Navigator.pop(context, true);
@@ -555,6 +642,10 @@ class _CustomerDetails extends StatelessWidget {
           Text('المدينة: ${customer['province'] ?? '-'}'),
           Text('العنوان: ${customer['address'] ?? '-'}'),
           Text('الحالة: ${customer['status'] ?? '-'}'),
+          Text(
+            'حد الائتمان: ${toSafeDouble(customer['credit_limit_usd']) <= 0 ? 'غير محدد' : '\$${toSafeDouble(customer['credit_limit_usd']).toStringAsFixed(2)}'}',
+          ),
+          Text('مدة السداد: ${customer['payment_term_days'] ?? 0} يوم'),
           const Divider(height: 32),
           if ({AppRole.admin, AppRole.manager, AppRole.accountant}
                   .contains(role) &&

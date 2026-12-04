@@ -86,6 +86,11 @@ void main() {
     expect(template, contains('{{#shipment_summary}}'));
     expect(template, contains('الشحن: {{shipment_summary}}'));
     expect(template, contains('{{#accounting_invoice_no}}'));
+    expect(template, isNot(contains('رقم الزبون:')));
+    expect(template, isNot(contains('{{customer_number}}')));
+    expect(template, contains('هاتف الزبون:'));
+    expect(template, contains('{{#due_date}}'));
+    expect(template, contains('تاريخ الاستحقاق:'));
     expect(template, isNot(contains('رصيد السابق:')));
     expect(template, isNot(contains('رصيد نهائي مع السابق:')));
     expect(template, isNot(contains('المدفوع:')));
@@ -111,6 +116,8 @@ void main() {
     expect(values['print_date'], '2026/11/23');
 
     final storedValues = SalesInvoicePdf.invoiceValuesForTesting({
+      'phone': '0123456789',
+      'customer_id': 'C-104',
       'subtotal': '462.500',
       'discount': '0.00',
       'net_total': '462.50',
@@ -120,6 +127,16 @@ void main() {
     });
     expect(storedValues['subtotal'], '462.500');
     expect(storedValues['net_total'], '462.50');
+    expect(storedValues['customer_phone'], '0123456789');
+  });
+
+  test('prefers the customer phone field over invoice buyer phone', () {
+    final values = SalesInvoicePdf.invoiceValuesForTesting({
+      'phone': '00963 944 123456',
+      'buyer_phone': '0999999999',
+      'items': const [],
+    });
+    expect(values['customer_phone'], '00963 944 123456');
   });
 
   test('names exported PDFs with invoice number and export date', () {

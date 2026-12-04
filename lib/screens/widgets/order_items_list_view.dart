@@ -98,18 +98,7 @@ class OrderItemsListView extends StatelessWidget {
                   _buildQuantityRow(
                       context, 'المجهز', item.quantityPrepared!, item,
                       color: Colors.orange, isBold: true),
-                if (item.customerNote?.toString().isNotEmpty == true)
-                  Text('ملاحظة الزبون: ${item.customerNote}',
-                      style: const TextStyle(
-                          fontSize: 12, fontStyle: FontStyle.italic)),
-                if (item.accountantNote?.toString().isNotEmpty == true)
-                  Text('ملاحظة المحاسب: ${item.accountantNote}',
-                      style: TextStyle(
-                          fontSize: 12, color: theme.colorScheme.primary)),
-                if (item.warehouseNote?.toString().isNotEmpty == true)
-                  Text('ملاحظة المستودع: ${item.warehouseNote}',
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.orange)),
+                _buildNotes(context, item, userRole),
                 if (item.warehousePackageNumbers?.isNotEmpty == true)
                   Text(
                     'الطرد: ${item.warehousePackageNumbers} - ${_packageTypeLabel(item)}',
@@ -155,6 +144,95 @@ class OrderItemsListView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildNotes(BuildContext context, OrderItem item, AppRole userRole) {
+    final theme = Theme.of(context);
+    final notes = <({String title, String? text, IconData icon, Color color})>[
+      (
+        title: 'ملاحظة الزبون',
+        text: item.customerNote,
+        icon: Icons.chat_bubble_outline,
+        color: theme.colorScheme.primary,
+      ),
+      if (const {
+        AppRole.admin,
+        AppRole.manager,
+        AppRole.accountant,
+        AppRole.customer,
+        AppRole.warehouse,
+      }.contains(userRole))
+        (
+          title: 'ملاحظة المحاسب',
+          text: item.accountantNote,
+          icon: Icons.edit_note,
+          color: theme.colorScheme.tertiary,
+        ),
+      if (const {
+        AppRole.admin,
+        AppRole.manager,
+        AppRole.accountant,
+        AppRole.warehouse,
+      }.contains(userRole))
+        (
+          title: 'ملاحظة المستودع',
+          text: item.warehouseNote,
+          icon: Icons.warehouse_outlined,
+          color: Colors.orange.shade800,
+        ),
+    ].where((note) => note.text?.trim().isNotEmpty == true).toList();
+
+    if (notes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: notes
+            .map(
+              (note) => Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: note.color.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: note.color.withValues(alpha: 0.22),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(note.icon, size: 18, color: note.color),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            note.title,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: note.color,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            note.text!.trim(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+            .toList(),
+      ),
     );
   }
 

@@ -69,8 +69,12 @@ class _GuidedTourState extends State<GuidedTour> {
       disableBarrierInteraction: true,
       semanticEnable: true,
       globalTooltipActionConfig: const TooltipActionConfig(
-        position: TooltipActionPosition.insideRight,
-        mainAxisSize: MainAxisSize.min,
+        position: TooltipActionPosition.inside,
+        alignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        actionGap: 8,
+        gapBetweenContentAndAction: 16,
+        mainAxisSize: MainAxisSize.max,
       ),
       globalTooltipActions: const [
         TooltipActionButton(
@@ -181,10 +185,30 @@ class _GuidedTourState extends State<GuidedTour> {
     return Showcase(
       key: _keys[index],
       scope: _scope,
+      title: 'إرشادات الاستخدام',
       description: description,
+      titleTextAlign: TextAlign.start,
+      descriptionTextAlign: TextAlign.start,
       descriptionTextDirection: TextDirection.rtl,
       tooltipBackgroundColor: colors.surface,
       textColor: colors.onSurface,
+      titleTextStyle: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.bold,
+          ),
+      descTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: colors.onSurface,
+            height: 1.5,
+          ),
+      tooltipPadding: const EdgeInsets.all(18),
+      titlePadding: const EdgeInsets.only(bottom: 6),
+      descriptionPadding: const EdgeInsets.only(bottom: 4),
+      tooltipBorderRadius: BorderRadius.circular(18),
+      targetShapeBorder: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      targetPadding: const EdgeInsets.all(4),
+      overlayOpacity: 0.72,
       disableDefaultTargetGestures: true,
       child: child,
     );

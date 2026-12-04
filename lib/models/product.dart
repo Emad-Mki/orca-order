@@ -21,6 +21,12 @@ class Product {
   final double? offerPrice;
   final double quantity;
   final double? stockQuantity;
+  final double reservedQuantity;
+  final double isolatedQuantity;
+  final double damagedQuantity;
+  final double availableForSale;
+  final double expectedInboundQuantity;
+  final double reservationShortageQuantity;
   final double? minOrderQuantity;
   final String? brand;
   final bool? isActive;
@@ -62,6 +68,12 @@ class Product {
     this.offerPrice,
     this.quantity = 0,
     this.stockQuantity,
+    this.reservedQuantity = 0,
+    this.isolatedQuantity = 0,
+    this.damagedQuantity = 0,
+    this.availableForSale = 0,
+    this.expectedInboundQuantity = 0,
+    this.reservationShortageQuantity = 0,
     this.minOrderQuantity,
     this.brand,
     this.isActive,
@@ -164,6 +176,16 @@ class Product {
       stockQuantity: stockValue is num
           ? stockValue.toDouble()
           : double.tryParse(stockValue?.toString().trim() ?? ''),
+      reservedQuantity: _parseOptionalNumber(json['reserved_quantity']) ?? 0,
+      isolatedQuantity: _parseOptionalNumber(json['isolated_quantity']) ?? 0,
+      damagedQuantity: _parseOptionalNumber(json['damaged_quantity']) ?? 0,
+      availableForSale: _parseOptionalNumber(json['available_for_sale']) ??
+          _parseOptionalNumber(json['quantity']) ??
+          0,
+      expectedInboundQuantity:
+          _parseOptionalNumber(json['expected_inbound_quantity']) ?? 0,
+      reservationShortageQuantity:
+          _parseOptionalNumber(json['reservation_shortage_quantity']) ?? 0,
       minOrderQuantity: json['min_order_quantity'] is num
           ? (json['min_order_quantity'] as num).toDouble()
           : double.tryParse(
@@ -321,6 +343,13 @@ class Product {
         'quantity_unit': quantityUnit,
         'offer_price': offerPrice,
         'quantity': quantity,
+        'physical_quantity': stockQuantity ?? quantity,
+        'reserved_quantity': reservedQuantity,
+        'isolated_quantity': isolatedQuantity,
+        'damaged_quantity': damagedQuantity,
+        'available_for_sale': availableForSale,
+        'expected_inbound_quantity': expectedInboundQuantity,
+        'reservation_shortage_quantity': reservationShortageQuantity,
         'stock_quantity': stockQuantity,
         'min_order_quantity': minOrderQuantity,
         'brand': brand,

@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
-import 'homepage_screen.dart';
 import '../utils/number_utils.dart';
+import '../utils/permissions.dart';
+import 'customer_statement_pdf_screen.dart';
 
 /// شاشة كشف حساب العميل
 class CustomerStatementScreen extends StatefulWidget {
@@ -15,28 +16,84 @@ class CustomerStatementScreen extends StatefulWidget {
 
 class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
   Map<String, dynamic>? _data;
+  List<Map<String, dynamic>> _customers = const [];
+  String? _selectedCustomerId;
+  bool _canSelectCustomer = false;
   bool _isLoading = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _fetchStatement();
+    final user = ApiService().currentUser ?? const <String, dynamic>{};
+    final role = PermissionHelper.fromString(
+      (user['role'] ?? '').toString(),
+    );
+    _canSelectCustomer = const {
+      AppRole.admin,
+      AppRole.manager,
+      AppRole.accountant
+    }.contains(role);
+    _selectedCustomerId = widget.customerId ??
+        (role == AppRole.customer ? user['customer_id']?.toString() : null);
+    if (_canSelectCustomer) {
+      _loadCustomers();
+    } else {
+      _fetchStatement();
+    }
   }
 
-  Future<void> _fetchStatement() async {
+  Future<void> _loadCustomers() async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
-      final session =
-          context.findAncestorStateOfType<HomePageState>()?.widget.session;
+      final customers = await ApiService().sales.getCustomers();
+      if (!mounted) return;
+      setState(() {
+        _customers = customers;
+        _isLoading = false;
+      });
+      if (_selectedCustomerId != null &&
+          (widget.customerId != null ||
+              customers.any((customer) =>
+                  customer['customer_id']?.toString() ==
+                  _selectedCustomerId))) {
+        await _fetchStatement();
+      } else if (_selectedCustomerId != null) {
+        setState(() {
+          _selectedCustomerId = null;
+          _data = null;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _fetchStatement({String? customerId}) async {
+    final selectedId = customerId ?? _selectedCustomerId;
+    if (selectedId == null || selectedId.isEmpty) {
+      setState(() {
+        _data = null;
+        _isLoading = false;
+        _error = null;
+      });
+      return;
+    }
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
       final response = await ApiService().post({
         'action': 'getCustomerStatement',
-        'customer_id': widget.customerId,
-        'username': session?['username'],
-        'token': session?['token'],
+        'customer_id': selectedId,
       });
       if (mounted) {
         setState(() {
@@ -55,56 +112,67 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
   }
 
   Future<void> _exportPdf() async {
-    setState(() => _isLoading = true);
-    try {
-      final session =
-          context.findAncestorStateOfType<HomePageState>()?.widget.session;
-      await ApiService().post({
-        'action': 'exportStatement',
-        'customer_id': widget.customerId,
-        'username': session?['username'],
-        'token': session?['token'],
-      });
-
-      if (mounted) {
-        setState(() => _isLoading = false);
-        // في هذا المستوى من المشروع، سنكتفي بإظهار رسالة نجاح.
-        // لإكمال الوظيفة، يجب إضافة path_provider و open_file_plus
-        // واستخدام Base64 لتحويله إلى ملف وفتحه.
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'تم إنشاء ملف PDF بنجاح. يرجى تفعيل إضافات حفظ الملفات للمتابعة.')));
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('خطأ في التصدير: $e')));
-      }
-    }
+    final data = _data;
+    if (data == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CustomerStatementPdfScreen(
+          data: Map<String, dynamic>.from(data),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (_isLoading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return Center(child: Text('خطأ: $_error'));
+    if (_error != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('كشف الحساب')),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('تعذر تحميل كشف الحساب: $_error'),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed:
+                    _canSelectCustomer ? _loadCustomers : _fetchStatement,
+                child: const Text('إعادة المحاولة'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_data == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('كشف حساب الزبائن')),
+        body: _customerSelector(),
+      );
+    }
 
     final statement = _data!['statement'] as List? ?? [];
     final balance = _data!['finalBalance'] ?? 0;
     final needsReview = _data!['needs_manual_review'] == true;
-    final customer = _data!['customer'];
+    final customer = Map<String, dynamic>.from(
+      _data!['customer'] as Map? ?? const {},
+    );
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.customerId != null
-            ? 'كشف: ${customer['full_name']}'
-            : 'كشف حسابي'),
+        title: Text(
+          _canSelectCustomer
+              ? 'كشف: ${customer['full_name'] ?? ''}'
+              : 'كشف حسابي',
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.picture_as_pdf),
-            onPressed: _exportPdf,
+            onPressed: _isLoading ? null : _exportPdf,
             tooltip: 'تصدير PDF',
           ),
           IconButton(
@@ -115,6 +183,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
       ),
       body: Column(
         children: [
+          if (_canSelectCustomer) _customerSelector(),
           Container(
             padding: const EdgeInsets.all(20),
             color: theme.colorScheme.primary,
@@ -218,6 +287,66 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _customerSelector() {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _selectedCustomerId,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'اختر اسم الزبون',
+              prefixIcon: Icon(Icons.person_search),
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              ..._customers,
+              if (_data != null &&
+                  !_customers.any((customer) =>
+                      customer['customer_id']?.toString() ==
+                      _selectedCustomerId))
+                Map<String, dynamic>.from(
+                  _data!['customer'] as Map? ?? const {},
+                ),
+            ].map((customer) {
+              final id = customer['customer_id']?.toString() ?? '';
+              final name = customer['full_name']?.toString().trim() ?? '';
+              final company = customer['company_name']?.toString().trim() ?? '';
+              return DropdownMenuItem<String>(
+                value: id,
+                child: Text(
+                  company.isEmpty || company == name
+                      ? name
+                      : '$name · $company',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+            }).toList(),
+            onChanged: (customerId) {
+              if (customerId == null) return;
+              setState(() {
+                _selectedCustomerId = customerId;
+                _data = null;
+              });
+              _fetchStatement(customerId: customerId);
+            },
+          ),
+          if (_selectedCustomerId == null)
+            const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: Text(
+                'اختر زبونًا لعرض كشف حسابه.',
+                textAlign: TextAlign.center,
+              ),
+            ),
         ],
       ),
     );

@@ -25,7 +25,7 @@ class PricingItem {
   final String imageUrl;
   final double requestedQuantity;
   final double? initialPriceOffer;
-  final int stockAvailable;
+  final double stockAvailable;
 
   double quantity;
   String unit;
@@ -162,7 +162,7 @@ class PricingItem {
       requestedQuantity: item.quantityRequested ?? 0.0,
       quantity: item.quantityApproved ?? item.quantityRequested ?? 0.0,
       unit: item.unit,
-      stockAvailable: product?.stock ?? item.stockAvailable,
+      stockAvailable: product?.stock.toDouble() ?? item.stockAvailable,
       unitPrice: item.finalPrice,
       initialPriceOffer: item.priceOffer ?? item.defaultPrice,
       available: !item.isUnavailable,
@@ -472,7 +472,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
         final item = Map<String, dynamic>.from(value);
         double number(dynamic value, {double fallback = 0}) {
           if (value is num) return value.toDouble();
-          return double.tryParse(value?.toString() ?? '') ?? fallback;
+          return tryParseFormattedNumber(value) ?? fallback;
         }
 
         final availableUnits = (item['available_units'] as List? ?? const [])
@@ -487,8 +487,9 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
         }
         final quantityText = item['quantity_input']?.toString() ?? '0';
         final priceText = item['price_input']?.toString() ?? '';
-        final quantity = double.tryParse(quantityText);
-        final price = priceText.isEmpty ? null : double.tryParse(priceText);
+        final quantity = tryParseFormattedNumber(quantityText);
+        final price =
+            priceText.isEmpty ? null : tryParseFormattedNumber(priceText);
         double? optionalNumber(dynamic value) =>
             value == null ? null : number(value);
         if (quantity == null || (priceText.isNotEmpty && price == null)) {
@@ -508,7 +509,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
           requestedQuantity: number(item['requested_quantity']),
           quantity: quantity,
           unit: unit,
-          stockAvailable: number(item['stock_available']).toInt(),
+          stockAvailable: number(item['stock_available']),
           unitPrice: price,
           initialPriceOffer: item['initial_price_offer'] == null
               ? null
@@ -621,7 +622,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                                 requestedQuantity: 0,
                                 quantity: 1,
                                 unit: p.unit,
-                                stockAvailable: p.stock,
+                                stockAvailable: p.stock.toDouble(),
                                 unitPrice: p.price,
                                 availableUnits: p.units ?? [p.unit],
                                 unitFactors: {
@@ -1204,11 +1205,15 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                                     contentPadding:
                                         EdgeInsets.symmetric(vertical: 8),
                                   ),
+                                  inputFormatters: const [
+                                    ThousandsSeparatorInputFormatter(),
+                                  ],
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
                                           decimal: true),
                                   onChanged: (val) {
-                                    item.quantity = double.tryParse(val) ?? 0;
+                                    item.quantity =
+                                        tryParseFormattedNumber(val) ?? 0;
                                     setState(() {}); // Update subtotal
                                   },
                                 ),
@@ -1286,10 +1291,13 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                                       item.initialPriceOffer!)
                                   : '',
                             ),
+                            inputFormatters: const [
+                              ThousandsSeparatorInputFormatter(),
+                            ],
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (val) {
-                              item.unitPrice = double.tryParse(val);
+                              item.unitPrice = tryParseFormattedNumber(val);
                               setState(() {}); // Update subtotal and status
                             },
                           ),
@@ -1395,17 +1403,20 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                   ),
                 ],
               ),
-              if (!item.available || item.note.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: TextFormField(
-                    initialValue: item.note,
-                    decoration: const InputDecoration(
-                        hintText: 'ملاحظة على البند...',
-                        border: UnderlineInputBorder()),
-                    onChanged: (val) => setState(() => item.note = val),
-                  ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextFormField(
+                  initialValue: item.note,
+                  decoration: const InputDecoration(
+                      labelText: 'ملاحظة على المادة',
+                      hintText: 'اكتب ملاحظة للمادة...',
+                      border: UnderlineInputBorder()),
+                  onChanged: (val) {
+                    item.note = val;
+                    _scheduleLocalDraftSave();
+                  },
                 ),
+              ),
             ],
           ),
         ),
@@ -1552,6 +1563,9 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
             const SizedBox(height: 4),
             TextField(
               controller: _discountController,
+              inputFormatters: const [
+                ThousandsSeparatorInputFormatter(),
+              ],
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(

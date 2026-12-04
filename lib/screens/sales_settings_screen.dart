@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../settings/setting_definitions.dart';
 import '../utils/guarded_navigation.dart';
+import '../utils/number_utils.dart';
 
 class SalesSettingsScreen extends StatefulWidget {
   const SalesSettingsScreen({
@@ -121,10 +122,10 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
   }
 
   Future<void> _save() async {
-    final usd = int.tryParse(_usdDecimals.text.trim());
-    final syp = int.tryParse(_sypDecimals.text.trim());
+    final usd = tryParseFormattedInteger(_usdDecimals.text.trim());
+    final syp = tryParseFormattedInteger(_sypDecimals.text.trim());
     final rateText = _rate.text.trim();
-    final rate = rateText.isEmpty ? null : double.tryParse(rateText);
+    final rate = rateText.isEmpty ? null : tryParseFormattedNumber(rateText);
     if (!SettingDefinitions.invoiceCurrency.isValid(_invoiceCurrency) ||
         !SettingDefinitions.shamCurrency.isValid(_shamCurrency) ||
         !SettingDefinitions.productCurrency.isValid(_productCurrency) ||
@@ -165,7 +166,7 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
         'invoice_currency': _invoiceCurrency,
         'sham_cash_currency': _shamCurrency,
         'default_product_currency': _productCurrency,
-        'rate_syp_per_usd': rateText,
+        'rate_syp_per_usd': rate,
         'usd_decimals': usd,
         'syp_decimals': syp,
         'expected_settings': _loadedSettings,
@@ -294,6 +295,9 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: _rate,
+                        inputFormatters: const [
+                          ThousandsSeparatorInputFormatter(),
+                        ],
                         onChanged: (_) => setState(() {}),
                         enabled: !_saving,
                         keyboardType: const TextInputType.numberWithOptions(
@@ -309,6 +313,11 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
                           Expanded(
                             child: TextField(
                               controller: _usdDecimals,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(
+                                  allowDecimal: false,
+                                ),
+                              ],
                               onChanged: (_) => setState(() {}),
                               enabled: !_saving,
                               keyboardType: TextInputType.number,
@@ -320,6 +329,11 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
                           Expanded(
                             child: TextField(
                               controller: _sypDecimals,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(
+                                  allowDecimal: false,
+                                ),
+                              ],
                               onChanged: (_) => setState(() {}),
                               enabled: !_saving,
                               keyboardType: TextInputType.number,

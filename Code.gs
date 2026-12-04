@@ -9,29 +9,32 @@
 // ============================================================
 const H = {
   Users: ['user_id','username','password_hash','salt','full_name','phone','role','customer_id','status','must_change_password','created_at','last_login','city','address','email','customer_type','internal_notes','sales_stock_id','cash_box_id','updated_at','updated_by','can_view_wholesale_price','wholesale_price_permission_updated_by','wholesale_price_permission_updated_at'],
-  Customers: ['customer_id','full_name','company_name','phone','address','province','notes','opening_usd','opening_syp','status','created_at','is_system_record','creation_request_id'],
-  Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit'],
+  Customers: ['customer_id','full_name','company_name','phone','address','province','notes','opening_usd','opening_syp','status','created_at','is_system_record','creation_request_id','credit_limit_usd','payment_term_days'],
+  Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit','isolated_quantity','damaged_quantity','expected_inbound_quantity'],
   Offers: ['offer_id','product_code','title','unit','old_price','offer_price','currency','min_quantity','starts_at','ends_at','note','enabled','sort_order','revision','created_at','created_by','updated_at','updated_by','archived_at','archived_by','bundle_items'],
-  Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id'],
+  Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id','financial_posting_status','financial_posting_id','financial_posted_at','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at','reservation_status','reserved_at','reservation_expires_at','reservation_released_at','reservation_released_by','reservation_release_reason','preorder_accepted'],
   Order_Items: ['item_id', 'order_id', 'order_number', 'code', 'name_snapshot', 'unit', 'unit_factor', 'base_price_snapshot', 'unit_price_snapshot', 'unit_1', 'unit_2', 'factor_2', 'unit_3', 'factor_3', 'quantity_requested', 'quantity_approved', 'quantity_prepared', 'display_price_snapshot', 'final_price', 'currency', 'status', 'customer_note', 'accountant_note', 'warehouse_note', 'warehouse_package_numbers', 'warehouse_package_type', 'warehouse_custom_package_type', 'total_price', 'offer_id', 'offer_revision', 'offer_old_price', 'offer_min_quantity', 'offer_starts_at', 'offer_ends_at'],
   Customer_Product_Prices: ['customer_id','product_code','unit','unit_factor','currency','unit_price','source_type','source_id','source_number','updated_at','updated_by'],
-  Payments: ['payment_id','customer_id','order_id','amount','currency','box_type','method','payment_date','note','created_by','created_at','action_type','payment_method','invoice_currency','invoice_equivalent','exchange_rate','reference','client_request_id','change_amount','change_currency','receipt_id','reversal_of'],
+  Payments: ['payment_id','customer_id','order_id','amount','currency','box_type','method','payment_date','note','created_by','created_at','action_type','payment_method','invoice_currency','invoice_equivalent','exchange_rate','reference','client_request_id','change_amount','change_currency','receipt_id','reversal_of','return_id','credit_source_invoice_id'],
   Boxes_Balance: ['box_id','box_name','currency','balance','last_updated'],
   Sham_Cash_Balance: ['id','currency','balance','last_updated'],
-  Inventory_Movements: ['movement_id','code','type','quantity','note','created_by','created_at', 'reference_id', 'posting_id', 'is_correction'],
+  Inventory_Movements: ['movement_id','code','type','quantity','note','created_by','created_at', 'reference_id', 'posting_id', 'is_correction','return_item_id','client_request_id'],
   Shipments: ['shipment_id','order_id','delivery_method','carrier','tracking_no','province','shipping_cost_internal','package_count','carton_count','bag_count','shipping_date','status','note','warehouse_note','invoice_id','package_types_json','weight_kg','dimensions','client_request_id'],
   Low_Stock_Requests: ['request_id','code','requested_qty','status','note','created_by','created_at'],
-  Notifications: ['notification_id','event_id','event_type','title','body','target_role','target_user_id','customer_id','order_id','invoice_id','product_id','deep_link','created_at','sent_at','read_at','is_read','status','created_by','retry_count','last_error','last_attempt_at','delivered_device_ids','user_id','type','entity_type','entity_id'],
+  Notifications: ['notification_id','event_id','event_type','title','body','target_role','target_user_id','customer_id','order_id','invoice_id','product_id','deep_link','created_at','sent_at','read_at','is_read','status','created_by','retry_count','last_error','last_attempt_at','delivered_device_ids','user_id','type','entity_type','entity_id','recipient_type','recipient_count'],
   User_Devices: ['device_id','user_id','fcm_token','fcm_target_type','platform','app_version','last_active_at','is_active','enabled','created_at','updated_at'],
   Audit_Log: ['log_id','user_id','action','entity','entity_id','details','created_at'],
   Sessions: ['token','user_id','expires_at'],
   Product_Images: ['image_name', 'normalized_name', 'file_id', 'image_url', 'mime_type', 'last_checked', 'status', 'modified_time'],
   New_Products: ['code','name','description','unit','price','image_url','show_in_new','created_at'],
   Sales_Stock: ['user_id','code','quantity','updated_at','updated_by'],
-  Sales_Invoices: ['invoice_id','invoice_number','created_by','created_by_role','customer_id','customer_name','buyer_name','buyer_phone','seller_id','invoice_date','created_at','updated_at','modified_by','revision','status','stock_source','currency','subtotal','discount','net_total','amount_received','payment_currency','payment_method','rate_syp_per_usd','equivalent_received','change_amount','net_received','notes','payment_reference','cash_box_id','client_request_id','total_received_usd','total_refunded_usd','net_paid_usd','balance_due_usd','financial_status','payment_detail_version','void_request_id','void_reason'],
-  Sales_Invoice_Items: ['item_id','invoice_id','code','name_snapshot','unit','quantity','unit_price','line_total','note','stock_source'],
-  Sales_Invoice_Audit: ['audit_id','invoice_id','user_id','created_at','action','reason','before_json','after_json'],
-  Sales_Invoice_Allocations: ['allocation_id','receipt_id','invoice_id','customer_id','amount_usd','created_by','created_at','client_request_id'],
+  Sales_Invoices: ['invoice_id','invoice_number','created_by','created_by_role','customer_id','customer_name','buyer_name','buyer_phone','seller_id','invoice_date','created_at','updated_at','modified_by','revision','status','stock_source','currency','subtotal','discount','net_total','amount_received','payment_currency','payment_method','rate_syp_per_usd','equivalent_received','change_amount','net_received','notes','payment_reference','cash_box_id','client_request_id','total_received_usd','total_refunded_usd','net_paid_usd','balance_due_usd','financial_status','payment_detail_version','void_request_id','void_reason','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at'],
+  Sales_Invoice_Items: ['item_id','invoice_id','code','name_snapshot','unit','unit_factor','quantity','unit_price','line_total','note','stock_source'],
+  Sales_Invoice_Audit: ['audit_id','invoice_id','user_id','created_at','action','reason','before_json','after_json','return_id'],
+  Sales_Invoice_Allocations: ['allocation_id','receipt_id','invoice_id','customer_id','amount_usd','created_by','created_at','client_request_id','allocation_type','return_id','currency','exchange_rate','reversal_of'],
+  Sales_Returns: ['return_id','source_type','original_invoice_id','original_order_id','invoice_number','customer_id','customer_name','return_date','status','reason','note','currency','subtotal','discount_allocated','net_total','settlement_method','client_request_id','created_by','approved_by','approved_at','received_at','updated_at'],
+  Sales_Return_Items: ['return_item_id','return_id','original_item_id','code','name_snapshot','unit','unit_factor','original_quantity','previously_returned_quantity','quantity','unit_price','gross_amount','discount_allocated','net_amount','disposition','received_quantity'],
+  Sales_Return_Allocations: ['return_allocation_id','return_id','invoice_id','customer_id','allocation_type','amount_usd','currency','amount','exchange_rate','exchange_source','reference','created_at','created_by','client_request_id'],
   App_Settings: ['key','value','updated_at','updated_by'],
   Support_Tickets: ['ticket_id','user_id','username','created_at','type','description','diagnostics_json','attachment_base64','status','response','updated_at','updated_by','client_request_id'],
   Counters: ['prefix','series','year','last_number','updated_at'],
@@ -55,6 +58,14 @@ const ID_PREFIXES = {
   AUD: { sheet: 'Audit_Log', field: 'log_id' },
   AIA: { sheet: 'Sales_Invoice_Audit', field: 'audit_id' },
   NTF: { sheet: 'Notifications', field: 'notification_id' },
+  RMA: { sheet: 'Sales_Returns', field: 'return_id' },
+  RIT: { sheet: 'Sales_Return_Items', field: 'return_item_id' },
+  RAL: { sheet: 'Sales_Return_Allocations', field: 'return_allocation_id' },
+};
+const SALES_RETURN_ID_PREFIXES_ = {
+  return: 'RMA',
+  item: 'RIT',
+  allocation: 'RAL',
 };
 const _PASSWORD_HASH_ITERATIONS_ = 120000;
 const _SHA256_CONSTANTS_ = [
@@ -295,7 +306,15 @@ function _add(name, obj) {
     const schemaHeaders = H[name] || [];
     if (schemaHeaders.length > 0) {
       sheet.appendRow(schemaHeaders);
-      sheet.appendRow(schemaHeaders.map((k) => obj[k] ?? ''));
+      const rowNumber = sheet.getLastRow() + 1;
+      schemaHeaders.forEach((header, index) => {
+        if (/(^|_)phone$/i.test(header)) {
+          sheet.getRange(rowNumber, index + 1).setNumberFormat('@');
+        }
+      });
+      sheet.getRange(rowNumber, 1, 1, schemaHeaders.length).setValues([
+        schemaHeaders.map((key) => obj[key] ?? ''),
+      ]);
     }
     return;
   }
@@ -327,7 +346,13 @@ function _add(name, obj) {
     return '';
   });
 
-  sheet.appendRow(row);
+  const rowNumber = sheet.getLastRow() + 1;
+  actualHeaders.forEach((header, index) => {
+    if (/(^|_)phone$/i.test(header)) {
+      sheet.getRange(rowNumber, index + 1).setNumberFormat('@');
+    }
+  });
+  sheet.getRange(rowNumber, 1, 1, actualHeaders.length).setValues([row]);
 }
 
 /**
@@ -352,7 +377,13 @@ function _updateByField(sheetName, keyField, keyValue, updates) {
       for (const field of updateHeaders) {
         const colIndex = headers.indexOf(field);
         if (colIndex !== -1) {
-          sheet.getRange(i + 1, colIndex + 1).setValue(updates[field]);
+          const cell = sheet.getRange(i + 1, colIndex + 1);
+          if (/(^|_)phone$/i.test(field)) {
+            cell.setNumberFormat('@');
+            cell.setValue(String(updates[field] ?? ''));
+          } else {
+            cell.setValue(updates[field]);
+          }
         }
       }
       return true;
@@ -916,6 +947,280 @@ function _getStatusTextAr(status) {
   }
 }
 
+function _isOrderFinanciallyPosted_(order) {
+  const postingStatus = String(order.financial_posting_status || '').toLowerCase();
+  if (postingStatus === 'pending') return false;
+  if (postingStatus === 'posted') return true;
+  return ['approved', 'prepared', 'shipping', 'shipped', 'delivered'].includes(
+    String(order.status || '').toLowerCase()
+  );
+}
+
+function _orderNetTotalUsd_(order, items) {
+  const subtotal = Number(order.subtotal);
+  const discount = Number(order.discount || 0);
+  const hasSubtotal = order.subtotal !== '' && order.subtotal != null &&
+    Number.isFinite(subtotal) && Number.isFinite(discount);
+  let total = hasSubtotal ? subtotal - discount : Number(order.total);
+  if (!Number.isFinite(total)) {
+    const lineTotal = (items || [])
+      .filter(item => String(item.order_id) === String(order.order_id))
+      .reduce((sum, item) => {
+        const price = item.final_price === '' || item.final_price == null
+          ? item.display_price_snapshot : item.final_price;
+        const quantity = item.quantity_approved === '' || item.quantity_approved == null
+          ? item.quantity_requested : item.quantity_approved;
+        const storedLineTotal = Number(item.total_price);
+        return sum + (item.total_price !== '' && item.total_price != null &&
+            Number.isFinite(storedLineTotal)
+          ? storedLineTotal
+          : Number(price || 0) * Number(quantity || 0));
+      }, 0);
+    total = lineTotal - discount;
+  }
+  const currency = String(order.currency || 'USD').toUpperCase();
+  if (currency === 'USD') return _roundOrderAmount_(total);
+  const rate = Number(order.exchange_rate || order.rate_syp_per_usd || 0);
+  return currency === 'SYP' && Number.isFinite(rate) && rate > 0
+    ? _roundOrderAmount_(total / rate)
+    : null;
+}
+
+function _addPaymentTermDays_(dateValue, days) {
+  const date = new Date(dateValue);
+  if (!Number.isFinite(date.getTime())) {
+    throw _apiError('INVALID_INVOICE_DATE', 'تاريخ الفاتورة غير صالح', false);
+  }
+  date.setUTCDate(date.getUTCDate() + Number(days || 0));
+  return date.toISOString().slice(0, 10);
+}
+
+function _invoiceAging_(dueDate, balance, today) {
+  const amount = Number(balance || 0);
+  if (amount <= 0.005) return { due_status: 'settled', days_overdue: 0 };
+  const due = Date.parse(String(dueDate || '').slice(0, 10) + 'T00:00:00Z');
+  if (!dueDate || !Number.isFinite(due)) {
+    return { due_status: 'unknown_due_date', days_overdue: 0 };
+  }
+  const current = today || new Date();
+  const currentDay = Date.UTC(
+    current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()
+  );
+  if (due >= currentDay) return { due_status: 'not_due', days_overdue: 0 };
+  return {
+    due_status: 'overdue',
+    days_overdue: Math.floor((currentDay - due) / 86400000),
+  };
+}
+
+function _customerAccountSnapshot_(customer, sourceData) {
+  const rows = name => sourceData && Array.isArray(sourceData[name])
+    ? sourceData[name]
+    : _all(name);
+  const customerId = String(customer.customer_id);
+  const allOrders = rows('Orders').filter(order =>
+    String(order.customer_id) === customerId &&
+    _isOrderFinanciallyPosted_(order)
+  );
+  const orderItems = rows('Order_Items');
+  const invoices = rows('Sales_Invoices').filter(invoice =>
+    String(invoice.customer_id) === customerId &&
+    String(invoice.status).toLowerCase() === 'posted'
+  );
+  const payments = rows('Payments').filter(payment =>
+    String(payment.customer_id) === customerId
+  );
+  const returns = rows('Sales_Returns').filter(ret =>
+    String(ret.customer_id) === customerId &&
+    ['settled', 'approved'].includes(String(ret.status || '').toLowerCase())
+  );
+  const allInvoiceAllocations = rows('Sales_Invoice_Allocations');
+
+  let debit = Number(customer.opening_usd || 0);
+  let needsReview = Number(customer.opening_syp || 0) !== 0;
+  const postedInvoiceRows = [];
+  allOrders.forEach(order => {
+    const value = _orderNetTotalUsd_(order, orderItems);
+    if (value === null) {
+      needsReview = true;
+      return;
+    }
+    debit += value;
+    postedInvoiceRows.push({
+      id: String(order.order_id),
+      due_date: order.due_date || '',
+      amount_usd: value,
+      source_type: 'order',
+    });
+  });
+  invoices.forEach(invoice => {
+    if (String(invoice.currency || 'USD').toUpperCase() !== 'USD') {
+      needsReview = true;
+      return;
+    }
+    const value = Number(invoice.net_total || 0);
+    if (!Number.isFinite(value)) {
+      needsReview = true;
+      return;
+    }
+    debit += value;
+    postedInvoiceRows.push({
+      id: String(invoice.invoice_id),
+      due_date: invoice.due_date || '',
+      amount_usd: value,
+      source_type: 'sales_invoice',
+    });
+  });
+
+  let paid = 0;
+  payments.forEach(payment => {
+    const equivalent = _paymentEquivalentUsd_(payment);
+    if (equivalent === null) {
+      needsReview = true;
+      return;
+    }
+    paid += String(payment.action_type || 'receive') === 'pay'
+      ? -equivalent : equivalent;
+  });
+  let returnCredits = 0;
+  returns.forEach(ret => {
+    if (String(ret.currency || 'USD').toUpperCase() !== 'USD') {
+      needsReview = true;
+      return;
+    }
+    returnCredits += Number(ret.net_total || 0);
+  });
+
+  const balance = Number((debit - paid - returnCredits).toFixed(2));
+  const invoiceIds = new Set(postedInvoiceRows.map(row => row.id));
+  const invoiceAllocations = allInvoiceAllocations.filter(allocation =>
+    String(allocation.customer_id) === customerId
+  );
+  const allocatedReceiptIds = new Set(invoiceAllocations.map(allocation =>
+    String(allocation.receipt_id || '')
+  ).filter(Boolean));
+  const agedRows = postedInvoiceRows.map(row => {
+    let outstanding = row.amount_usd;
+    if (row.source_type === 'sales_invoice') {
+      const invoice = invoices.find(item => String(item.invoice_id) === row.id);
+      outstanding = invoice
+        ? _salesInvoicePaymentSummary_(invoice, {
+            Payments: payments,
+            Sales_Invoice_Allocations: allInvoiceAllocations,
+          }).balance_due_usd
+        : row.amount_usd;
+    } else {
+      payments.filter(payment =>
+        String(payment.order_id || '') === row.id
+      ).forEach(payment => {
+        const equivalent = _paymentEquivalentUsd_(payment);
+        if (equivalent === null) return;
+        outstanding -= String(payment.action_type || 'receive') === 'pay'
+          ? -equivalent : equivalent;
+      });
+    }
+    return { ...row, balance_usd: outstanding };
+  });
+
+  const unlinkedPayments = payments.filter(payment =>
+    !invoiceIds.has(String(payment.order_id || '')) &&
+    !allocatedReceiptIds.has(String(payment.receipt_id || ''))
+  );
+  let unlinkedCredit = 0;
+  unlinkedPayments.forEach(payment => {
+    const equivalent = _paymentEquivalentUsd_(payment);
+    if (equivalent === null) return;
+    unlinkedCredit += String(payment.action_type || 'receive') === 'pay'
+      ? -equivalent : equivalent;
+  });
+  unlinkedCredit += returnCredits;
+  const openingBalance = Number(customer.opening_usd || 0);
+  unlinkedCredit += Math.max(0, -openingBalance);
+  agedRows.forEach(row => {
+    if (row.balance_usd < 0) {
+      unlinkedCredit += Math.abs(row.balance_usd);
+      row.balance_usd = 0;
+    }
+  });
+  agedRows.sort((a, b) =>
+    Date.parse(a.due_date || '9999-12-31') -
+    Date.parse(b.due_date || '9999-12-31')
+  );
+  agedRows.forEach(row => {
+    if (unlinkedCredit <= 0 || row.balance_usd <= 0) return;
+    const applied = Math.min(row.balance_usd, unlinkedCredit);
+    row.balance_usd -= applied;
+    unlinkedCredit -= applied;
+  });
+
+  const aging = {
+    not_due_usd: 0,
+    overdue_1_30_usd: 0,
+    overdue_31_60_usd: 0,
+    overdue_61_90_usd: 0,
+    overdue_over_90_usd: 0,
+    unknown_due_date_usd: Math.max(0, openingBalance),
+  };
+  agedRows.forEach(row => {
+    if (row.balance_usd <= 0.005) return;
+    const status = _invoiceAging_(row.due_date, row.balance_usd);
+    if (status.due_status === 'not_due') {
+      aging.not_due_usd += row.balance_usd;
+    } else if (status.due_status === 'overdue' && status.days_overdue <= 30) {
+      aging.overdue_1_30_usd += row.balance_usd;
+    } else if (status.due_status === 'overdue' && status.days_overdue <= 60) {
+      aging.overdue_31_60_usd += row.balance_usd;
+    } else if (status.due_status === 'overdue' && status.days_overdue <= 90) {
+      aging.overdue_61_90_usd += row.balance_usd;
+    } else if (status.due_status === 'overdue') {
+      aging.overdue_over_90_usd += row.balance_usd;
+    } else {
+      aging.unknown_due_date_usd += row.balance_usd;
+    }
+  });
+  if (unlinkedCredit < -0.005) {
+    aging.unknown_due_date_usd += Math.abs(unlinkedCredit);
+  }
+  Object.keys(aging).forEach(key => {
+    aging[key] = Number(aging[key].toFixed(2));
+  });
+  return { balance, needs_financial_review: needsReview, aging };
+}
+
+function _creditLimitOverride_(customer, additionalDueUsd, user, reason) {
+  const limit = Number(customer.credit_limit_usd || 0);
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  const account = _customerAccountSnapshot_(customer);
+  if (account.needs_financial_review) {
+    throw _apiError(
+      'CREDIT_REVIEW_REQUIRED',
+      'تعذر التحقق من حد الائتمان بسبب حركة مالية تحتاج مراجعة يدوية',
+      false
+    );
+  }
+  const projectedBalance = Number(
+    (account.balance + Number(additionalDueUsd || 0)).toFixed(2)
+  );
+  if (projectedBalance <= limit + 0.005) return null;
+
+  const overrideReason = String(reason || '').trim();
+  const role = _normalizeRole(user && user.role);
+  if (!['admin', 'manager', 'accountant'].includes(role) ||
+      overrideReason.length < 3) {
+    throw _apiError(
+      'CREDIT_LIMIT_EXCEEDED',
+      'سيتجاوز الرصيد حد الائتمان (' + limit.toFixed(2) +
+        ' USD). يلزم تجاوز معتمد وسبب مسجل من المدير أو المحاسب.',
+      false
+    );
+  }
+  return {
+    credit_override_reason: overrideReason,
+    credit_override_by: String(user.user_id || ''),
+    credit_override_at: _now(),
+  };
+}
+
 // ============================================================
 // 3. تهيئة النظام (Setup)
 // ============================================================
@@ -945,6 +1250,16 @@ function setupSystem() {
   });
 
   _ensureShopCustomer_();
+  try {
+    installNotificationRetryTrigger();
+  } catch (error) {
+    Logger.log('Notification retry trigger setup failed: ' + String(error));
+  }
+  try {
+    installWeeklyCustomerBalanceTrigger();
+  } catch (error) {
+    Logger.log('Weekly balance trigger setup failed: ' + String(error));
+  }
 }
 
 function _ensureShopCustomer_() {
@@ -1101,6 +1416,15 @@ function doPost(e) {
       case 'receive_goods':
         result = _handleReceiveGoods(body, user);
         break;
+      case 'inventory_stock_status_update':
+        result = _handleInventoryStockStatusUpdate_(body, user);
+        break;
+      case 'order_reservation_settings_get':
+        result = _handleGetOrderReservationSettings_(user);
+        break;
+      case 'order_reservation_settings_update':
+        result = _handleUpdateOrderReservationSettings_(body, user);
+        break;
       case 'product_create':
         result = _handleCreateProduct(body, user);
         break;
@@ -1139,6 +1463,10 @@ function doPost(e) {
       case 'update_order_status':
       case 'updateOrderStatus':
         result = _handleUpdateOrderStatus(body, user);
+        break;
+      case 'order_reservation_release':
+      case 'release_order_reservation':
+        result = _handleReleaseOrderReservation_(body, user);
         break;
       case 'confirmWarehousePrep':
         result = _handleConfirmWarehousePrep(body, user);
@@ -1382,6 +1710,30 @@ function doPost(e) {
         break;
       case 'sales_invoice_void':
         result = _handleVoidSalesInvoice(body, user);
+        break;
+      case 'sales_return_sources':
+        result = _handleListSalesReturnSources_(body, user);
+        break;
+      case 'sales_return_create':
+        result = _handleCreateSalesReturn_(body, user);
+        break;
+      case 'sales_return_list':
+        result = _handleListSalesReturns_(body, user);
+        break;
+      case 'sales_return_approve':
+        result = _handleApproveSalesReturn_(body, user);
+        break;
+      case 'sales_return_credit_apply':
+        result = _handleApplySalesReturnCredit_(body, user);
+        break;
+      case 'sales_return_reject':
+        result = _handleRejectSalesReturn_(body, user);
+        break;
+      case 'sales_return_receive':
+        result = _handleReceiveSalesReturn_(body, user);
+        break;
+      case 'sales_return_disposition':
+        result = _handleSalesReturnDisposition_(body, user);
         break;
       case 'sales_summary':
         result = _handleSalesSummary(body, user);
@@ -3054,6 +3406,7 @@ function _handleProducts(body, user) {
   const products = _all('Products');
   const newProducts = _all('New_Products');
   const imageIndex = _all('Product_Images');
+  const inventorySummary = _reservationSummaryByCode_();
   const newProductMap = {};
   newProducts.forEach(product => {
     newProductMap[String(product.code)] = product;
@@ -3091,6 +3444,7 @@ function _handleProducts(body, user) {
           defaultProductCurrency,
           _canViewWholesalePrices_(user)
         );
+        _applyInventorySummaryForRole_(item, p, user.role, inventorySummary);
         const newProduct = newProductMap[String(p.code)];
         item.is_new = p.show_in_new === 'true' ||
           p.show_in_new === true ||
@@ -3112,6 +3466,7 @@ function _handleNewProducts(body, user) {
     catalogProducts[String(product.code)] = product;
   });
   const imageMaps = _buildImageIndexMaps_(_all('Product_Images'));
+  const inventorySummary = _reservationSummaryByCode_();
   const newProducts = _all('New_Products')
     .filter(p =>
       (p.show_in_new === 'true' || p.show_in_new === true) &&
@@ -3134,6 +3489,9 @@ function _handleNewProducts(body, user) {
         imageUrl,
         defaultProductCurrency,
         _canViewWholesalePrices_(user)
+      );
+      _applyInventorySummaryForRole_(
+        product, mergedProduct, user.role, inventorySummary
       );
       product.is_new = true;
       return product;
@@ -3223,6 +3581,7 @@ function _handleSearchProducts(body, user) {
   const products = _all('Products');
   const imageIndex = _all('Product_Images');
   const imageMaps = _buildImageIndexMaps_(imageIndex);
+  const inventorySummary = _reservationSummaryByCode_();
 
   let filtered = products;
 
@@ -3251,6 +3610,7 @@ function _handleSearchProducts(body, user) {
         defaultProductCurrency,
         _canViewWholesalePrices_(user)
       );
+      _applyInventorySummaryForRole_(product, p, user.role, inventorySummary);
       product.image_name = p.image_name || p.code;
       product.image_id = imgData ? imgData.file_id : (p.image_id || '');
       product.origin = p.origin;
@@ -3275,6 +3635,21 @@ function _handleUpdateProductQuantity(body, user) {
     const code = body.code;
     const delta = Number(body.quantity || 0);
     if (!code) throw new Error('كود المنتج مطلوب');
+    const currentProduct = _all('Products').find(
+      product => String(product.code) === String(code)
+    );
+    if (!currentProduct) throw new Error('المنتج غير موجود');
+    const nextPhysical = Number(currentProduct.quantity || 0) + delta;
+    const unavailablePhysical =
+      Number(currentProduct.isolated_quantity || 0) +
+      Number(currentProduct.damaged_quantity || 0);
+    if (delta < 0 && nextPhysical < unavailablePhysical - 0.000001) {
+      throw _apiError(
+        'INVENTORY_STATUS_EXCEEDS_PHYSICAL',
+        'لا يمكن خفض الموجود الفعلي إلى أقل من مجموع المعزول والتالف',
+        false
+      );
+    }
 
     if (_updateProductQuantity(code, delta)) {
       const product = _all('Products').find(p => String(p.code) === String(code));
@@ -3355,6 +3730,75 @@ function _handleReceiveGoods(body, user) {
       return { success: true, saved: true };
     }
     throw new Error('المنتج غير موجود');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleInventoryStockStatusUpdate_(body, user) {
+  _needRole(user, ['admin', 'manager', 'warehouse']);
+  const code = String(body.code || '').trim();
+  const note = String(body.note || '').trim();
+  const isolated = Number(body.isolated_quantity);
+  const damaged = Number(body.damaged_quantity);
+  const inbound = Number(body.expected_inbound_quantity);
+  if (!code || !note || note.length < 3 ||
+      ![isolated, damaged, inbound].every(value =>
+        Number.isFinite(value) && value >= 0)) {
+    throw _apiError(
+      'INVALID_INVENTORY_STATUS',
+      'المنتج والسبب والكميات غير السالبة مطلوبة',
+      false
+    );
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجددًا', true);
+  }
+  try {
+    _requireColumns_('Products', [
+      'quantity', 'isolated_quantity', 'damaged_quantity',
+      'expected_inbound_quantity',
+    ]);
+    const product = _all('Products').find(row => String(row.code) === code);
+    if (!product) throw _apiError('PRODUCT_NOT_FOUND', 'المنتج غير موجود', false);
+    const physical = Math.max(0, Number(product.quantity || 0));
+    if (isolated + damaged > physical + 0.000001) {
+      throw _apiError(
+        'INVENTORY_STATUS_EXCEEDS_PHYSICAL',
+        'مجموع الكمية المعزولة والتالفة لا يمكن أن يتجاوز الموجود فعليًا',
+        false
+      );
+    }
+    _updateByField('Products', 'code', code, {
+      isolated_quantity: isolated,
+      damaged_quantity: damaged,
+      expected_inbound_quantity: inbound,
+      updated_at: _now(),
+      updated_by: user.user_id || '',
+    });
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: user.user_id,
+      action: 'UPDATE_INVENTORY_STOCK_STATUS',
+      entity: 'Products',
+      entity_id: code,
+      details: JSON.stringify({
+        previous: {
+          isolated_quantity: Number(product.isolated_quantity || 0),
+          damaged_quantity: Number(product.damaged_quantity || 0),
+          expected_inbound_quantity: Number(product.expected_inbound_quantity || 0),
+        },
+        next: {
+          isolated_quantity: isolated,
+          damaged_quantity: damaged,
+          expected_inbound_quantity: inbound,
+        },
+        reason: note,
+      }),
+      created_at: _now(),
+    });
+    return { success: true };
   } finally {
     lock.releaseLock();
   }
@@ -4244,10 +4688,20 @@ function _handleGetOrders(body, user) {
   });
   orders = orders.map(o => {
     const customer = customersById[String(o.customer_id)];
+    const subtotal = Number(o.subtotal);
+    const discount = Number(o.discount || 0);
+    const storedTotal = Number(o.total);
+    const netTotal = o.subtotal !== '' && o.subtotal != null &&
+        Number.isFinite(subtotal) && Number.isFinite(discount)
+      ? _roundOrderAmount_(subtotal - discount)
+      : (o.total !== '' && o.total != null && Number.isFinite(storedTotal)
+          ? storedTotal
+          : null);
     return {
       ...(userRole === 'admin' || userRole === 'manager' || userRole === 'accountant'
           ? o
           : _withoutInternalOrderFields(_withoutFinancialFields(o, userRole))),
+      total_amount: netTotal,
       // إضافة id كمرادف لـ order_id للتوافق مع Flutter
       id: o.order_id || '',
       order_number: o.order_number || o.order_id || '',
@@ -4306,6 +4760,7 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
   const allOrderItems = _all('Order_Items');
   const items = allOrderItems.filter(i => String(i.order_id) === orderId);
   const products = _all('Products');
+  const inventorySummary = _reservationSummaryByCode_();
   const productsByCode = {};
   products.forEach(product => {
     productsByCode[String(product.code)] = product;
@@ -4376,8 +4831,14 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
       warehouse_package_numbers: i.warehouse_package_numbers || '',
       warehouse_package_type: i.warehouse_package_type || '',
       warehouse_custom_package_type: i.warehouse_custom_package_type || '',
+      customer_note: i.customer_note || i.note || '',
       note: i.customer_note || i.note || ''
     };
+    if (p) {
+      _applyInventorySummaryForRole_(
+        item, p, userRole, inventorySummary
+      );
+    }
 
     if (i.offer_id) {
       item.offer_id = i.offer_id;
@@ -4397,14 +4858,15 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
       delete item.final_price;
       delete item.default_price;
       delete item.total_price;
-      delete item.accountant_note;
     } else if (userRole === 'customer') {
       delete item.stock_available;
-      delete item.accountant_note;
       delete item.warehouse_note;
       delete item.warehouse_package_numbers;
       delete item.warehouse_package_type;
       delete item.warehouse_custom_package_type;
+    } else if (!['admin', 'manager', 'accountant'].includes(userRole)) {
+      delete item.accountant_note;
+      delete item.warehouse_note;
     }
     return item;
   });
@@ -4488,10 +4950,20 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     );
 
     // حساب إجمالي الدفعات
-    const totalPaid = customerPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    let paymentsNeedFinancialReview = false;
+    const totalPaid = customerPayments.reduce((sum, payment) => {
+      const equivalent = _paymentEquivalentUsd_(payment);
+      if (equivalent === null) {
+        paymentsNeedFinancialReview = true;
+        return sum;
+      }
+      return sum + (String(payment.action_type || 'receive') === 'pay'
+        ? -equivalent : equivalent);
+    }, 0);
 
     // حساب الرصيد السابق (الفواتير السابقة فقط، باستثناء الطلب الحالي)
     let previousOrdersTotal = 0;
+    let ordersNeedFinancialReview = false;
     const currentOrderId = String(order.order_id || '').trim();
 
     customerOrders.forEach(o => {
@@ -4508,7 +4980,7 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
         }
       });
 
-      const isFinancialStatus = ['approved', 'prepared', 'shipping', 'delivered'].includes(String(o.status || '').toLowerCase());
+      const isFinancialStatus = _isOrderFinanciallyPosted_(o);
 
       // إذا كان هذا هو الطلب الحالي، لا تدخله في الرصيد السابق
       if (String(o.order_id || '').trim() === currentOrderId) {
@@ -4517,9 +4989,22 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
         // تضاف فقط الطلبات "المرحلة" للرصيد السابق
         const savedTotal = Number(o.total);
         const savedDiscount = Number(o.discount || 0);
-        previousOrdersTotal += o.total !== '' && o.total != null && Number.isFinite(savedTotal)
+        let orderValue = o.total !== '' && o.total != null && Number.isFinite(savedTotal)
           ? savedTotal
           : _roundOrderAmount_(orderSum - (Number.isFinite(savedDiscount) ? savedDiscount : 0));
+        const currency = String(o.currency || 'USD').toUpperCase();
+        const rate = Number(o.exchange_rate || o.rate_syp_per_usd || 0);
+        if (currency === 'SYP') {
+          if (rate > 0) orderValue /= rate;
+          else {
+            ordersNeedFinancialReview = true;
+            return;
+          }
+        } else if (currency !== 'USD') {
+          ordersNeedFinancialReview = true;
+          return;
+        }
+        previousOrdersTotal += orderValue;
       }
     });
     const savedCurrentTotal = Number(order.total);
@@ -4528,21 +5013,37 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     } else {
       currentOrderTotal = _roundOrderAmount_(currentOrderTotal - Number(order.discount || 0));
     }
+    const currentCurrency = String(order.currency || 'USD').toUpperCase();
+    const currentRate = Number(order.exchange_rate || order.rate_syp_per_usd || 0);
+    if (currentCurrency === 'SYP') {
+      if (currentRate > 0) currentOrderTotal /= currentRate;
+      else {
+        ordersNeedFinancialReview = true;
+        currentOrderTotal = 0;
+      }
+    } else if (currentCurrency !== 'USD') {
+      ordersNeedFinancialReview = true;
+      currentOrderTotal = 0;
+    }
 
     // الرصيد السابق = مجموع الفواتير السابقة - مجموع الدفعات السابقة + الرصيد الافتتاحي
     const openingBalance = Number(customer.opening_usd || 0);
     const previousBalance = previousOrdersTotal - totalPaid + openingBalance;
 
     // الرصيد الجديد = الرصيد السابق + صافي الفاتورة الحالية
-    const newBalance = previousBalance + currentOrderTotal;
+    const financialCurrentTotal = _isOrderFinanciallyPosted_(order)
+      ? currentOrderTotal : 0;
+    const newBalance = previousBalance + financialCurrentTotal;
 
     balanceInfo = {
       previous_balance: previousBalance,
-      current_invoice_total: currentOrderTotal,
+      current_invoice_total: financialCurrentTotal,
+      current_order_not_financially_posted: !_isOrderFinanciallyPosted_(order),
       total_paid: totalPaid,
+      needs_financial_review: paymentsNeedFinancialReview || ordersNeedFinancialReview,
       opening_balance: openingBalance,
       new_balance: newBalance,
-      currency: order.currency || 'USD'
+      currency: 'USD'
     };
   }
 
@@ -4555,7 +5056,8 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     normalized_status: _getStatusTextAr(order.status),
     currency: order.currency || 'USD',
     note: order.note || '',
-    accountant_notes: order.accountant_notes || '',
+    accountant_notes: ['admin', 'manager', 'accountant', 'customer', 'warehouse']
+      .includes(userRole) ? order.accountant_notes || '' : '',
     accounting_invoice_no: order.accounting_invoice_no == null
       ? ''
       : String(order.accounting_invoice_no),
@@ -4564,6 +5066,15 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     created_at: order.created_at || '',
     updated_at: order.updated_at || '',
     created_by: order.created_by || '',
+    preorder_accepted: String(order.preorder_accepted || '').toLowerCase() === 'true',
+    financial_posting_status: String(order.financial_posting_status || ''),
+    financial_posting_id: String(order.financial_posting_id || ''),
+    financial_posted_at: String(order.financial_posted_at || ''),
+    due_date: String(order.due_date || ''),
+    payment_term_days: Number(order.payment_term_days || 0),
+    credit_override_reason: ['admin', 'manager', 'accountant'].includes(userRole)
+      ? String(order.credit_override_reason || '')
+      : '',
     items: detailedItems
   };
   if (userRole !== 'warehouse') {
@@ -4583,13 +5094,11 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
       orderResponse.discount_reason = order.discount_reason || '';
     }
   } else {
-    delete orderResponse.accountant_notes;
     delete orderResponse.accounting_invoice_no;
     delete orderResponse.accounting_invoice_no_updated_by;
     delete orderResponse.accounting_invoice_no_updated_at;
   }
   if (userRole === 'customer') {
-    delete orderResponse.accountant_notes;
     delete orderResponse.accounting_invoice_no;
     delete orderResponse.accounting_invoice_no_updated_by;
     delete orderResponse.accounting_invoice_no_updated_at;
@@ -4898,10 +5407,24 @@ function _handleCreateOrder(body, user) {
         unitPrice: authoritativePrice, offer: offer };
     });
     _validateOfferBundles_(validatedItems);
+    const inventorySummary = _reservationSummaryByCode_();
+    const requiresPreorderAcceptance = validatedItems.some(line => {
+      const summary = inventorySummary[line.code];
+      return summary &&
+        line.quantity * line.factor > summary.available_for_sale + 0.000001;
+    });
+    if (requiresPreorderAcceptance && body.preorder_accepted !== true) {
+      throw _apiError(
+        'PREORDER_CONFIRMATION_REQUIRED',
+        'الكمية المتاحة لا تكفي؛ أكد إرسال الطلب كطلب مسبق',
+        false
+      );
+    }
 
     _requireColumns_('Orders', [
       'order_id', 'order_number', 'customer_id', 'status', 'created_at',
-      'updated_at', 'client_request_id'
+      'updated_at', 'client_request_id', 'reservation_status', 'reserved_at',
+      'reservation_expires_at', 'preorder_accepted'
     ]);
     _requireColumns_('Order_Items', [
       'item_id', 'order_id', 'order_number', 'code', 'name_snapshot',
@@ -4930,6 +5453,10 @@ function _handleCreateOrder(body, user) {
       is_read: 'false',
       created_at: _now(),
       updated_at: _now(),
+      reservation_status: 'reserved',
+      reserved_at: _now(),
+      reservation_expires_at: '',
+      preorder_accepted: requiresPreorderAcceptance ? 'true' : 'false',
       created_by: user ? (user.username || user.user_id) : 'unknown',
       created_by_role: user ? user.role : '',
       client_request_id: clientRequestId
@@ -4937,6 +5464,31 @@ function _handleCreateOrder(body, user) {
 
     // حفظ الطلب الرئيسي
     _add('Orders', orderObj);
+    if (requiresPreorderAcceptance) {
+      _add('Audit_Log', {
+        log_id: generateId('AUD', 1, true),
+        user_id: user.user_id || '',
+        action: 'ACCEPT_PREORDER_SHORTAGE',
+        entity: 'Orders',
+        entity_id: orderId,
+        details: JSON.stringify({
+          order_number: orderNumber,
+          shortages: validatedItems
+            .filter(line => {
+              const summary = inventorySummary[line.code];
+              return summary &&
+                line.quantity * line.factor > summary.available_for_sale + 0.000001;
+            })
+            .map(line => ({
+              code: line.code,
+              requested_quantity: line.quantity * line.factor,
+              available_quantity:
+                Number(inventorySummary[line.code].available_for_sale || 0),
+            })),
+        }),
+        created_at: _now(),
+      });
+    }
 
     // حفظ البنود
     let itemsSaved = 0;
@@ -5012,16 +5564,71 @@ function _handleCreateOrder(body, user) {
   }
 }
 
+function _prepareOrderFinancialPostingAtShipment_(order, user, reason) {
+  _requireColumns_('Orders', [
+    'financial_posting_status', 'financial_posting_id',
+    'financial_posted_at', 'due_date', 'payment_term_days',
+    'credit_override_reason', 'credit_override_by', 'credit_override_at',
+  ]);
+  const customer = _all('Customers').find(row =>
+    String(row.customer_id) === String(order.customer_id)
+  );
+  if (!customer) {
+    throw _apiError('CUSTOMER_NOT_FOUND', 'الزبون المرتبط بالطلب غير موجود', false);
+  }
+  const orderTotalUsd = _orderNetTotalUsd_(order, _all('Order_Items'));
+  if (orderTotalUsd === null) {
+    throw _apiError(
+      'FINANCIAL_REVIEW_REQUIRED',
+      'لا يمكن ترحيل الطلب ماليًا قبل تثبيت سعر صرف موثق لعملته',
+      false
+    );
+  }
+  const creditOverride = _creditLimitOverride_(
+    customer,
+    orderTotalUsd,
+    user,
+    reason
+  );
+  const financialPostingId = generateId('PST', 1, true);
+  const financialPostedAt = _now();
+  const paymentTermDays = Math.max(0, Number(customer.payment_term_days || 0));
+  const updates = {
+    financial_posting_status: 'posted',
+    financial_posting_id: financialPostingId,
+    financial_posted_at: financialPostedAt,
+    payment_term_days: paymentTermDays,
+    due_date: _addPaymentTermDays_(financialPostedAt, paymentTermDays),
+  };
+  if (creditOverride) {
+    updates.credit_override_reason = creditOverride.credit_override_reason;
+    updates.credit_override_by = creditOverride.credit_override_by;
+    updates.credit_override_at = creditOverride.credit_override_at;
+  }
+  return {
+    updates,
+    audit: {
+      posting_id: financialPostingId,
+      amount_usd: orderTotalUsd,
+      due_date: updates.due_date,
+      posted_at: financialPostedAt,
+      override_reason: creditOverride
+        ? creditOverride.credit_override_reason : '',
+    },
+  };
+}
+
 /**
  * معالجة تحديث حالة الطلب مع ضوابط مالية صارمة
  */
 function _handleUpdateOrderStatus(body, user) {
   const orderId = body.orderId || body.order_id;
-  const newStatus = body.status;
+  const newStatus = String(body.status || '').trim().toLowerCase();
   const requestId = body.request_id || Utilities.getUuid();
   const proxyForCustomer = body.proxy_for_customer === true ||
     String(body.proxy_for_customer || '').toLowerCase() === 'true';
   const proxyReason = String(body.reason || '').trim();
+  const creditOverrideReason = String(body.credit_override_reason || '').trim();
 
   if (!orderId || !newStatus) throw new Error('بيانات غير صالحة');
   if (proxyForCustomer) {
@@ -5051,6 +5658,15 @@ function _handleUpdateOrderStatus(body, user) {
     if (orderIndex === -1) throw new Error('الطلب غير موجود');
     const order = orders[orderIndex];
     _requireOrderOwnership(user, order);
+    if (newStatus === 'customer_confirmed' &&
+        (String(order.reservation_status || '').toLowerCase() === 'released' ||
+         _orderReservationExpired_(order))) {
+      throw _apiError(
+        'RESERVATION_EXPIRED',
+        'لا يوجد حجز فعال لهذا العرض؛ اطلب تحديث السعر والحجز قبل التأكيد',
+        false
+      );
+    }
     if (String(newStatus).trim().toLowerCase() === 'approved') {
       const accountingInvoiceNo = String(order.accounting_invoice_no || '')
         .replace(/\s+/g, ' ').trim().toLowerCase();
@@ -5076,13 +5692,18 @@ function _handleUpdateOrderStatus(body, user) {
       'updated_at': _now()
     };
 
-    // إذا كانت الحالة هي "الاعتماد النهائي" (approved) نقوم بالترحيل المالي والمخزني
+    // اعتماد الطلب يحجز المخزون؛ الترحيل المالي النهائي يتم عند الشحن.
     if (newStatus === 'approved') {
       if (order.status === 'approved' || order.posting_id) {
-        return { success: true, message: 'الطلب معتمد ومرحّل مسبقاً', already_posted: true };
+        return { success: true, message: 'الطلب معتمد مخزنيًا مسبقًا', already_posted: true };
       }
+      _requireColumns_('Orders', [
+        'financial_posting_status', 'reservation_status'
+      ]);
       updates.posting_id = generateId('PST', 1, true);
       _executeFinalPosting(order, user, updates.posting_id);
+      updates.financial_posting_status = 'pending';
+      updates.reservation_status = 'consumed';
     }
 
     if (newStatus === 'approved') {
@@ -5090,7 +5711,35 @@ function _handleUpdateOrderStatus(body, user) {
       updates['revision_no'] = (Number(order.revision_no || 0) + 1);
     }
 
+    let financialPostingAudit = null;
+    if (newStatus === 'shipping' &&
+        String(order.financial_posting_status || '').toLowerCase() === 'pending') {
+      const posting = _prepareOrderFinancialPostingAtShipment_(
+        order, user, creditOverrideReason
+      );
+      Object.assign(updates, posting.updates);
+      financialPostingAudit = posting.audit;
+    } else if (creditOverrideReason) {
+      throw _apiError(
+        'INVALID_CREDIT_OVERRIDE',
+        'يمكن تسجيل تجاوز حد الائتمان عند ترحيل الفاتورة للشحن فقط',
+        false
+      );
+    }
+
     _updateByField('Orders', 'order_id', orderId, updates);
+
+    if (financialPostingAudit) {
+      _add('Audit_Log', {
+        log_id: generateId('AUD', 1, true),
+        user_id: user.user_id,
+        action: 'POST_ORDER_FINANCIAL_AT_SHIPMENT',
+        entity: 'Orders',
+        entity_id: orderId,
+        details: JSON.stringify(financialPostingAudit),
+        created_at: financialPostingAudit.posted_at || _now(),
+      });
+    }
 
     // إرسال الإشعارات بناءً على الحالة الجديدة
     _dispatchStatusNotifications(order, newStatus, requestId, true);
@@ -5170,7 +5819,7 @@ function _validateStateTransition(oldStatus, newStatus, role, options) {
       throw new Error('ليس لديك صلاحية تحديث حالة التجهيز/الشحن');
     }
     if (from !== 'approved') {
-      throw new Error('يجب اعتماد الطلب مالياً قبل بدء التجهيز');
+      throw new Error('يجب اعتماد الطلب وتثبيت المخزون قبل بدء التجهيز');
     }
   } else if (to === 'shipping') {
     if (!canManageWarehouse) {
@@ -5190,14 +5839,14 @@ function _validateStateTransition(oldStatus, newStatus, role, options) {
     throw new Error('حالة الطلب المطلوبة لا تدعم التحديث المباشر');
   }
 
-  // منع التراجع عن الترحيل (approved) إلى حالات سابقة مباشرة دون تصحيح
+  // منع التراجع عن اعتماد المخزون إلى حالات سابقة دون تصحيح.
   if (from === 'approved' && ['pending', 'priced', 'customer_confirmed'].includes(to)) {
     throw new Error('لا يمكن إعادة الطلب لحالة المسودة بعد الترحيل المالي. استخدم طلب تصحيح.');
   }
 }
 
 /**
- * الترحيل النهائي: خصم المخزون وتسجيل القيود
+ * تثبيت المخزون عند اعتماد الطلب قبل بدء التجهيز.
  */
 function _executeFinalPosting(order, user, postingId) {
   const items = _all('Order_Items').filter(i => String(i.order_id) === String(order.order_id));
@@ -5205,6 +5854,7 @@ function _executeFinalPosting(order, user, postingId) {
     Number(item.quantity_approved || item.quantity_requested || 0) > 0 &&
     String(item.status).toLowerCase() !== 'unavailable'
   );
+  _ensureOrderReservationAvailable_(order, movementItems);
   const movementIds = movementItems.length
     ? [].concat(generateId('MOV', movementItems.length, true))
     : [];
@@ -5252,6 +5902,8 @@ function _executeFinalPosting(order, user, postingId) {
           quantity: newQty
         });
       }
+
+
     }
   }
 
@@ -5293,6 +5945,232 @@ function _executeFinalPosting(order, user, postingId) {
       });
     }
   });
+}
+
+const ORDER_RESERVATION_ACTIVE_STATUSES_ = [
+  'pending', 'submitted', 'processing', 'customer_changed', 'priced',
+  'customer_confirmed', 'approved'
+];
+
+function _orderReservationHours_() {
+  const configured = Number(
+    PropertiesService.getScriptProperties().getProperty('ORDER_RESERVATION_HOURS')
+  );
+  return Number.isInteger(configured) && configured >= 1 && configured <= 720
+    ? configured : 48;
+}
+
+function _orderReservationExpiryAt_(baseTime) {
+  const base = new Date(baseTime);
+  if (!Number.isFinite(base.getTime())) {
+    throw _apiError('INVALID_RESERVATION_DATE', 'تعذر تحديد وقت الحجز', false);
+  }
+  base.setTime(base.getTime() + _orderReservationHours_() * 60 * 60 * 1000);
+  return base.toISOString();
+}
+
+function _handleGetOrderReservationSettings_(user) {
+  _needRole(user, ['admin', 'manager']);
+  return { reservation_hours: _orderReservationHours_() };
+}
+
+function _handleUpdateOrderReservationSettings_(body, user) {
+  _needRole(user, ['admin', 'manager']);
+  const hours = Number(body.reservation_hours);
+  if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
+    throw _apiError(
+      'INVALID_RESERVATION_DURATION',
+      'مدة الحجز يجب أن تكون بين ساعة و720 ساعة',
+      false
+    );
+  }
+  const previous = _orderReservationHours_();
+  PropertiesService.getScriptProperties()
+    .setProperty('ORDER_RESERVATION_HOURS', String(hours));
+  _add('Audit_Log', {
+    log_id: generateId('AUD', 1, true),
+    user_id: user.user_id,
+    action: 'UPDATE_ORDER_RESERVATION_POLICY',
+    entity: 'Settings',
+    entity_id: 'ORDER_RESERVATION_HOURS',
+    details: JSON.stringify({ previous_hours: previous, hours: hours }),
+    created_at: _now(),
+  });
+  return { success: true, reservation_hours: hours };
+}
+
+function _orderReservationExpired_(order, nowMillis) {
+  const status = String(order.status || '').toLowerCase();
+  if (status === 'customer_confirmed' || status === 'approved') return false;
+  let expiresAt = String(order.reservation_expires_at || '').trim();
+  if (!expiresAt && status === 'priced' && order.priced_at) {
+    const pricedAt = Date.parse(order.priced_at);
+    if (Number.isFinite(pricedAt)) {
+      expiresAt = new Date(
+        pricedAt + _orderReservationHours_() * 60 * 60 * 1000
+      ).toISOString();
+    }
+  }
+  if (!expiresAt) return false;
+  const expiresMillis = Date.parse(expiresAt);
+  return Number.isFinite(expiresMillis) && expiresMillis <=
+    (nowMillis == null ? Date.now() : nowMillis);
+}
+
+function _reservationSummaryByCode_() {
+  const products = _all('Products');
+  const productByCode = {};
+  products.forEach(product => {
+    productByCode[String(product.code)] = product;
+  });
+  const summary = {};
+  Object.keys(productByCode).forEach(code => {
+    const product = productByCode[code];
+    const physical = Math.max(0, Number(product.quantity || 0));
+    const isolated = Math.max(0, Number(product.isolated_quantity || 0));
+    const damaged = Math.max(0, Number(product.damaged_quantity || 0));
+    summary[code] = {
+      physical_quantity: physical,
+      isolated_quantity: isolated,
+      damaged_quantity: damaged,
+      expected_inbound_quantity: Math.max(
+        0, Number(product.expected_inbound_quantity || 0)
+      ),
+      saleable_physical_quantity: Math.max(0, physical - isolated - damaged),
+      reserved_quantity: 0,
+      allocated_reserved_quantity: 0,
+      reservation_shortage_quantity: 0,
+      available_for_sale: 0,
+      allocated_by_order: {}
+    };
+  });
+
+  const nowMillis = Date.now();
+  const orders = _all('Orders')
+    .filter(order => {
+      const status = String(order.status || '').toLowerCase();
+      const reservationStatus = String(order.reservation_status || '').toLowerCase();
+      return ORDER_RESERVATION_ACTIVE_STATUSES_.includes(status) &&
+        reservationStatus !== 'released' &&
+        reservationStatus !== 'consumed' &&
+        reservationStatus !== 'expired' &&
+        !_orderReservationExpired_(order, nowMillis);
+    })
+    .sort((a, b) => {
+      const aPriority = ['approved', 'customer_confirmed'].includes(
+        String(a.status || '').toLowerCase()
+      ) ? 0 : 1;
+      const bPriority = ['approved', 'customer_confirmed'].includes(
+        String(b.status || '').toLowerCase()
+      ) ? 0 : 1;
+      if (aPriority !== bPriority) return aPriority - bPriority;
+      const aTime = Date.parse(a.reserved_at || a.created_at || '') || 0;
+      const bTime = Date.parse(b.reserved_at || b.created_at || '') || 0;
+      return aTime - bTime ||
+        String(a.order_id).localeCompare(String(b.order_id));
+    });
+  const orderIds = new Set(orders.map(order => String(order.order_id)));
+  const itemsByOrder = {};
+  _all('Order_Items').forEach(item => {
+    const orderId = String(item.order_id || '');
+    const code = String(item.code || '');
+    if (!orderIds.has(orderId) || !summary[code] ||
+        String(item.status || '').toLowerCase() === 'unavailable') return;
+    const approved = item.quantity_approved;
+    const quantity = Number(approved !== '' && approved != null
+      ? approved : item.quantity_requested || 0);
+    if (!Number.isFinite(quantity) || quantity <= 0) return;
+    if (!itemsByOrder[orderId]) itemsByOrder[orderId] = {};
+    itemsByOrder[orderId][code] = (itemsByOrder[orderId][code] || 0) + quantity;
+    summary[code].reserved_quantity += quantity;
+  });
+
+  const remainingByCode = {};
+  Object.keys(summary).forEach(code => {
+    remainingByCode[code] = summary[code].saleable_physical_quantity;
+  });
+  orders.forEach(order => {
+    const orderId = String(order.order_id);
+    const orderItems = itemsByOrder[orderId] || {};
+    Object.keys(orderItems).forEach(code => {
+      const summaryItem = summary[code];
+      const quantity = orderItems[code];
+      const allocated = Math.min(quantity, Math.max(0, remainingByCode[code]));
+      remainingByCode[code] -= allocated;
+      summaryItem.allocated_by_order[orderId] =
+        (summaryItem.allocated_by_order[orderId] || 0) + allocated;
+    });
+  });
+
+  Object.keys(summary).forEach(code => {
+    const item = summary[code];
+    item.reservation_shortage_quantity = Math.max(
+      0, item.reserved_quantity - item.saleable_physical_quantity
+    );
+    item.allocated_reserved_quantity = Math.max(
+      0, item.reserved_quantity - item.reservation_shortage_quantity
+    );
+    item.available_for_sale = Math.max(
+      0,
+      item.saleable_physical_quantity - item.reserved_quantity
+    );
+  });
+  return summary;
+}
+
+function _ensureOrderReservationAvailable_(order, movementItems) {
+  const orderId = String(order.order_id);
+  const reservationStatus = String(order.reservation_status || '').toLowerCase();
+  if (reservationStatus === 'released' || reservationStatus === 'consumed' ||
+      _orderReservationExpired_(order)) {
+    throw _apiError(
+      'RESERVATION_EXPIRED',
+      'انتهى حجز الطلب أو تم فكه؛ أعد تسعير الطلب لتجديد الحجز قبل اعتماده',
+      false
+    );
+  }
+  const summary = _reservationSummaryByCode_();
+  const requestedByCode = {};
+  movementItems.forEach(item => {
+    const code = String(item.code || '');
+    const quantity = Number(item.quantity_approved || item.quantity_requested || 0);
+    requestedByCode[code] = (requestedByCode[code] || 0) + quantity;
+  });
+  Object.keys(requestedByCode).forEach(code => {
+    const productSummary = summary[code];
+    const allocated = productSummary
+      ? Number(productSummary.allocated_by_order[orderId] || 0) : 0;
+    if (!productSummary || allocated + 0.000001 < requestedByCode[code]) {
+      throw _apiError(
+        'INSUFFICIENT_STOCK',
+        'الكمية المتاحة لا تكفي لاعتماد الطلب حسب أولوية أقدم الحجوزات للصنف ' + code,
+        false
+      );
+    }
+  });
+}
+
+function _applyInventorySummaryForRole_(item, product, role, summaryByCode) {
+  const userRole = _normalizeRole(role);
+  if (!['admin', 'manager', 'accountant', 'warehouse'].includes(userRole)) return item;
+  const code = String(product.code || '');
+  const summary = summaryByCode[code] || {
+    physical_quantity: Number(product.quantity || 0),
+    isolated_quantity: Number(product.isolated_quantity || 0),
+    damaged_quantity: Number(product.damaged_quantity || 0),
+    expected_inbound_quantity: Number(product.expected_inbound_quantity || 0),
+    reserved_quantity: 0,
+    reservation_shortage_quantity: 0,
+    available_for_sale: Number(product.quantity || 0)
+  };
+  item.physical_quantity = summary.physical_quantity;
+  item.reserved_quantity = summary.reserved_quantity;
+  item.isolated_quantity = summary.isolated_quantity;
+  item.damaged_quantity = summary.damaged_quantity;
+  item.available_for_sale = summary.available_for_sale;
+  item.expected_inbound_quantity = summary.expected_inbound_quantity;
+  item.reservation_shortage_quantity = summary.reservation_shortage_quantity;
+  return item;
 }
 
 /**
@@ -5339,28 +6217,7 @@ function _dispatchStatusNotifications(order, newStatus, requestId, idLockHeld) {
         order_id: order.order_id,
         customer_id: order.customer_id
       });
-      _sendNotification(customerUser.user_id, 'تم إصدار فاتورة', 'تم إنشاء فاتورة للطلب #' + (order.order_number || order.order_id) + '.', {
-        event_type: 'invoice.created',
-        event_id: eventId,
-        id_lock_held: idLockHeld === true,
-        order_id: order.order_id,
-        invoice_id: order.accounting_invoice_no || order.order_id,
-        customer_id: order.customer_id
-      });
     }
-    _sendNotificationToRoles(
-      'admin',
-      'تم إصدار فاتورة',
-      'تم إنشاء فاتورة للطلب #' + (order.order_number || order.order_id) + '.',
-      'invoice.created',
-      order.order_id,
-      {
-        order_id: order.order_id,
-        invoice_id: order.accounting_invoice_no || order.order_id,
-        customer_id: order.customer_id,
-        id_lock_held: idLockHeld === true
-      }
-    );
   } else if (newStatus === 'shipping') {
     const customerUser = _all('Users').find(u => u.customer_id === order.customer_id);
     const orderShipments = _all('Shipments')
@@ -5382,8 +6239,49 @@ function _dispatchStatusNotifications(order, newStatus, requestId, idLockHeld) {
     };
     if (customerUser) {
       _sendNotification(customerUser.user_id, 'تم شحن طلبك', shippingBody, metadata);
+      const postedOrder = _all('Orders').find(row =>
+        String(row.order_id) === String(order.order_id)
+      );
+      if (postedOrder &&
+          String(postedOrder.financial_posting_status || '').toLowerCase() === 'posted') {
+        _sendNotification(
+          customerUser.user_id,
+          'تم ترحيل فاتورتك',
+          'تم ترحيل الفاتورة ماليًا. تاريخ الاستحقاق: ' +
+            String(postedOrder.due_date || 'غير محدد') + '.',
+          {
+            event_type: 'invoice.created',
+            event_id: eventId + ':financial',
+            id_lock_held: idLockHeld === true,
+            order_id: order.order_id,
+            invoice_id: postedOrder.financial_posting_id || order.order_id,
+            customer_id: order.customer_id,
+          }
+        );
+      }
     }
     _sendNotificationToRoles('accountant,admin', 'تم شحن الطلب', shippingBody, 'shipping.shipped', order.order_id, metadata);
+    const postedOrder = _all('Orders').find(row =>
+      String(row.order_id) === String(order.order_id)
+    );
+    if (postedOrder &&
+        String(postedOrder.financial_posting_status || '').toLowerCase() === 'posted') {
+      _sendNotificationToRoles(
+        'accountant,admin',
+        'تم ترحيل فاتورة الطلب',
+        'رُحّل الطلب #' + (order.order_number || order.order_id) +
+          ' ماليًا. الاستحقاق: ' + String(postedOrder.due_date || 'غير محدد') + '.',
+        'invoice.created',
+        order.order_id,
+        {
+          order_id: order.order_id,
+          invoice_id: postedOrder.financial_posting_id || order.order_id,
+          customer_id: order.customer_id,
+          event_id: eventId + ':financial',
+          id_lock_held: idLockHeld === true,
+        }
+      );
+    }
   } else if (newStatus === 'delivered') {
     const customerUser = _all('Users').find(u => u.customer_id === order.customer_id);
     const metadata = {
@@ -5522,7 +6420,11 @@ function _handleCancelOrder(body, user) {
       'cancellation_reason',
       'cancelled_at',
       'cancelled_by',
-      'updated_at'
+      'updated_at',
+      'reservation_status',
+      'reservation_released_at',
+      'reservation_released_by',
+      'reservation_release_reason'
     ];
     const missingColumn = requiredColumns.find(field => headers.indexOf(field) < 0);
     if (missingColumn) {
@@ -5539,6 +6441,10 @@ function _handleCancelOrder(body, user) {
     setOrderValue('cancelled_at', _now());
     setOrderValue('cancelled_by', user.user_id || '');
     setOrderValue('updated_at', _now());
+    setOrderValue('reservation_status', 'released');
+    setOrderValue('reservation_released_at', _now());
+    setOrderValue('reservation_released_by', user.user_id || '');
+    setOrderValue('reservation_release_reason', reason || 'إلغاء الطلب');
 
     _add('Audit_Log', {
       log_id: generateId('AUD', 1, true),
@@ -5577,6 +6483,69 @@ function _handleCancelOrder(body, user) {
     }
 
     return { success: true, status: 'cancelled' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleReleaseOrderReservation_(body, user) {
+  _needRole(user, ['admin', 'manager']);
+  const orderId = String(body.order_id || body.orderId || '').trim();
+  const reason = String(body.reason || '').trim();
+  if (!orderId || reason.length < 3) {
+    throw _apiError(
+      'RESERVATION_RELEASE_REASON_REQUIRED',
+      'معرف الطلب وسبب فك الحجز (3 أحرف على الأقل) مطلوبان',
+      false
+    );
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'النظام مشغول، يرجى المحاولة لاحقاً', true);
+  }
+  try {
+    const orders = _all('Orders');
+    const order = orders.find(item => String(item.order_id) === orderId);
+    if (!order) throw _apiError('ORDER_NOT_FOUND', 'الطلب غير موجود', false);
+    _requireOrderOwnership(user, order);
+    _requireColumns_('Orders', [
+      'reservation_status', 'reserved_at', 'reservation_expires_at',
+      'reservation_released_at', 'reservation_released_by',
+      'reservation_release_reason'
+    ]);
+    const status = String(order.status || '').toLowerCase();
+    if (!ORDER_RESERVATION_ACTIVE_STATUSES_.includes(status)) {
+      throw _apiError('INVALID_STATE', 'لا يوجد حجز قابل للفك في حالة الطلب الحالية', false);
+    }
+    if (String(order.reservation_status || '').toLowerCase() === 'released') {
+      return { success: true, already_released: true };
+    }
+    _requireColumns_('Orders', [
+      'reservation_status', 'reservation_released_at',
+      'reservation_released_by', 'reservation_release_reason',
+    ]);
+    const releasedAt = _now();
+    _updateByField('Orders', 'order_id', orderId, {
+      reservation_status: 'released',
+      reservation_released_at: releasedAt,
+      reservation_released_by: user.user_id || '',
+      reservation_release_reason: reason,
+      updated_at: releasedAt,
+    });
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: user.user_id,
+      action: 'RELEASE_ORDER_RESERVATION',
+      entity: 'Orders',
+      entity_id: orderId,
+      details: JSON.stringify({
+        reason: reason,
+        order_status: status,
+        reservation_status: order.reservation_status || 'reserved',
+      }),
+      created_at: releasedAt,
+    });
+    return { success: true, reservation_status: 'released' };
   } finally {
     lock.releaseLock();
   }
@@ -5945,7 +6914,10 @@ function _handleUpdateOrderPricing(body, user) {
     _requireColumns_('Customer_Product_Prices', H.Customer_Product_Prices);
     _requireColumns_('Orders', [
       'order_id', 'subtotal', 'total', 'discount', 'discount_type',
-      'discount_input', 'discount_reason', 'updated_at'
+      'discount_input', 'discount_reason', 'updated_at',
+      'reservation_status', 'reserved_at', 'reservation_expires_at',
+      'reservation_released_at', 'reservation_released_by',
+      'reservation_release_reason'
     ]);
     const previousDiscount = Number(currentOrderData.discount || 0);
     if (!Number.isFinite(previousDiscount) || previousDiscount < 0) {
@@ -6248,6 +7220,17 @@ function _handleUpdateOrderPricing(body, user) {
 
       if (body.submitForCustomer === true) {
         updates['status'] = 'priced';
+        const pricingTime = new Date();
+        updates['reservation_status'] = 'reserved';
+        updates['reservation_expires_at'] =
+          _orderReservationExpiryAt_(pricingTime);
+        if (String(currentOrderData.reservation_status || '').toLowerCase() === 'released' ||
+            _orderReservationExpired_(currentOrderData)) {
+          updates['reserved_at'] = pricingTime.toISOString();
+          updates['reservation_released_at'] = '';
+          updates['reservation_released_by'] = '';
+          updates['reservation_release_reason'] = '';
+        }
       }
 
       _updateByField('Orders', 'order_id', orderId, updates);
@@ -6340,6 +7323,11 @@ function _handleEditOrder(body, user) {
     const order = orders.find(item => String(item.order_id) === orderId);
     if (!order) throw _apiError('ORDER_NOT_FOUND', 'الطلب غير موجود', false);
     _requireOrderOwnership(user, order);
+    _requireColumns_('Orders', [
+      'reservation_status', 'reserved_at', 'reservation_expires_at',
+      'reservation_released_at', 'reservation_released_by',
+      'reservation_release_reason'
+    ]);
 
     const status = String(order.status || '').trim().toLowerCase();
     const customerStatuses = ['pending', 'submitted', 'processing', 'customer_changed', 'priced'];
@@ -6541,6 +7529,7 @@ function _handleEditOrder(body, user) {
       const productHeaders = productData[0].map(header => String(header).trim());
       const productCodeCol = productHeaders.indexOf('code');
       const productQuantityCol = productHeaders.indexOf('quantity');
+      const currentInventorySummary = _reservationSummaryByCode_();
       if (productCodeCol < 0 || productQuantityCol < 0) {
         throw new Error('أعمدة مخزون المنتجات غير مهيأة');
       }
@@ -6555,6 +7544,15 @@ function _handleEditOrder(body, user) {
         const currentStock = Number(productData[productRow][productQuantityCol] || 0);
         if (currentStock + delta < 0) {
           throw _apiError('INSUFFICIENT_STOCK', 'المخزون غير كافٍ للصنف ' + code, false);
+        }
+        const availableForSale = currentInventorySummary[code]
+          ? Number(currentInventorySummary[code].available_for_sale || 0) : 0;
+        if (delta < 0 && -delta > availableForSale + 0.000001) {
+          throw _apiError(
+            'INSUFFICIENT_STOCK',
+            'الكمية الإضافية تتعارض مع حجوزات أقدم أو معزولة للصنف ' + code,
+            false
+          );
         }
         stockChanges.push({
           code: code,
@@ -6672,7 +7670,18 @@ function _handleEditOrder(body, user) {
       status: nextStatus,
       updated_at: _now()
     };
+    if (String(order.reservation_status || '').toLowerCase() === 'released' ||
+        _orderReservationExpired_(order)) {
+      orderUpdates.reservation_status = 'reserved';
+      orderUpdates.reserved_at = _now();
+      orderUpdates.reservation_expires_at = '';
+      orderUpdates.reservation_released_at = '';
+      orderUpdates.reservation_released_by = '';
+      orderUpdates.reservation_release_reason = '';
+    }
     if (customerCanEdit) {
+      orderUpdates.reservation_status = 'reserved';
+      orderUpdates.reservation_expires_at = '';
       orderUpdates.subtotal = 0;
       orderUpdates.total = 0;
       orderUpdates.discount = 0;
@@ -6759,6 +7768,11 @@ function _handleUpdateCustomerOrder(body, user) {
     const order = _all('Orders').find(o => String(o.order_id) === String(orderId));
     if (!order) throw _apiError('ORDER_NOT_FOUND', 'الطلب غير موجود', false);
     _requireOrderOwnership(user, order);
+    _requireColumns_('Orders', [
+      'reservation_status', 'reserved_at', 'reservation_expires_at',
+      'reservation_released_at', 'reservation_released_by',
+      'reservation_release_reason'
+    ]);
     if (!['pending', 'submitted', 'priced', 'customer_changed'].includes(String(order.status))) {
       throw _apiError('INVALID_STATE', 'لا يمكن تعديل الطلب في حالته الحالية', false);
     }
@@ -6814,6 +7828,16 @@ function _handleUpdateCustomerOrder(body, user) {
     });
 
     _updateStatusInternal(orderId, 'customer_changed');
+    const reservationUpdates = { reservation_expires_at: '' };
+    if (String(order.reservation_status || '').toLowerCase() === 'released' ||
+        _orderReservationExpired_(order)) {
+      reservationUpdates.reservation_status = 'reserved';
+      reservationUpdates.reserved_at = _now();
+      reservationUpdates.reservation_released_at = '';
+      reservationUpdates.reservation_released_by = '';
+      reservationUpdates.reservation_release_reason = '';
+    }
+    _updateByField('Orders', 'order_id', orderId, reservationUpdates);
 
     _add('Audit_Log', {
       log_id: generateId('AUD', 1, true),
@@ -7190,10 +8214,6 @@ function _handleGetCustomers(body, user) {
     nextOffset = offset + limit < customers.length ? offset + limit : null;
     customers = customers.slice(offset, offset + limit);
   }
-  const payments = _all('Payments');
-  const orders = _all('Orders');
-  const orderItems = _all('Order_Items');
-  const salesInvoices = _all('Sales_Invoices');
   const customerTypes = new Map();
   _all('Users').forEach(account => {
     if (_normalizeRole(account.role) !== 'customer') return;
@@ -7203,64 +8223,20 @@ function _handleGetCustomers(body, user) {
     if (!customerTypes.has(id)) customerTypes.set(id, new Set());
     customerTypes.get(id).add(type);
   });
+  const accountData = {
+    Orders: _all('Orders'),
+    Order_Items: _all('Order_Items'),
+    Sales_Invoices: _all('Sales_Invoices'),
+    Payments: _all('Payments'),
+    Sales_Returns: _all('Sales_Returns'),
+    Sales_Invoice_Allocations: _all('Sales_Invoice_Allocations'),
+  };
 
   return {
     ...(paginated ? { next_offset: nextOffset } : {}),
     customers: customers.map(c => {
-      const customerPayments = payments.filter(p =>
-        String(p.customer_id) === String(c.customer_id)
-      );
-      let totalPaid = 0;
-      let needsFinancialReview = Number(c.opening_syp || 0) !== 0;
-      customerPayments.forEach(payment => {
-        const equivalent = _paymentEquivalentUsd_(payment);
-        if (equivalent === null) {
-          needsFinancialReview = true;
-          return;
-        }
-        totalPaid += String(payment.action_type || 'receive') === 'pay'
-          ? -equivalent : equivalent;
-      });
-
-      const customerOrders = orders.filter(o =>
-        o.customer_id === c.customer_id &&
-        ['approved', 'prepared', 'shipping', 'delivered'].includes(o.status)
-      );
-
-      let totalOrdersValue = 0;
-      customerOrders.forEach(o => {
-        const items = orderItems.filter(oi => oi.order_id === o.order_id);
-        const currency = String(o.currency || 'USD').toUpperCase();
-        const rate = Number(o.exchange_rate || o.rate_syp_per_usd || 0);
-        let orderValue = 0;
-        items.forEach(item => {
-          const price = item.final_price === '' || item.final_price == null
-            ? item.display_price_snapshot : item.final_price;
-          const quantity = item.quantity_approved === '' || item.quantity_approved == null
-            ? item.quantity_requested : item.quantity_approved;
-          orderValue += Number(price || 0) * Number(quantity || 0);
-        });
-        const savedTotal = Number(o.total);
-        if (o.total !== '' && o.total != null && Number.isFinite(savedTotal)) {
-          orderValue = savedTotal;
-        } else {
-          orderValue = _roundOrderAmount_(orderValue - Number(o.discount || 0));
-        }
-        if (currency === 'USD') totalOrdersValue += orderValue;
-        else if (currency === 'SYP' && rate > 0) totalOrdersValue += orderValue / rate;
-        else needsFinancialReview = true;
-      });
-      let salesInvoiceValue = 0;
-      salesInvoices.filter(invoice =>
-        String(invoice.customer_id) === String(c.customer_id) &&
-        String(invoice.status) === 'posted'
-      ).forEach(invoice => {
-        if (String(invoice.currency || 'USD').toUpperCase() === 'USD') {
-          salesInvoiceValue += Number(invoice.net_total || 0);
-        } else {
-          needsFinancialReview = true;
-        }
-      });
+      const account = _customerAccountSnapshot_(c, accountData);
+      const creditLimit = Number(c.credit_limit_usd || 0);
 
       return {
         customer_id: c.customer_id,
@@ -7273,12 +8249,13 @@ function _handleGetCustomers(body, user) {
         opening_usd: c.opening_usd,
         opening_syp: c.opening_syp,
         status: c.status,
+        credit_limit_usd: Number.isFinite(creditLimit) ? creditLimit : 0,
+        payment_term_days: Number(c.payment_term_days || 0),
+        credit_exceeded: creditLimit > 0 && account.balance > creditLimit + 0.005,
         login_customer_types: Array.from(customerTypes.get(String(c.customer_id)) || []),
-        balance: Number((
-          totalOrdersValue + salesInvoiceValue - totalPaid +
-          Number(c.opening_usd || 0)
-        ).toFixed(2)),
-        needs_financial_review: needsFinancialReview,
+        balance: account.balance,
+        aging: account.aging,
+        needs_financial_review: account.needs_financial_review,
       };
     })
   };
@@ -7338,6 +8315,8 @@ function _handleCreateSalesCustomer(body, user) {
       notes: String(body.notes || '').trim(),
       opening_usd: 0,
       opening_syp: '',
+      credit_limit_usd: 0,
+      payment_term_days: 0,
       status: 'active',
       created_at: _now(),
       is_system_record: false,
@@ -7393,6 +8372,8 @@ function _handleCreateCustomer(body, user) {
       notes: body.notes || '',
       opening_usd: Number(body.opening_usd || 0),
       opening_syp: Number(body.opening_syp || 0),
+      credit_limit_usd: 0,
+      payment_term_days: 0,
       status: 'active',
       is_system_record: false,
       created_at: now
@@ -7457,11 +8438,44 @@ function _handleUpdateCustomer(body, user) {
   if (body.notes !== undefined) updates.notes = body.notes;
   if (body.opening_usd !== undefined) updates.opening_usd = body.opening_usd;
   if (body.opening_syp !== undefined) updates.opening_syp = body.opening_syp;
+  if (body.credit_limit_usd !== undefined) {
+    _requireColumns_('Customers', ['credit_limit_usd']);
+    const creditLimit = Number(body.credit_limit_usd || 0);
+    if (!Number.isFinite(creditLimit) || creditLimit < 0) {
+      throw _apiError('INVALID_CREDIT_LIMIT', 'حد الائتمان يجب أن يكون رقمًا غير سالب بالدولار', false);
+    }
+    updates.credit_limit_usd = _roundSalesAmount_(creditLimit, 'USD');
+  }
+  if (body.payment_term_days !== undefined) {
+    _requireColumns_('Customers', ['payment_term_days']);
+    const paymentTermDays = Number(body.payment_term_days || 0);
+    if (!Number.isInteger(paymentTermDays) || paymentTermDays < 0 || paymentTermDays > 3650) {
+      throw _apiError('INVALID_PAYMENT_TERM', 'مدة السداد يجب أن تكون عدد أيام صحيحًا بين 0 و3650', false);
+    }
+    updates.payment_term_days = paymentTermDays;
+  }
   if (body.status !== undefined) updates.status = body.status;
 
   const updated = _updateByField('Customers', 'customer_id', customerId, updates);
 
   if (!updated) throw new Error('فشل تحديث بيانات العميل');
+  if (updates.credit_limit_usd !== undefined ||
+      updates.payment_term_days !== undefined) {
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: user.user_id,
+      action: 'UPDATE_CUSTOMER_CREDIT_TERMS',
+      entity: 'Customers',
+      entity_id: customerId,
+      details: JSON.stringify({
+        credit_limit_usd: updates.credit_limit_usd !== undefined
+          ? updates.credit_limit_usd : customer.credit_limit_usd || 0,
+        payment_term_days: updates.payment_term_days !== undefined
+          ? updates.payment_term_days : customer.payment_term_days || 0,
+      }),
+      created_at: _now(),
+    });
+  }
 
   // تحديث اسم المستخدم إذا تم تقديمه
   if (body.username) {
@@ -8556,6 +9570,8 @@ function _writeSalesPayment_(line, input) {
     customer_id: input.customer_id,
     order_id: input.invoice_id || '',
     receipt_id: input.receipt_id || '',
+    return_id: input.return_id || '',
+    credit_source_invoice_id: input.credit_source_invoice_id || '',
     amount: line.amount,
     currency: line.currency,
     box_type: line.box,
@@ -8748,6 +9764,7 @@ function _handleCreateSalesInvoice(body, user) {
         code: code,
         name: String(product.name || code),
         unit: String(item.unit || product.unit_1 || ''),
+        unit_factor: 1,
         quantity: quantity,
         unit_price: unitPrice,
         line_total: lineTotal,
@@ -8787,6 +9804,8 @@ function _handleCreateSalesInvoice(body, user) {
       buyer_phone: String(body.buyer_phone || '').trim(),
       seller_id: user.user_id,
       invoice_date: now,
+      due_date: String(now).slice(0, 10),
+      payment_term_days: 0,
       created_at: now,
       updated_at: '',
       modified_by: '',
@@ -8825,6 +9844,7 @@ function _handleCreateSalesInvoice(body, user) {
         code: item.code,
         name_snapshot: item.name,
         unit: item.unit,
+        unit_factor: item.unit_factor || 1,
         quantity: item.quantity,
         unit_price: item.unit_price,
         line_total: item.line_total,
@@ -8906,6 +9926,7 @@ function _handleCreateSalesInvoice(body, user) {
         code: item.code,
         name_snapshot: item.name,
         unit: item.unit,
+        unit_factor: item.unit_factor || 1,
         quantity: item.quantity,
         unit_price: item.unit_price,
         line_total: item.line_total,
@@ -9031,6 +10052,7 @@ function _handleCreateSalesInvoiceV2(body, user) {
     const productRows = _all('Products');
     const productMap = {};
     productRows.forEach(row => productMap[String(row.code)] = row);
+    const inventorySummary = _reservationSummaryByCode_();
     const seen = {};
     let subtotal = 0;
     const preparedItems = [];
@@ -9062,6 +10084,15 @@ function _handleCreateSalesInvoiceV2(body, user) {
       const available = Number(product.quantity || 0);
       if (!Number.isFinite(available)) {
         throw _apiError('INVALID_CENTRAL_STOCK', 'رصيد المخزون العام غير صالح للمادة ' + code, false);
+      }
+      const availableForSale = inventorySummary[code]
+        ? inventorySummary[code].available_for_sale : available;
+      if (quantity > availableForSale + 0.000001) {
+        throw _apiError(
+          'INSUFFICIENT_STOCK',
+          'الكمية المتاحة للبيع بعد الحجوزات غير كافية للمادة ' + code,
+          false
+        );
       }
       const unit = String(item.unit || product.unit_1 || product.unit || '').trim();
       const unitFactor = _productFactorForUnit_(product, unit);
@@ -9122,15 +10153,26 @@ function _handleCreateSalesInvoiceV2(body, user) {
         false
       );
     }
+    const creditOverride = balanceDue > 0.005
+      ? _creditLimitOverride_(
+          customer,
+          balanceDue,
+          user,
+          body.credit_override_reason
+        )
+      : null;
 
     _requireColumns_('Products', ['code', 'quantity']);
     _requireColumns_('Sales_Invoices', [
       'invoice_number', 'created_by', 'created_by_role', 'stock_source',
-      'financial_status', 'balance_due_usd',
+      'financial_status', 'balance_due_usd', 'due_date', 'payment_term_days',
+      'credit_override_reason', 'credit_override_by', 'credit_override_at',
     ]);
     _requireColumns_('Payments', ['receipt_id', 'invoice_equivalent']);
     const createdAt = new Date();
     const now = createdAt.toISOString();
+    const paymentTermDays = Math.max(0, Number(customer.payment_term_days || 0));
+    const dueDate = _addPaymentTermDays_(now, paymentTermDays);
     const invoiceNumber = _generateSalesInvoiceNumber_(
       _all('Sales_Invoices'),
       createdAt
@@ -9171,6 +10213,14 @@ function _handleCreateSalesInvoiceV2(body, user) {
       balance_due_usd: balanceDue,
       financial_status: financialStatus,
       payment_detail_version: 2,
+      due_date: dueDate,
+      payment_term_days: paymentTermDays,
+      credit_override_reason: creditOverride
+        ? creditOverride.credit_override_reason : '',
+      credit_override_by: creditOverride
+        ? creditOverride.credit_override_by : '',
+      credit_override_at: creditOverride
+        ? creditOverride.credit_override_at : '',
       notes: String(body.notes || '').trim(),
       payment_reference: '',
       cash_box_id: '',
@@ -9212,6 +10262,7 @@ function _handleCreateSalesInvoiceV2(body, user) {
         code: item.code,
         name_snapshot: item.name,
         unit: item.unit,
+        unit_factor: item.unit_factor || 1,
         quantity: item.quantity,
         unit_price: item.unit_price,
         line_total: item.line_total,
@@ -9278,6 +10329,8 @@ function _handleCreateSalesInvoiceV2(body, user) {
         invoice: invoice,
         received_lines: received,
         refunded_lines: refunded,
+        credit_override_reason: creditOverride
+          ? creditOverride.credit_override_reason : '',
       }),
     });
     auditAdded = true;
@@ -9893,11 +10946,18 @@ function _paymentEquivalentUsd_(payment) {
   return null;
 }
 
-function _salesInvoicePaymentSummary_(invoice) {
-  const payments = _all('Payments').filter(payment =>
+function _salesInvoicePaymentSummary_(invoice, sourceData) {
+  const allPayments = sourceData && Array.isArray(sourceData.Payments)
+    ? sourceData.Payments
+    : _all('Payments');
+  const allAllocations =
+    sourceData && Array.isArray(sourceData.Sales_Invoice_Allocations)
+      ? sourceData.Sales_Invoice_Allocations
+      : _all('Sales_Invoice_Allocations');
+  const payments = allPayments.filter(payment =>
     String(payment.order_id || '') === String(invoice.invoice_id)
   );
-  const allocations = _all('Sales_Invoice_Allocations').filter(allocation =>
+  const allocations = allAllocations.filter(allocation =>
     String(allocation.invoice_id) === String(invoice.invoice_id)
   );
   let netPaid = 0;
@@ -9916,8 +10976,26 @@ function _salesInvoicePaymentSummary_(invoice) {
     if (Number.isFinite(amount)) netPaid += amount;
     else needsReview = true;
   });
-  if (!payments.length && Number.isFinite(Number(invoice.net_received))) {
-    netPaid = Number(invoice.net_received);
+  const hasInitialPaymentRows = payments.some(payment =>
+    String(payment.client_request_id || '').indexOf(':collect:') < 0
+  );
+  if (!hasInitialPaymentRows && Number.isFinite(Number(invoice.net_received))) {
+    const collectedSinceLegacyBalance = payments
+      .filter(payment => String(payment.client_request_id || '').indexOf(':collect:') >= 0)
+      .reduce((sum, payment) => {
+        const equivalent = _paymentEquivalentUsd_(payment);
+        if (equivalent === null) {
+          needsReview = true;
+          return sum;
+        }
+        return sum + (String(payment.action_type || 'receive') === 'pay'
+          ? -equivalent : equivalent);
+      }, 0);
+    const savedAllocations = allocations.reduce(
+      (sum, allocation) => sum + Number(allocation.amount_usd || 0),
+      0
+    );
+    netPaid = Number(invoice.net_received) + collectedSinceLegacyBalance + savedAllocations;
   }
   const netTotal = Number(invoice.net_total || 0);
   const balance = _roundSalesAmount_(netTotal - netPaid, 'USD');
@@ -10011,8 +11089,12 @@ function _handleListSalesInvoicesV2(body, user) {
       );
       const shipmentSummary =
         (shipmentSummaryByInvoice[String(invoice.invoice_id)] || []).join('؛ ');
-      return Object.assign({}, invoice, summary, {
+      const aging = _invoiceAging_(invoice.due_date, summary.balance_due_usd);
+      const result = Object.assign({}, invoice, summary, {
         customer_name: customer ? customer.full_name : invoice.customer_name,
+        phone: customer && String(invoice.customer_id) !== 'CUS-SHOP'
+          ? String(customer.phone || '')
+          : '',
         seller_name: seller ? seller.full_name : String(invoice.seller_id || ''),
         creator_name: creator
           ? creator.full_name
@@ -10020,6 +11102,7 @@ function _handleListSalesInvoicesV2(body, user) {
         creator_role: _normalizeRole(
           invoice.created_by_role || (creator && creator.role) || ''
         ),
+        ...aging,
         shipment_summary: shipmentSummary,
         items: _all('Sales_Invoice_Items').filter(item =>
           String(item.invoice_id) === String(invoice.invoice_id)
@@ -10028,6 +11111,12 @@ function _handleListSalesInvoicesV2(body, user) {
           String(payment.order_id || '') === String(invoice.invoice_id)
         ),
       });
+      if (role === 'salesperson') {
+        delete result.credit_override_reason;
+        delete result.credit_override_by;
+        delete result.credit_override_at;
+      }
+      return result;
     }),
   };
 }
@@ -10233,6 +11322,1138 @@ function _handleCreateCustomerReceipt(body, user) {
   }
 }
 
+function _handleSalesReturnRequireRole_(user) {
+  _needRole(user, ['admin', 'accountant', 'manager']);
+}
+
+function _salesReturnActiveStatus_(status) {
+  return ['pending_approval', 'approved', 'settled'].indexOf(String(status || '').toLowerCase()) >= 0;
+}
+
+function _salesReturnRows_(name) {
+  return _all(name);
+}
+
+function _salesReturnFind_(sheetName, field, value) {
+  var rows = _salesReturnRows_(sheetName);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][field] || '') === String(value || '')) return rows[i];
+  }
+  return null;
+}
+
+function _salesReturnRequireSchema_() {
+  [
+    'Sales_Returns',
+    'Sales_Return_Items',
+    'Sales_Return_Allocations',
+    'Sales_Invoice_Items',
+    'Sales_Invoice_Allocations',
+    'Sales_Invoice_Audit',
+    'Payments',
+    'Boxes_Balance',
+    'Inventory_Movements',
+  ].forEach(function(name) {
+    _requireColumns_(name, H[name]);
+  });
+}
+
+function _salesReturnAppendAudit_(user, invoiceId, returnId, action, before, after, reason, auditId) {
+  auditId = auditId || generateId('AIA', 1, true);
+  _add('Sales_Invoice_Audit', {
+    audit_id: auditId,
+    invoice_id: invoiceId,
+    return_id: returnId,
+    action: action,
+    reason: reason || '',
+    user_id: user && (user.username || user.user_id) || '',
+    created_at: new Date().toISOString(),
+    before_json: JSON.stringify(before || {}),
+    after_json: JSON.stringify(after || {})
+  });
+  return auditId;
+}
+
+function _salesReturnMoneyMinor_(value, currency) {
+  var configuredDecimals = _salesCurrencyDecimals_(currency || 'USD');
+  return Math.round((Number(value) || 0) * Math.pow(10, configuredDecimals));
+}
+
+function _salesReturnSource_(sourceType, sourceId) {
+  var type = String(sourceType || '').toLowerCase();
+  if (['order', 'sales_invoice', 'cash_sale'].indexOf(type) < 0) {
+    throw new Error('نوع مصدر المرتجع غير مدعوم');
+  }
+  if (type === 'order') {
+    var order = _salesReturnFind_('Orders', 'order_id', sourceId);
+    if (!order || !_isOrderFinanciallyPosted_(order)) {
+      throw new Error('الطلب غير مرحّل ماليًا أو غير متاح للإرجاع');
+    }
+    if (String(order.currency || 'USD').toUpperCase() !== 'USD') {
+      throw new Error('المرتجعات متاحة حاليًا للطلبات المسجلة بالدولار فقط');
+    }
+    var orderItems = _salesReturnRows_('Order_Items')
+      .filter(function(item) { return String(item.order_id || '') === String(sourceId); })
+      .map(function(item) {
+        var quantityValue = item.quantity_approved !== '' && item.quantity_approved != null
+          ? Number(item.quantity_approved)
+          : Number(item.quantity_requested);
+        var priceValue = item.final_price !== '' && item.final_price != null
+          ? Number(item.final_price)
+          : Number(item.display_price_snapshot);
+        var quantity = isFinite(quantityValue) ? quantityValue : 0;
+        var price = isFinite(priceValue) ? priceValue : 0;
+        var lineTotal = item.total_price !== '' && item.total_price != null &&
+            isFinite(Number(item.total_price))
+          ? Number(item.total_price)
+          : quantity * price;
+        return Object.assign({}, item, {
+          item_id: item.item_id,
+          quantity: quantity,
+          unit_price: price,
+          line_total: lineTotal,
+        });
+      });
+    if (!orderItems.length) throw new Error('لا توجد بنود صالحة في الطلب');
+    var subtotal = order.subtotal !== '' && order.subtotal != null
+      ? Number(order.subtotal)
+      : NaN;
+    if (!isFinite(subtotal)) {
+      subtotal = orderItems.reduce(function(sum, item) {
+        return sum + Number(item.line_total || 0);
+      }, 0);
+    }
+    return {
+      source_type: 'order',
+      source_id: String(sourceId),
+      invoice_id: '',
+      order_id: String(sourceId),
+      invoice_number: String(order.order_number || sourceId),
+      customer_id: String(order.customer_id || ''),
+      customer_name: String(order.customer_name || ''),
+      status: 'posted',
+      currency: String(order.currency || 'USD'),
+      subtotal: subtotal,
+      discount: Number(order.discount || 0),
+      net_total: _orderNetTotalUsd_(order, _salesReturnRows_('Order_Items')),
+      balance_due_usd: _salesReturnOrderBalance_(order),
+      source_date: String(order.financial_posted_at || order.created_at || ''),
+      stock_source: 'central',
+      seller_id: '',
+      items: orderItems,
+    };
+  }
+
+  var invoice = _salesReturnFind_('Sales_Invoices', 'invoice_id', sourceId);
+  if (!invoice || String(invoice.status || '').toLowerCase() !== 'posted') {
+    throw new Error('الفاتورة غير موجودة أو ملغاة');
+  }
+  if (String(invoice.approval_status || 'approved').toLowerCase() !== 'approved') {
+    throw new Error('لا يمكن إرجاع فاتورة غير معتمدة');
+  }
+  if (String(invoice.currency || 'USD').toUpperCase() !== 'USD') {
+    throw new Error('المرتجعات متاحة حاليًا لفواتير الدولار فقط');
+  }
+  var invoiceItems = _salesReturnRows_('Sales_Invoice_Items')
+    .filter(function(item) { return String(item.invoice_id || '') === String(sourceId); });
+  if (!invoiceItems.length) throw new Error('لا توجد بنود صالحة في الفاتورة');
+  return {
+    source_type: String(invoice.customer_id) === 'CUS-SHOP'
+      ? 'cash_sale'
+      : 'sales_invoice',
+    source_id: String(sourceId),
+    invoice_id: String(sourceId),
+    order_id: '',
+    invoice_number: String(invoice.invoice_number || sourceId),
+    customer_id: String(invoice.customer_id || ''),
+    customer_name: String(invoice.customer_name || ''),
+    status: invoice.status,
+    currency: invoice.currency,
+    subtotal: Number(invoice.subtotal || 0),
+    discount: Number(invoice.discount || 0),
+    net_total: Number(invoice.net_total || 0),
+    balance_due_usd: _salesInvoicePaymentSummary_(invoice).balance_due_usd,
+    source_date: String(invoice.invoice_date || invoice.created_at || ''),
+    stock_source: String(invoice.stock_source || 'central'),
+    seller_id: String(invoice.seller_id || ''),
+    items: invoiceItems,
+  };
+}
+
+function _salesReturnOrderBalance_(order) {
+  var total = _orderNetTotalUsd_(order, _salesReturnRows_('Order_Items'));
+  if (total === null) return 0;
+  var netPaid = _salesReturnRows_('Payments').filter(function(payment) {
+    return String(payment.order_id || '') === String(order.order_id);
+  }).reduce(function(sum, payment) {
+    var equivalent = _paymentEquivalentUsd_(payment);
+    if (equivalent === null) return sum;
+    return sum + (String(payment.action_type || 'receive') === 'pay'
+      ? -equivalent
+      : equivalent);
+  }, 0);
+  var returns = _salesReturnRows_('Sales_Returns').filter(function(ret) {
+    return String(ret.original_order_id || '') === String(order.order_id) &&
+      ['approved', 'settled'].indexOf(String(ret.status || '').toLowerCase()) >= 0;
+  }).reduce(function(sum, ret) {
+    return sum + Number(ret.net_total || 0);
+  }, 0);
+  return _roundSalesAmount_(Math.max(0, total - netPaid - returns), 'USD');
+}
+
+function _salesReturnMatchesSource_(ret, sourceType, sourceId) {
+  if (sourceType === 'order') {
+    return String(ret.original_order_id || '') === String(sourceId);
+  }
+  return !ret.original_order_id &&
+    String(ret.original_invoice_id || '') === String(sourceId);
+}
+
+function _handleListSalesReturnSources_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var invoices = _handleListSalesInvoicesV2({ status: 'posted' }, user).invoices
+    .filter(function(invoice) {
+      return String(invoice.currency || 'USD').toUpperCase() === 'USD' &&
+        String(invoice.approval_status || 'approved').toLowerCase() === 'approved' &&
+        Array.isArray(invoice.items) && invoice.items.length;
+    }).map(function(invoice) {
+      var source = _salesReturnSource_('sales_invoice', invoice.invoice_id);
+      source.source_type = String(invoice.customer_id) === 'CUS-SHOP'
+        ? 'cash_sale'
+        : 'sales_invoice';
+      return source;
+    });
+  var orders = _salesReturnRows_('Orders').filter(function(order) {
+    return _isOrderFinanciallyPosted_(order) &&
+      String(order.currency || 'USD').toUpperCase() === 'USD' &&
+      _salesReturnRows_('Order_Items').some(function(item) {
+        return String(item.order_id || '') === String(order.order_id);
+      });
+  }).map(function(order) {
+    return _salesReturnSource_('order', order.order_id);
+  });
+  return { success: true, sources: invoices.concat(orders) };
+}
+
+function _salesReturnAllocateMinor_(total, weights) {
+  var weightTotal = weights.reduce(function(sum, item) { return sum + Math.max(0, item.weight); }, 0);
+  if (!total || !weightTotal) return weights.map(function() { return 0; });
+  var parts = weights.map(function(item, index) {
+    var exact = total * Math.max(0, item.weight) / weightTotal;
+    return { index: index, amount: Math.floor(exact), fraction: exact - Math.floor(exact) };
+  });
+  var remainder = total - parts.reduce(function(sum, item) { return sum + item.amount; }, 0);
+  parts.slice().sort(function(a, b) { return b.fraction - a.fraction || a.index - b.index; })
+    .slice(0, remainder).forEach(function(item) { parts[item.index].amount++; });
+  return parts.map(function(item) { return item.amount; });
+}
+
+function _handleCreateSalesReturn_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var sourceType = String(body.source_type ||
+    (body.original_order_id ? 'order' : 'sales_invoice')).toLowerCase();
+  var sourceId = String(body.source_id || body.original_order_id ||
+    body.original_invoice_id || body.invoice_id || '').trim();
+  var requestId = String(body.client_request_id || '').trim();
+  var requestedItems = Array.isArray(body.items) ? body.items : [];
+  if (!sourceId || requestId.length < 12 || !requestedItems.length) {
+    throw new Error('بيانات المرتجع غير مكتملة');
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var old = _salesReturnFind_('Sales_Returns', 'client_request_id', requestId);
+    if (old) return { success: true, duplicate: true, return: old };
+
+    var source = _salesReturnSource_(sourceType, sourceId);
+    var invoiceItems = source.items;
+
+    var allReturns = _salesReturnRows_('Sales_Returns');
+    var allReturnItems = _salesReturnRows_('Sales_Return_Items');
+    var previousItems = allReturnItems.filter(function(item) {
+      var parent = allReturns.find(function(ret) { return String(ret.return_id) === String(item.return_id); });
+      return parent && _salesReturnActiveStatus_(parent.status) &&
+        _salesReturnMatchesSource_(parent, sourceType, sourceId);
+    });
+    var approvedItems = allReturnItems.filter(function(item) {
+      var parent = allReturns.find(function(ret) { return String(ret.return_id) === String(item.return_id); });
+      return parent && ['approved', 'settled'].indexOf(String(parent.status || '').toLowerCase()) >= 0 &&
+        _salesReturnMatchesSource_(parent, sourceType, sourceId);
+    });
+    var approvedQty = {};
+    var reservedQty = {};
+    previousItems.forEach(function(item) {
+      reservedQty[String(item.original_item_id)] = (reservedQty[String(item.original_item_id)] || 0) +
+        (Number(item.quantity) || 0);
+    });
+    approvedItems.forEach(function(item) {
+      approvedQty[String(item.original_item_id)] = (approvedQty[String(item.original_item_id)] || 0) +
+        (Number(item.quantity) || 0);
+    });
+    var requestedById = {};
+    requestedItems.forEach(function(item) {
+      var itemId = String(item.original_item_id || item.item_id || '').trim();
+      var quantity = Number(item.quantity);
+      if (!itemId || !isFinite(quantity) || quantity <= 0 || requestedById[itemId]) {
+        throw new Error('توجد كمية غير صالحة أو بند مكرر في المرتجع');
+      }
+      requestedById[itemId] = { quantity: quantity, disposition: String(item.disposition || 'inspection') };
+      if (['restock', 'damaged', 'inspection'].indexOf(requestedById[itemId].disposition) < 0) {
+        throw new Error('حالة البضاعة غير صالحة');
+      }
+    });
+    var prepared = [];
+    Object.keys(requestedById).forEach(function(itemId) {
+      var original = invoiceItems.find(function(item) { return String(item.item_id) === itemId; });
+      if (!original) throw new Error('بند المرتجع لا يتبع الفاتورة المحددة');
+      var originalQty = Number(original.quantity) || 0;
+      var soldLineMinor = _salesReturnMoneyMinor_(original.line_total);
+      var priorQty = approvedQty[itemId] || 0;
+      var remaining = Math.max(0, originalQty - (reservedQty[itemId] || 0));
+      var quantity = requestedById[itemId].quantity;
+      if (quantity - remaining > 0.000001) throw new Error('الكمية المطلوبة تتجاوز المتبقي القابل للإرجاع');
+      var cumulativeQty = priorQty + quantity;
+      var cumulativeGross = cumulativeQty >= originalQty - 0.000001 ? soldLineMinor :
+        Math.round(soldLineMinor * cumulativeQty / originalQty);
+      var priorGross = approvedItems.filter(function(item) {
+        return String(item.original_item_id) === itemId;
+      }).reduce(function(sum, item) { return sum + _salesReturnMoneyMinor_(item.gross_amount); }, 0);
+      var gross = cumulativeGross - priorGross;
+      prepared.push({
+        original: original,
+        quantity: quantity,
+        grossMinor: gross,
+        disposition: requestedById[itemId].disposition
+      });
+    });
+    if (prepared.some(function(item) { return item.grossMinor <= 0; })) {
+      throw new Error('قيمة المرتجع أقل من أصغر وحدة نقدية');
+    }
+    var invoiceSubtotalMinor = _salesReturnMoneyMinor_(source.subtotal);
+    var invoiceDiscountMinor = _salesReturnMoneyMinor_(source.discount);
+    var approvedGrossMinor = approvedItems.reduce(function(sum, item) {
+      return sum + _salesReturnMoneyMinor_(item.gross_amount);
+    }, 0);
+    var requestedGrossMinor = prepared.reduce(function(sum, item) { return sum + item.grossMinor; }, 0);
+    var discountTarget = requestedGrossMinor + approvedGrossMinor >= invoiceSubtotalMinor ?
+      invoiceDiscountMinor : Math.round(invoiceDiscountMinor *
+        (requestedGrossMinor + approvedGrossMinor) / Math.max(1, invoiceSubtotalMinor));
+    var approvedDiscountMinor = allReturns.filter(function(ret) {
+      return _salesReturnMatchesSource_(ret, sourceType, sourceId) &&
+        ['approved', 'settled'].indexOf(String(ret.status || '').toLowerCase()) >= 0;
+    }).reduce(function(sum, ret) { return sum + _salesReturnMoneyMinor_(ret.discount_allocated); }, 0);
+    var discountToAllocate = Math.max(0, discountTarget - approvedDiscountMinor);
+    if (discountToAllocate > requestedGrossMinor) {
+      throw new Error('الحسم الموزع على المرتجع تجاوز إجمالي البنود');
+    }
+    var discountParts = _salesReturnAllocateMinor_(discountToAllocate, prepared.map(function(item) {
+      return { weight: item.grossMinor };
+    }));
+    var netMinor = 0;
+    prepared.forEach(function(item, index) {
+      item.discountMinor = discountParts[index];
+      item.netMinor = item.grossMinor - item.discountMinor;
+      netMinor += item.netMinor;
+    });
+    if (netMinor <= 0) throw new Error('صافي المرتجع يجب أن يكون أكبر من صفر');
+
+    var returnId = generateId(SALES_RETURN_ID_PREFIXES_.return, 1, true);
+    var now = new Date().toISOString();
+    var scale = Math.pow(10, _salesCurrencyDecimals_('USD'));
+    var header = {
+      return_id: returnId,
+      source_type: source.source_type,
+      original_invoice_id: source.invoice_id,
+      original_order_id: source.order_id,
+      invoice_number: source.invoice_number,
+      customer_id: source.customer_id,
+      customer_name: source.customer_name,
+      return_date: now, status: 'pending_approval', reason: String(body.reason || '').trim(),
+      note: String(body.note || '').trim(), currency: 'USD', subtotal: requestedGrossMinor / scale,
+      discount_allocated: discountToAllocate / scale, net_total: netMinor / scale,
+      settlement_method: '', client_request_id: requestId,
+      created_by: user && (user.username || user.user_id) || '', updated_at: now
+    };
+    if (!header.reason) throw new Error('سبب الإرجاع مطلوب');
+    var itemIdsAdded = [];
+    var headerAdded = false;
+    try {
+      _add('Sales_Returns', header);
+      headerAdded = true;
+      prepared.forEach(function(item) {
+        var original = item.original;
+        var itemId = generateId(SALES_RETURN_ID_PREFIXES_.item, 1, true);
+        _add('Sales_Return_Items', {
+          return_item_id: itemId, return_id: returnId,
+          original_item_id: original.item_id, code: original.code || '',
+          name_snapshot: original.name_snapshot || original.name || '', unit: original.unit || '',
+          unit_factor: Number(original.unit_factor) || 1, original_quantity: Number(original.quantity) || 0,
+          previously_returned_quantity: approvedQty[String(original.item_id)] || 0,
+          quantity: item.quantity, unit_price: Number(original.unit_price) || 0,
+          gross_amount: item.grossMinor / scale,
+          discount_allocated: item.discountMinor / scale,
+          net_amount: item.netMinor / scale,
+          disposition: item.disposition, received_quantity: 0
+        });
+        itemIdsAdded.push(itemId);
+      });
+      _salesReturnAppendAudit_(user, sourceId, returnId, 'return_created', {}, header, header.reason);
+    } catch (error) {
+      var rollbackErrors = [];
+      try { itemIdsAdded.forEach(function(id) { _deleteRowsByField_('Sales_Return_Items', 'return_item_id', id); }); }
+      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      if (headerAdded) {
+        try { _deleteRowsByField_('Sales_Returns', 'return_id', returnId); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      }
+      try { _deleteRowsByField_('Sales_Invoice_Audit', 'return_id', returnId); }
+      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      if (rollbackErrors.length) {
+        Logger.log('Sales return create rollback failed for ' + returnId + ': ' + rollbackErrors.join('; '));
+        throw _apiError('SALES_RETURN_ROLLBACK_FAILED',
+          'تعذر التراجع الكامل عن إنشاء المرتجع. رقم المرتجع: ' + returnId, false);
+      }
+      throw error;
+    }
+    return { success: true, return: header };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleListSalesReturns_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var returns = _salesReturnRows_('Sales_Returns');
+  var items = _salesReturnRows_('Sales_Return_Items');
+  var allocations = _salesReturnRows_('Sales_Return_Allocations');
+  var paymentGroups = {};
+  _salesReturnRows_('Payments').forEach(function(payment) {
+    var receiptId = String(payment.receipt_id || '');
+    if (!receiptId || String(payment.action_type || 'receive') !== 'receive') return;
+    if (!paymentGroups[receiptId]) {
+      paymentGroups[receiptId] = {
+        receipt_id: receiptId,
+        customer_id: String(payment.customer_id || ''),
+        total_usd: 0,
+        needs_manual_review: false,
+        source_invoice_ids: [],
+        created_at: payment.payment_date || payment.created_at || ''
+      };
+    }
+    var group = paymentGroups[receiptId];
+    if (group.customer_id !== String(payment.customer_id || '')) {
+      group.needs_manual_review = true;
+    }
+    var equivalent = _paymentEquivalentUsd_(payment);
+    if (equivalent === null) {
+      group.needs_manual_review = true;
+    } else {
+      group.total_usd += equivalent;
+    }
+    var sourceInvoiceId = String(payment.credit_source_invoice_id || '');
+    if (sourceInvoiceId && group.source_invoice_ids.indexOf(sourceInvoiceId) < 0) {
+      group.source_invoice_ids.push(sourceInvoiceId);
+    }
+  });
+  var allocatedByReceipt = {};
+  _salesReturnRows_('Sales_Invoice_Allocations').forEach(function(allocation) {
+    var receiptId = String(allocation.receipt_id || '');
+    if (!receiptId) return;
+    allocatedByReceipt[receiptId] = (allocatedByReceipt[receiptId] || 0) +
+      Number(allocation.amount_usd || 0);
+  });
+  var customers = _salesReturnRows_('Customers');
+  var query = String(body.query || '').toLowerCase();
+  var unappliedReceipts = Object.keys(paymentGroups).map(function(receiptId) {
+    var group = paymentGroups[receiptId];
+    var available = _roundSalesAmount_(
+      group.total_usd - (allocatedByReceipt[receiptId] || 0),
+      'USD'
+    );
+    var customer = customers.find(function(row) {
+      return String(row.customer_id) === group.customer_id;
+    });
+    return Object.assign({}, group, {
+      customer_name: customer && customer.full_name || '',
+      available_credit_usd: Math.max(0, available)
+    });
+  }).filter(function(group) {
+    return group.available_credit_usd > 0 &&
+      [group.receipt_id, group.customer_id, group.customer_name]
+        .join(' ').toLowerCase().indexOf(query) >= 0;
+  });
+  var creditBalances = {};
+  allocations.forEach(function(allocation) {
+    var returnId = String(allocation.return_id || '');
+    if (!returnId) return;
+    if (!creditBalances[returnId]) creditBalances[returnId] = 0;
+    if (String(allocation.allocation_type) === 'customer_credit') {
+      creditBalances[returnId] += _salesReturnMoneyMinor_(allocation.amount_usd);
+    } else if (String(allocation.allocation_type) === 'customer_credit_application') {
+      creditBalances[returnId] -= _salesReturnMoneyMinor_(allocation.amount_usd);
+    }
+  });
+  return {
+    success: true,
+    returns: returns.filter(function(ret) {
+      return !query || [
+        ret.return_id, ret.invoice_number, ret.customer_name,
+        ret.original_invoice_id, ret.original_order_id
+      ]
+        .join(' ').toLowerCase().indexOf(query) >= 0;
+    }).map(function(ret) {
+      return {
+        header: Object.assign({}, ret, {
+          available_customer_credit_usd:
+            Math.max(0, creditBalances[String(ret.return_id)] || 0) /
+            Math.pow(10, _salesCurrencyDecimals_('USD'))
+        }),
+        items: items.filter(function(item) { return String(item.return_id) === String(ret.return_id); }),
+        allocations: allocations.filter(function(item) { return String(item.return_id) === String(ret.return_id); })
+      };
+    }),
+    unapplied_receipts: unappliedReceipts
+  };
+}
+
+function _handleApplySalesReturnCredit_(body, user) {
+  _needRole(user, ['admin', 'accountant', 'manager']);
+  _salesReturnRequireSchema_();
+  var returnId = String(body.source_return_id || '').trim();
+  var invoiceId = String(body.invoice_id || '').trim();
+  var requestId = String(body.client_request_id || '').trim();
+  var reason = String(body.reason || '').trim();
+  if (!returnId || !invoiceId || requestId.length < 12 || requestId.length > 100 || !reason) {
+    throw new Error('المرتجع والفاتورة ومبرر التخصيص ومعرف العملية مطلوبة');
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var previous = _salesReturnFind_(
+      'Sales_Return_Allocations', 'client_request_id', requestId
+    );
+    if (previous) {
+      if (String(previous.return_id) !== returnId ||
+          String(previous.invoice_id) !== invoiceId ||
+          String(previous.allocation_type) !== 'customer_credit_application' ||
+          _salesReturnMoneyMinor_(previous.amount_usd) !==
+            _salesReturnMoneyMinor_(body.amount_usd)) {
+        throw new Error('معرف العملية مستخدم لتخصيص مختلف');
+      }
+      return { success: true, duplicate: true, allocation: previous };
+    }
+    var source = _salesReturnFind_('Sales_Returns', 'return_id', returnId);
+    var invoice = _salesReturnFind_('Sales_Invoices', 'invoice_id', invoiceId);
+    if (!source || String(source.status || '') !== 'settled') {
+      throw new Error('المرتجع المصدر غير معتمد أو غير مسوّى');
+    }
+    if (!invoice || String(invoice.status || '').toLowerCase() !== 'posted' ||
+        String(invoice.customer_id) !== String(source.customer_id)) {
+      throw new Error('الفاتورة غير متاحة أو لا تخص الزبون نفسه');
+    }
+    var allocations = _salesReturnRows_('Sales_Return_Allocations').filter(function(row) {
+      return String(row.return_id) === returnId;
+    });
+    var issuedMinor = allocations.filter(function(row) {
+      return String(row.allocation_type) === 'customer_credit';
+    }).reduce(function(sum, row) {
+      return sum + _salesReturnMoneyMinor_(row.amount_usd);
+    }, 0);
+    var usedMinor = allocations.filter(function(row) {
+      return String(row.allocation_type) === 'customer_credit_application';
+    }).reduce(function(sum, row) {
+      return sum + _salesReturnMoneyMinor_(row.amount_usd);
+    }, 0);
+    var amountMinor = _salesReturnMoneyMinor_(body.amount_usd);
+    if (amountMinor <= 0 || amountMinor > issuedMinor - usedMinor) {
+      throw new Error('مبلغ التخصيص يتجاوز الرصيد الدائن المتاح لهذا المرتجع');
+    }
+    var invoiceBalance = _salesInvoicePaymentSummary_(invoice).balance_due_usd;
+    if (amountMinor > _salesReturnMoneyMinor_(invoiceBalance)) {
+      throw new Error('مبلغ التخصيص يتجاوز المستحق على الفاتورة');
+    }
+    var scale = Math.pow(10, _salesCurrencyDecimals_('USD'));
+    var amount = amountMinor / scale;
+    var now = new Date().toISOString();
+    var returnAllocationId = generateId(SALES_RETURN_ID_PREFIXES_.allocation, 1, true);
+    var invoiceAllocationId = generateId('ALC', 1, true);
+    var auditId = generateId('AIA', 1, true);
+    var returnAllocationAdded = false;
+    var invoiceAllocationAdded = false;
+    var auditAdded = false;
+    try {
+      returnAllocationAdded = true;
+      _add('Sales_Return_Allocations', {
+        return_allocation_id: returnAllocationId,
+        return_id: returnId,
+        invoice_id: invoiceId,
+        customer_id: source.customer_id,
+        allocation_type: 'customer_credit_application',
+        amount_usd: amount,
+        currency: 'USD',
+        amount: amount,
+        exchange_rate: 1,
+        exchange_source: 'invoice_currency',
+        reference: invoiceId,
+        created_at: now,
+        created_by: user && (user.username || user.user_id) || '',
+        client_request_id: requestId
+      });
+      invoiceAllocationAdded = true;
+      _add('Sales_Invoice_Allocations', {
+        allocation_id: invoiceAllocationId,
+        receipt_id: returnId,
+        invoice_id: invoiceId,
+        customer_id: source.customer_id,
+        amount_usd: amount,
+        created_by: user && (user.username || user.user_id) || '',
+        created_at: now,
+        client_request_id: requestId,
+        allocation_type: 'customer_credit_application',
+        return_id: returnId,
+        currency: 'USD',
+        exchange_rate: 1,
+        reversal_of: ''
+      });
+      auditAdded = true;
+      _salesReturnAppendAudit_(user, invoiceId, returnId,
+        'customer_credit_applied_to_invoice',
+        { available_credit_usd: (issuedMinor - usedMinor) / scale },
+        { invoice_id: invoiceId, amount_usd: amount, available_credit_usd: (issuedMinor - usedMinor - amountMinor) / scale },
+        reason, auditId);
+    } catch (error) {
+      var rollbackErrors = [];
+      if (returnAllocationAdded) {
+        try { _deleteRowsByField_('Sales_Return_Allocations', 'return_allocation_id', returnAllocationId); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      }
+      if (invoiceAllocationAdded) {
+        try { _deleteRowsByField_('Sales_Invoice_Allocations', 'allocation_id', invoiceAllocationId); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      }
+      if (auditAdded) {
+        try { _deleteRowsByField_('Sales_Invoice_Audit', 'audit_id', auditId); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      }
+      if (rollbackErrors.length) {
+        Logger.log('Customer credit application rollback failed for ' + returnId + ': ' + rollbackErrors.join('; '));
+        throw _apiError('SALES_RETURN_CREDIT_ROLLBACK_FAILED',
+          'تعذر التراجع عن تخصيص الرصيد الدائن؛ رقم المرتجع: ' + returnId, false);
+      }
+      throw error;
+    }
+    return {
+      success: true,
+      allocation: {
+        return_allocation_id: returnAllocationId,
+        allocation_id: invoiceAllocationId,
+        return_id: returnId,
+        invoice_id: invoiceId,
+        amount_usd: amount,
+        remaining_credit_usd: (issuedMinor - usedMinor - amountMinor) / scale
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleApproveSalesReturn_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var returnId = String(body.return_id || '').trim();
+  var allocations = Array.isArray(body.allocations) ? body.allocations : [];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var ret = _salesReturnFind_('Sales_Returns', 'return_id', returnId);
+    if (!ret) throw new Error('المرتجع غير موجود');
+    if (['approved', 'settled'].indexOf(String(ret.status || '').toLowerCase()) >= 0) {
+      return { success: true, duplicate: true, return: ret };
+    }
+    if (String(ret.status || '') !== 'pending_approval') throw new Error('حالة المرتجع لا تسمح بالاعتماد');
+    var items = _salesReturnRows_('Sales_Return_Items').filter(function(item) {
+      return String(item.return_id) === returnId;
+    });
+    var sourceType = String(ret.original_order_id ? 'order' : ret.source_type || 'sales_invoice');
+    var sourceId = String(ret.original_order_id || ret.original_invoice_id || '');
+    var source = _salesReturnSource_(sourceType, sourceId);
+    var invoiceId = String(source.invoice_id || '');
+    var invoice = invoiceId ? _salesReturnFind_('Sales_Invoices', 'invoice_id', invoiceId) : null;
+    var invoiceItems = source.items;
+    var priorReturns = _salesReturnRows_('Sales_Returns').filter(function(previous) {
+      return _salesReturnMatchesSource_(previous, sourceType, sourceId) &&
+        String(previous.return_id) !== returnId &&
+        ['approved', 'settled'].indexOf(String(previous.status || '').toLowerCase()) >= 0;
+    });
+    var priorReturnIds = priorReturns.map(function(previous) { return String(previous.return_id); });
+    var priorItems = _salesReturnRows_('Sales_Return_Items').filter(function(item) {
+      return priorReturnIds.indexOf(String(item.return_id)) >= 0;
+    });
+    var priorQty = {};
+    var priorGross = {};
+    priorItems.forEach(function(item) {
+      var key = String(item.original_item_id);
+      priorQty[key] = (priorQty[key] || 0) + (Number(item.quantity) || 0);
+      priorGross[key] = (priorGross[key] || 0) + _salesReturnMoneyMinor_(item.gross_amount);
+    });
+    var currentGrossTotal = 0;
+    items.forEach(function(item) {
+      var original = invoiceItems.find(function(row) { return String(row.item_id) === String(item.original_item_id); });
+      if (!original) throw new Error('تعذر مطابقة بند المرتجع مع الفاتورة الأصلية');
+      var originalQuantity = Number(original.quantity) || 0;
+      var quantity = Number(item.quantity) || 0;
+      var cumulativeQuantity = (priorQty[String(item.original_item_id)] || 0) + quantity;
+      if (!(originalQuantity > 0) || cumulativeQuantity - originalQuantity > 0.000001) {
+        throw new Error('الكمية المرتجعة تجاوزت الكمية المباعة');
+      }
+      var lineMinor = _salesReturnMoneyMinor_(original.line_total);
+      var targetGross = cumulativeQuantity >= originalQuantity - 0.000001
+        ? lineMinor : Math.round(lineMinor * cumulativeQuantity / originalQuantity);
+      item._gross_minor = targetGross - (priorGross[String(item.original_item_id)] || 0);
+      item._original = original;
+      currentGrossTotal += item._gross_minor;
+    });
+    var invoiceSubtotalMinor = _salesReturnMoneyMinor_(source.subtotal);
+    var previousGrossTotal = priorItems.reduce(function(sum, item) {
+      return sum + _salesReturnMoneyMinor_(item.gross_amount);
+    }, 0);
+    var invoiceDiscountMinor = _salesReturnMoneyMinor_(source.discount);
+    var targetDiscount = currentGrossTotal + previousGrossTotal >= invoiceSubtotalMinor
+      ? invoiceDiscountMinor
+      : Math.round(invoiceDiscountMinor *
+          (currentGrossTotal + previousGrossTotal) / Math.max(1, invoiceSubtotalMinor));
+    var previousDiscount = priorReturns.reduce(function(sum, previous) {
+      return sum + _salesReturnMoneyMinor_(previous.discount_allocated);
+    }, 0);
+    var discountMinor = Math.max(0, targetDiscount - previousDiscount);
+    if (discountMinor > currentGrossTotal) throw new Error('الحسم الموزع على المرتجع غير صالح');
+    var itemDiscounts = _salesReturnAllocateMinor_(discountMinor, items.map(function(item) {
+      return { weight: item._gross_minor };
+    }));
+    var netMinor = 0;
+    items.forEach(function(item, index) {
+      item._discount_minor = itemDiscounts[index];
+      item._net_minor = item._gross_minor - item._discount_minor;
+      netMinor += item._net_minor;
+    });
+    if (netMinor < 0) throw new Error('صافي المرتجع لا يمكن أن يكون سالبًا');
+    var scale = Math.pow(10, _salesCurrencyDecimals_('USD'));
+    var settlementRequests = allocations.map(function(line) {
+      var type = String(line.allocation_type || '');
+      if (type === 'cash_refund') {
+        var normalized = _normalizeSalesPaymentLines_([line], {
+          label: 'رد قيمة المرتجع'
+        })[0];
+        if (!normalized.equivalent_usd || !String(normalized.reference || '').trim()) {
+          throw new Error('يلزم تحديد مرجع الرد النقدي وسعر صرف صالح');
+        }
+        return Object.assign({}, line, {
+          amount_usd: normalized.equivalent_usd,
+          cash_line: normalized
+        });
+      }
+      var amountMinor = _salesReturnMoneyMinor_(line.amount_usd, 'USD');
+      if (['invoice_credit', 'customer_credit'].indexOf(type) < 0 || amountMinor <= 0) {
+        throw new Error('نوع التسوية غير مدعوم؛ اختر خصم الفاتورة أو رصيدًا دائنًا أو ردًا نقديًا');
+      }
+      return Object.assign({}, line, { amount_usd: amountMinor / scale });
+    });
+    var settlementWeights = settlementRequests.map(function(line) {
+      var amountMinor = _salesReturnMoneyMinor_(line.amount_usd, 'USD');
+      if (amountMinor <= 0) throw new Error('مبلغ التسوية أقل من دقة العملة');
+      return { weight: amountMinor };
+    });
+    var requestedSettlementMinor = settlementWeights.reduce(function(sum, item) {
+      return sum + item.weight;
+    }, 0);
+    if (netMinor > 0 &&
+        requestedSettlementMinor !== _salesReturnMoneyMinor_(ret.net_total, 'USD')) {
+      throw new Error('يجب أن يساوي مجموع التسويات صافي المرتجع؛ سجّل الزيادة رصيدًا دائنًا صريحًا');
+    }
+    if (netMinor > 0 && !settlementWeights.length) {
+      throw new Error('حدد طريقة تسوية صافي المرتجع');
+    }
+    if (netMinor === 0 && settlementWeights.length) {
+      throw new Error('لا يلزم تسجيل تسوية عندما يكون صافي المرتجع صفرًا');
+    }
+    var normalizedSettlementMinor = netMinor > 0
+      ? _salesReturnAllocateMinor_(netMinor, settlementWeights)
+      : [];
+    var settlementLines = settlementRequests.map(function(line, index) {
+      return Object.assign({}, line, { amount_minor: normalizedSettlementMinor[index] });
+    }).filter(function(line) { return line.amount_minor > 0; });
+    var balance = sourceType === 'order'
+      ? { balance_due_usd: source.balance_due_usd, needs_financial_review: false }
+      : _salesInvoicePaymentSummary_(invoice);
+    var invoiceCreditMinor = settlementLines.filter(function(line) {
+      return String(line.allocation_type) === 'invoice_credit';
+    }).reduce(function(sum, line) {
+      return sum + line.amount_minor;
+    }, 0);
+    var customerCreditMinor = settlementLines.filter(function(line) {
+      return String(line.allocation_type) === 'customer_credit';
+    }).reduce(function(sum, line) {
+      return sum + line.amount_minor;
+    }, 0);
+    var cashRefundMinor = settlementLines.filter(function(line) {
+      return String(line.allocation_type) === 'cash_refund';
+    }).reduce(function(sum, line) { return sum + line.amount_minor; }, 0);
+    var dueMinor = Math.max(0, _salesReturnMoneyMinor_(balance.balance_due_usd, 'USD'));
+    if (balance.needs_financial_review &&
+        settlementLines.some(function(line) {
+          return ['invoice_credit', 'cash_refund'].indexOf(String(line.allocation_type)) >= 0;
+        })) {
+      throw new Error('تحتاج حركات الفاتورة إلى مراجعة مالية قبل خصمها أو صرف النقد');
+    }
+    if (sourceType === 'order' && invoiceCreditMinor > 0) {
+      throw new Error('لا يمكن تخصيص مرتجع الطلب إلى فاتورة مبيعات؛ استخدم رصيد الزبون');
+    }
+    if (invoiceCreditMinor > dueMinor) {
+      throw new Error('تسوية رصيد الفاتورة تتجاوز إجمالي المستحق؛ سجّل الفرق رصيدًا دائنًا');
+    }
+    var debtCreditMinor = sourceType === 'order'
+      ? customerCreditMinor
+      : invoiceCreditMinor;
+    if (cashRefundMinor > 0 && debtCreditMinor < Math.min(netMinor, dueMinor)) {
+      throw new Error('يجب خصم المرتجع من الدين القائم قبل صرف الباقي نقدًا');
+    }
+    var now = new Date().toISOString();
+    var returnAllocationIds = [];
+    var invoiceAllocationIds = [];
+    var paymentIds = [];
+    var paymentRequestIds = [];
+    var boxSnapshots = {};
+    var changedBoxes = [];
+    var itemSnapshots = [];
+    var auditId = generateId('AIA', 1, true);
+    var headerUpdateAttempted = false;
+    var previousHeader = JSON.parse(JSON.stringify(ret));
+    try {
+      settlementLines.forEach(function(line) {
+        var type = String(line.allocation_type || '');
+        var amountMinor = line.amount_minor;
+        if (['invoice_credit', 'customer_credit', 'cash_refund'].indexOf(type) < 0 || amountMinor <= 0) {
+          throw new Error('نوع التسوية أو مبلغها غير صالح');
+        }
+        var amount = amountMinor / scale;
+        var currency = 'USD';
+        var rate = 1;
+        var cashLine = null;
+        if (type === 'cash_refund') {
+          cashLine = line.cash_line;
+          currency = cashLine.currency;
+          rate = currency === 'SYP' ? Number(cashLine.exchange_rate) : 1;
+          amount = currency === 'SYP'
+            ? _roundSalesAmount_(amount * rate, currency)
+            : amount;
+          if (amount <= 0 || !Number.isFinite(rate) || rate <= 0) {
+            throw new Error('مبلغ أو سعر صرف الرد النقدي غير صالح');
+          }
+          var equivalent = currency === 'SYP'
+            ? _roundSalesAmount_(amount / rate, 'USD')
+            : amount;
+          if (_salesReturnMoneyMinor_(equivalent, 'USD') !== amountMinor) {
+            throw new Error('مبلغ الرد لا يطابق سعر الصرف ودقة العملة؛ عدّل السعر أو سجّل الفرق رصيدًا دائنًا');
+          }
+        }
+        var returnAllocationId = generateId(SALES_RETURN_ID_PREFIXES_.allocation, 1, true);
+        returnAllocationIds.push(returnAllocationId);
+        _add('Sales_Return_Allocations', {
+          return_allocation_id: returnAllocationId, return_id: returnId,
+          invoice_id: invoiceId, customer_id: ret.customer_id || '',
+          allocation_type: type, amount_usd: amountMinor / scale, currency: currency,
+          amount: amount,
+          exchange_rate: type === 'cash_refund' && currency === 'USD' ? '' : rate,
+          exchange_source: String(line.exchange_source ||
+            (type === 'cash_refund' ? 'payment_currency' : 'invoice_currency')),
+          reference: String(line.reference || ''), created_at: now,
+          created_by: user && (user.username || user.user_id) || '',
+          client_request_id: String(body.client_request_id || '')
+        });
+        if (type === 'cash_refund') {
+          var boxKey = cashLine.box + ':' + currency;
+          if (!Object.prototype.hasOwnProperty.call(boxSnapshots, boxKey)) {
+            boxSnapshots[boxKey] = _cashBoxSnapshot_(cashLine.box, currency);
+          }
+          changedBoxes.push(boxKey);
+          var paymentRequestId =
+            String(body.client_request_id || '') + ':refund:' + paymentIds.length;
+          paymentRequestIds.push(paymentRequestId);
+          var payment = _writeSalesPayment_(Object.assign({}, cashLine, {
+            amount: amount,
+            equivalent_usd: amountMinor / scale,
+            exchange_rate: currency === 'SYP' ? rate : '',
+            note: 'رد نقدي للمرتجع ' + returnId
+          }), {
+            customer_id: ret.customer_id || '',
+            invoice_id: '',
+            return_id: returnId,
+            payment_date: now,
+            created_at: now,
+            user_id: user && (user.username || user.user_id) || '',
+            action_type: 'pay',
+            note: 'رد نقدي للمرتجع ' + returnId,
+            client_request_id: paymentRequestId
+          });
+          paymentIds.push(payment.payment_id);
+        }
+        if (type === 'invoice_credit') {
+          if (!invoiceId) throw new Error('لا يمكن خصم مرتجع الطلب من فاتورة مبيعات');
+          var invoiceAllocationId = generateId('ALC', 1, true);
+          invoiceAllocationIds.push(invoiceAllocationId);
+          _add('Sales_Invoice_Allocations', {
+            allocation_id: invoiceAllocationId, receipt_id: returnId,
+            invoice_id: invoiceId, customer_id: ret.customer_id || '',
+            amount_usd: amount,
+            created_by: user && (user.username || user.user_id) || '', created_at: now,
+            client_request_id: String(body.client_request_id || ''),
+            allocation_type: 'sales_return_credit', return_id: returnId,
+            currency: currency, exchange_rate: rate, reversal_of: ''
+          });
+        }
+      });
+      items.forEach(function(item) {
+        var snapshot = _salesReturnFind_('Sales_Return_Items', 'return_item_id', item.return_item_id);
+        if (!snapshot) throw new Error('بند المرتجع غير موجود أثناء الاعتماد');
+        itemSnapshots.push({
+          return_item_id: item.return_item_id,
+          row: JSON.parse(JSON.stringify(snapshot))
+        });
+        var updated = _updateByField('Sales_Return_Items', 'return_item_id', item.return_item_id, {
+        original_quantity: Number(item._original.quantity) || 0,
+        previously_returned_quantity: priorQty[String(item.original_item_id)] || 0,
+        unit_price: Number(item._original.unit_price) || 0,
+        unit_factor: Number(item._original.unit_factor) || 1,
+        gross_amount: item._gross_minor / scale,
+        discount_allocated: item._discount_minor / scale,
+        net_amount: item._net_minor / scale
+      });
+        if (!updated) throw new Error('تعذر تحديث بنود المرتجع');
+      });
+      ret.status = 'settled';
+      ret.subtotal = currentGrossTotal / scale;
+      ret.discount_allocated = discountMinor / scale;
+      ret.net_total = netMinor / scale;
+      ret.settlement_method = settlementLines.length
+        ? settlementLines.map(function(line) { return line.allocation_type; }).join(',')
+        : 'no_refund_due_to_discount';
+      ret.approved_by = user && (user.username || user.user_id) || '';
+      ret.approved_at = now;
+      ret.updated_at = now;
+      headerUpdateAttempted = true;
+      if (!_updateByField('Sales_Returns', 'return_id', returnId, ret)) {
+        throw new Error('تعذر تحديث حالة المرتجع');
+      }
+      _salesReturnAppendAudit_(user, sourceId, returnId, 'return_approved_and_settled',
+        previousHeader, {
+          return: ret,
+          allocations: settlementLines.map(function(line) {
+            return {
+              allocation_type: line.allocation_type,
+              amount_usd: line.amount_minor / scale,
+              currency: line.cash_line ? line.cash_line.currency : 'USD',
+              exchange_rate: line.cash_line ? line.cash_line.exchange_rate : '',
+              exchange_source: line.exchange_source || '',
+              reference: line.reference || ''
+            };
+          }),
+          payment_ids: paymentIds
+        }, String(body.reason || ''), auditId);
+    } catch (error) {
+      var rollbackErrors = [];
+      returnAllocationIds.forEach(function(id) {
+        try { _deleteRowsByField_('Sales_Return_Allocations', 'return_allocation_id', id); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      });
+      invoiceAllocationIds.forEach(function(id) {
+        try { _deleteRowsByField_('Sales_Invoice_Allocations', 'allocation_id', id); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      });
+      paymentIds.forEach(function(id) {
+        try { _deleteRowsByField_('Payments', 'payment_id', id); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      });
+      paymentRequestIds.forEach(function(id) {
+        try { _deleteRowsByField_('Payments', 'client_request_id', id); }
+        catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      });
+      changedBoxes.forEach(function(key) {
+        try {
+          var separator = key.lastIndexOf(':');
+          var boxName = key.substring(0, separator);
+          var boxCurrency = key.substring(separator + 1);
+          _restoreBoxBalance_(boxName, boxCurrency, boxSnapshots[key]);
+        } catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      });
+      itemSnapshots.forEach(function(snapshot) {
+        try {
+          if (!_updateByField('Sales_Return_Items', 'return_item_id',
+              snapshot.return_item_id, snapshot.row)) {
+            throw new Error('تعذر استعادة بند المرتجع');
+          }
+        } catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      });
+      if (headerUpdateAttempted) {
+        try {
+          if (!_updateByField('Sales_Returns', 'return_id', returnId, previousHeader)) {
+            throw new Error('تعذر استعادة سجل المرتجع');
+          }
+        } catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      }
+      try { _deleteRowsByField_('Sales_Invoice_Audit', 'audit_id', auditId); }
+      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      if (rollbackErrors.length) {
+        Logger.log('Sales return approval rollback failed for ' + returnId + ': ' + rollbackErrors.join('; '));
+        throw _apiError('SALES_RETURN_APPROVAL_ROLLBACK_FAILED',
+          'تعذر التراجع الكامل عن اعتماد المرتجع؛ رقم المرتجع: ' + returnId, false);
+      }
+      throw error;
+    }
+    return { success: true, return: ret };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleRejectSalesReturn_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var returnId = String(body.return_id || '').trim();
+  var reason = String(body.reason || '').trim();
+  if (!reason) throw new Error('سبب رفض المرتجع مطلوب');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var ret = _salesReturnFind_('Sales_Returns', 'return_id', returnId);
+    if (!ret || String(ret.status) !== 'pending_approval') throw new Error('لا يمكن رفض هذا المرتجع');
+    var old = JSON.parse(JSON.stringify(ret));
+    ret.status = 'rejected';
+    ret.updated_at = new Date().toISOString();
+    _updateByField('Sales_Returns', 'return_id', returnId, ret);
+    _salesReturnAppendAudit_(user, ret.original_invoice_id, returnId, 'return_rejected', old, ret, reason);
+    return { success: true, return: ret };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleSalesReturnDisposition_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var itemId = String(body.return_item_id || '').trim();
+  var disposition = String(body.disposition || '');
+  if (['restock', 'damaged'].indexOf(disposition) < 0) throw new Error('حالة الاستلام غير صالحة');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = 'Sales_Return_Items';
+    var item = _salesReturnFind_('Sales_Return_Items', 'return_item_id', itemId);
+    if (!item || Number(item.received_quantity) > 0) throw new Error('لا يمكن تغيير حالة هذا البند');
+    var ret = _salesReturnFind_('Sales_Returns', 'return_id', item.return_id);
+    if (!ret || String(ret.status) !== 'settled') throw new Error('يجب اعتماد وتسوية المرتجع أولاً');
+    var old = item.disposition;
+    item.disposition = disposition;
+    _updateByField(sheet, 'return_item_id', itemId, { disposition: disposition });
+    _salesReturnAppendAudit_(user, ret.original_invoice_id, ret.return_id,
+      'return_disposition_changed', { disposition: old }, { disposition: disposition }, String(body.reason || ''));
+    return { success: true, item: item };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _handleReceiveSalesReturn_(body, user) {
+  _handleSalesReturnRequireRole_(user);
+  _salesReturnRequireSchema_();
+  var itemId = String(body.return_item_id || '').trim();
+  var requestId = String(body.client_request_id || '').trim();
+  var quantity = Number(body.quantity);
+  if (!itemId || requestId.length < 12 || requestId.length > 100) {
+    throw new Error('معرف عملية الاستلام ورقم البند مطلوبان');
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var duplicateMovement = _salesReturnRows_('Inventory_Movements').find(function(movement) {
+      return String(movement.client_request_id || '') === requestId;
+    });
+    if (duplicateMovement) {
+      if (String(duplicateMovement.return_item_id || '') !== itemId ||
+          Number(duplicateMovement.quantity) !== quantity) {
+        throw new Error('معرف عملية الاستلام مستخدم لعملية مختلفة');
+      }
+      return {
+        success: true,
+        duplicate: true,
+        movement_id: duplicateMovement.movement_id,
+        item: _salesReturnFind_('Sales_Return_Items', 'return_item_id', itemId)
+      };
+    }
+    var sheet = 'Sales_Return_Items';
+    var item = _salesReturnFind_('Sales_Return_Items', 'return_item_id', itemId);
+    if (!item || !(quantity > 0) || String(item.disposition) !== 'restock') {
+      throw new Error('البند غير صالح لإعادة المخزون');
+    }
+    var pending = (Number(item.quantity) || 0) - (Number(item.received_quantity) || 0);
+    if (quantity - pending > 0.000001) throw new Error('الكمية المستلمة تتجاوز المتبقي');
+    var ret = _salesReturnFind_('Sales_Returns', 'return_id', item.return_id);
+    if (!ret || String(ret.status) !== 'settled') {
+      throw new Error('يجب اعتماد وتسوية المرتجع قبل استلام البضاعة');
+    }
+    var source = _salesReturnSource_(
+      ret.original_order_id ? 'order' : ret.source_type || 'sales_invoice',
+      ret.original_order_id || ret.original_invoice_id
+    );
+    var product = _salesReturnFind_('Products', 'code', item.code);
+    var stockId = '';
+    var before;
+    if (String(source.stock_source || 'central') === 'central') {
+      if (!product) throw new Error('المنتج المرتبط بالمرتجع غير موجود');
+      before = Number(product.quantity) || 0;
+    } else {
+      var account = _salesReturnFind_('Users', 'user_id', source.seller_id);
+      stockId = String(account && account.sales_stock_id || source.seller_id || '');
+      var salesStock = _salesReturnRows_('Sales_Stock').find(function(row) {
+        return String(row.user_id) === stockId && String(row.code) === String(item.code);
+      });
+      if (!salesStock) throw new Error('رصيد مخزون المندوب التاريخي غير موجود');
+      before = Number(salesStock.quantity) || 0;
+    }
+    if (!isFinite(before)) throw new Error('رصيد المخزون الحالي غير صالح');
+    var after = before + quantity;
+    if (String(source.stock_source || 'central') === 'central') {
+      _setProductStockQuantity_(item.code, after);
+    } else {
+      _setSalesStockQuantity_(stockId, item.code, after);
+    }
+    var movementId = generateId('MOV', 1, true);
+    _add('Inventory_Movements', {
+      movement_id: movementId, code: item.code, type: 'sales_return',
+      quantity: quantity, note: 'مرتجع ' + ret.return_id + ' (' + before + ' → ' + after + ')',
+      reference_id: ret.return_id,
+      return_item_id: itemId,
+      client_request_id: requestId,
+      created_by: user && (user.username || user.user_id) || '', created_at: new Date().toISOString(),
+    });
+    item.received_quantity = (Number(item.received_quantity) || 0) + quantity;
+    _updateByField(sheet, 'return_item_id', itemId, { received_quantity: item.received_quantity });
+    if (item.quantity - item.received_quantity <= 0.000001) {
+      ret.received_at = new Date().toISOString();
+      _updateByField('Sales_Returns', 'return_id', ret.return_id, { received_at: ret.received_at });
+    }
+    _salesReturnAppendAudit_(user, ret.original_invoice_id, ret.return_id, 'return_stock_received',
+      { received_quantity: item.received_quantity - quantity }, { received_quantity: item.received_quantity },
+      String(body.reason || ''));
+    return { success: true, item: item, movement_id: movementId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function _handleCollectSalesInvoice(body, user) {
   _needRole(user, ['admin', 'manager', 'accountant', 'salesperson']);
   const invoiceId = String(body.invoice_id || '').trim();
@@ -10256,18 +12477,23 @@ function _handleCollectSalesInvoice(body, user) {
     throw _apiError('BUSY', 'جارٍ ترحيل عملية أخرى، حاول مجددًا', true);
   }
   const paymentIds = [];
+  const paymentRequestIds = [];
   const boxSnapshots = {};
   const changedBoxes = [];
+  let creditReceiptId = '';
   let invoiceBefore = null;
   let invoiceUpdated = false;
   let auditAdded = false;
   let auditId = '';
   try {
-    const duplicate = _all('Payments').find(payment =>
+    const duplicates = _all('Payments').filter(payment =>
       String(payment.client_request_id || '').startsWith(requestId + ':collect:')
     );
-    if (duplicate) {
-      if (String(duplicate.order_id || '') !== invoiceId) {
+    if (duplicates.length) {
+      if (duplicates.some(payment =>
+        String(payment.order_id || '') !== invoiceId &&
+        String(payment.credit_source_invoice_id || '') !== invoiceId
+      )) {
         throw _apiError(
           'IDEMPOTENCY_KEY_CONFLICT',
           'معرف العملية مستخدم لتحصيل فاتورة أخرى',
@@ -10277,10 +12503,17 @@ function _handleCollectSalesInvoice(body, user) {
       const current = _all('Sales_Invoices').find(row =>
         String(row.invoice_id) === invoiceId
       );
+      const creditPayment = duplicates.find(payment => payment.receipt_id);
       return {
         success: true,
         invoice_id: invoiceId,
         duplicate: true,
+        credit_receipt_id: creditPayment ? creditPayment.receipt_id : '',
+        customer_credit_usd: creditPayment
+          ? _roundSalesAmount_(_all('Payments')
+              .filter(payment => String(payment.receipt_id) === String(creditPayment.receipt_id))
+              .reduce((sum, payment) => sum + Number(_paymentEquivalentUsd_(payment) || 0), 0), 'USD')
+          : 0,
         ...(current ? _salesInvoicePaymentSummary_(current) : {}),
       };
     }
@@ -10323,10 +12556,24 @@ function _handleCollectSalesInvoice(body, user) {
       lines.reduce((sum, line) => sum + line.equivalent_usd, 0),
       'USD'
     );
+    if (lines.some(line =>
+      !Number.isFinite(Number(line.equivalent_usd)) || Number(line.equivalent_usd) <= 0
+    )) {
+      throw _apiError(
+        'INVALID_EXCHANGE_RATE',
+        'يلزم حفظ المقابل الدولاري أو سعر صرف صالح لكل دفعة',
+        false
+      );
+    }
     const newBalance = _roundSalesAmount_(
       beforeSummary.balance_due_usd - collectedUsd,
       'USD'
     );
+    const appliedUsd = _roundSalesAmount_(
+      Math.min(collectedUsd, Math.max(0, beforeSummary.balance_due_usd)),
+      'USD'
+    );
+    const customerCreditUsd = _roundSalesAmount_(collectedUsd - appliedUsd, 'USD');
     if (newBalance < -0.005 &&
         (String(invoice.customer_id) === 'CUS-SHOP' ||
          body.confirm_customer_credit !== true)) {
@@ -10336,37 +12583,110 @@ function _handleCollectSalesInvoice(body, user) {
         false
       );
     }
-    _requireColumns_('Payments', ['receipt_id', 'invoice_equivalent']);
+    _requireColumns_('Payments', [
+      'receipt_id', 'invoice_equivalent', 'credit_source_invoice_id',
+    ]);
     _requireColumns_('Sales_Invoices', [
       'financial_status', 'balance_due_usd', 'total_received_usd',
       'total_refunded_usd', 'net_paid_usd',
     ]);
 
     const now = _now();
-    lines.forEach((line, index) => {
+    if (customerCreditUsd > 0) creditReceiptId = generateId('RCP', 1, true);
+    let remainingToApplyUsd = appliedUsd;
+    const paymentParts = lines.map((line, index) => {
+      const lineUsd = _roundSalesAmount_(line.equivalent_usd, 'USD');
+      const invoiceUsd = _roundSalesAmount_(
+        Math.min(lineUsd, remainingToApplyUsd),
+        'USD'
+      );
+      const creditUsd = _roundSalesAmount_(lineUsd - invoiceUsd, 'USD');
+      remainingToApplyUsd = _roundSalesAmount_(
+        remainingToApplyUsd - invoiceUsd,
+        'USD'
+      );
+      const nativeScale = Math.pow(10, _salesCurrencyDecimals_(line.currency));
+      const nativeMinor = Math.round(
+        _roundSalesAmount_(line.amount, line.currency) * nativeScale
+      );
+      const nativeParts = _salesReturnAllocateMinor_(nativeMinor, [
+        { weight: invoiceUsd },
+        { weight: creditUsd },
+      ]);
+      if ((invoiceUsd > 0 && nativeParts[0] <= 0) ||
+          (creditUsd > 0 && nativeParts[1] <= 0)) {
+        throw _apiError(
+          'INVALID_PAYMENT_SPLIT',
+          'لا يمكن توزيع مبلغ الدفعة بين الفاتورة والرصيد الدائن بدقة العملة؛ عدل وسيلة أو مبلغ الدفع',
+          false
+        );
+      }
+      return {
+        line: line,
+        index: index,
+        nativeScale: nativeScale,
+        invoiceUsd: invoiceUsd,
+        creditUsd: creditUsd,
+        invoiceAmount: nativeParts[0] / nativeScale,
+        creditAmount: nativeParts[1] / nativeScale,
+      };
+    });
+    if (remainingToApplyUsd > 0.005) {
+      throw new Error('تعذر مطابقة مبالغ التحصيل مع المستحق');
+    }
+    paymentParts.forEach(part => {
+      const line = part.line;
       const key = line.box + ':' + line.currency;
       if (!Object.prototype.hasOwnProperty.call(boxSnapshots, key)) {
         boxSnapshots[key] = _cashBoxSnapshot_(line.box, line.currency);
       }
       changedBoxes.push(key);
-      const payment = _writeSalesPayment_(line, {
-        customer_id: invoice.customer_id,
-        invoice_id: invoiceId,
-        receipt_id: '',
-        payment_date: String(body.payment_date || now),
-        created_at: now,
-        user_id: user.user_id,
-        action_type: 'receive',
-        note: String(body.note || '').trim(),
-        client_request_id: requestId + ':collect:' + index,
-      });
-      paymentIds.push(payment.payment_id);
+      if (part.invoiceUsd > 0) {
+        const clientRequestId = requestId + ':collect:' + part.index + ':invoice';
+        paymentRequestIds.push(clientRequestId);
+        const payment = _writeSalesPayment_(Object.assign({}, line, {
+          amount: part.invoiceAmount,
+          equivalent_usd: part.invoiceUsd,
+        }), {
+          customer_id: invoice.customer_id,
+          invoice_id: invoiceId,
+          receipt_id: '',
+          payment_date: String(body.payment_date || now),
+          created_at: now,
+          user_id: user.user_id,
+          action_type: 'receive',
+          note: String(body.note || '').trim(),
+          client_request_id: clientRequestId,
+        });
+        paymentIds.push(payment.payment_id);
+      }
+      if (part.creditUsd > 0) {
+        const clientRequestId = requestId + ':collect:' + part.index + ':credit';
+        paymentRequestIds.push(clientRequestId);
+        const payment = _writeSalesPayment_(Object.assign({}, line, {
+          amount: part.creditAmount,
+          equivalent_usd: part.creditUsd,
+          note: 'رصيد دائن من زيادة تحصيل الفاتورة ' + invoiceId,
+        }), {
+          customer_id: invoice.customer_id,
+          invoice_id: '',
+          receipt_id: creditReceiptId,
+          credit_source_invoice_id: invoiceId,
+          payment_date: String(body.payment_date || now),
+          created_at: now,
+          user_id: user.user_id,
+          action_type: 'receive',
+          note: 'رصيد دائن من زيادة تحصيل الفاتورة ' + invoiceId,
+          client_request_id: clientRequestId,
+        });
+        paymentIds.push(payment.payment_id);
+      }
     });
 
     const afterSummary = _salesInvoicePaymentSummary_(invoice);
     invoiceBefore = Object.assign({}, invoice);
     invoiceUpdated = _updateByField('Sales_Invoices', 'invoice_id', invoiceId, {
-      total_received_usd: Number(invoice.total_received_usd || 0) + collectedUsd,
+      total_received_usd: Number(invoice.total_received_usd || 0) + appliedUsd,
       net_paid_usd: afterSummary.total_paid_usd,
       balance_due_usd: afterSummary.balance_due_usd,
       financial_status: afterSummary.financial_status,
@@ -10387,6 +12707,10 @@ function _handleCollectSalesInvoice(body, user) {
       after_json: JSON.stringify({
         summary: afterSummary,
         payment_ids: paymentIds,
+        collected_usd: collectedUsd,
+        applied_usd: appliedUsd,
+        customer_credit_usd: customerCreditUsd,
+        credit_receipt_id: creditReceiptId,
       }),
     });
     auditAdded = true;
@@ -10395,6 +12719,9 @@ function _handleCollectSalesInvoice(body, user) {
       invoice_id: invoiceId,
       payment_ids: paymentIds,
       total_collected_usd: collectedUsd,
+      total_applied_usd: appliedUsd,
+      customer_credit_usd: customerCreditUsd,
+      credit_receipt_id: creditReceiptId,
       ...afterSummary,
     };
   } catch (error) {
@@ -10409,6 +12736,10 @@ function _handleCollectSalesInvoice(body, user) {
     });
     paymentIds.forEach(paymentId => {
       try { _deleteRowsByField_('Payments', 'payment_id', paymentId); }
+      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+    });
+    paymentRequestIds.forEach(clientRequestId => {
+      try { _deleteRowsByField_('Payments', 'client_request_id', clientRequestId); }
       catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
     });
     if (invoiceUpdated && invoiceBefore) {
@@ -10447,12 +12778,14 @@ function _handleAllocateCustomerReceipt(body, user) {
   const receiptId = String(body.receipt_id || '').trim();
   const invoiceId = String(body.invoice_id || '').trim();
   const requestId = String(body.client_request_id || '').trim();
+  const reason = String(body.reason || '').trim();
   const amountUsd = _roundSalesAmount_(
     _salesPositiveNumber_(body.amount_usd, 'مبلغ التخصيص بالدولار'),
     'USD'
   );
-  if (!receiptId || !invoiceId || requestId.length < 12) {
-    throw _apiError('INVALID_ALLOCATION', 'رقم السند والفاتورة ومعرف العملية مطلوبة', false);
+  if (!receiptId || !invoiceId || requestId.length < 12 ||
+      requestId.length > 100 || reason.length < 3) {
+    throw _apiError('INVALID_ALLOCATION', 'رقم السند والفاتورة والمبلغ والمبرر ومعرف العملية مطلوبة', false);
   }
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) {
@@ -10463,6 +12796,16 @@ function _handleAllocateCustomerReceipt(body, user) {
       String(row.client_request_id) === requestId
     );
     if (duplicate) {
+      if (String(duplicate.receipt_id) !== receiptId ||
+          String(duplicate.invoice_id) !== invoiceId ||
+          _salesReturnMoneyMinor_(duplicate.amount_usd, 'USD') !==
+            _salesReturnMoneyMinor_(amountUsd, 'USD')) {
+        throw _apiError(
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'معرف العملية مستخدم لتخصيص مختلف',
+          false
+        );
+      }
       return { success: true, allocation_id: duplicate.allocation_id, duplicate: true };
     }
     const payments = _all('Payments').filter(row =>
@@ -10478,6 +12821,16 @@ function _handleAllocateCustomerReceipt(body, user) {
     )) {
       throw _apiError('INVALID_RECEIPT', 'حركات السند لا تتبع زبونًا واحدًا', false);
     }
+    const paymentEquivalents = payments.map(_paymentEquivalentUsd_);
+    if (paymentEquivalents.some(value =>
+      value === null || !Number.isFinite(value) || value <= 0
+    )) {
+      throw _apiError(
+        'FINANCIAL_REVIEW_REQUIRED',
+        'يحتوي سند القبض على مبالغ أو أسعار صرف تحتاج مراجعة قبل التخصيص',
+        false
+      );
+    }
     const invoice = _all('Sales_Invoices').find(row =>
       String(row.invoice_id) === invoiceId &&
       String(row.customer_id) === customerId &&
@@ -10490,8 +12843,7 @@ function _handleAllocateCustomerReceipt(body, user) {
     const alreadyAllocated = _all('Sales_Invoice_Allocations')
       .filter(row => String(row.receipt_id) === receiptId)
       .reduce((sum, row) => sum + Number(row.amount_usd || 0), 0);
-    const receiptTotal = payments.reduce((sum, row) =>
-      sum + Number(_paymentEquivalentUsd_(row) || 0), 0);
+    const receiptTotal = paymentEquivalents.reduce((sum, value) => sum + value, 0);
     const summary = _salesInvoicePaymentSummary_(invoice);
     if (summary.needs_financial_review ||
         amountUsd - summary.balance_due_usd > 0.005 ||
@@ -10508,16 +12860,46 @@ function _handleAllocateCustomerReceipt(body, user) {
       created_at: _now(),
       client_request_id: requestId,
     };
-    _add('Sales_Invoice_Allocations', allocation);
-    _add('Audit_Log', {
-     log_id: generateId('AUD', 1, true),
-      user_id: user.user_id,
-      action: 'ALLOCATE_EXISTING_CUSTOMER_RECEIPT',
-      entity: 'Sales_Invoice_Allocations',
-      entity_id: allocation.allocation_id,
-      details: JSON.stringify(allocation),
-      created_at: allocation.created_at,
-    });
+    const auditId = generateId('AUD', 1, true);
+    let allocationAdded = false;
+    try {
+      _add('Sales_Invoice_Allocations', allocation);
+      allocationAdded = true;
+      _add('Audit_Log', {
+        log_id: auditId,
+        user_id: user.user_id,
+        action: 'ALLOCATE_EXISTING_CUSTOMER_RECEIPT',
+        entity: 'Sales_Invoice_Allocations',
+        entity_id: allocation.allocation_id,
+        details: JSON.stringify({ allocation: allocation, reason: reason }),
+        created_at: allocation.created_at,
+      });
+    } catch (error) {
+      const rollbackErrors = [];
+      if (allocationAdded) {
+        try {
+          _deleteRowsByField_(
+            'Sales_Invoice_Allocations', 'allocation_id', allocation.allocation_id
+          );
+        } catch (rollbackError) {
+          rollbackErrors.push(String(rollbackError));
+        }
+      }
+      try { _deleteRowsByField_('Audit_Log', 'log_id', auditId); }
+      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      if (rollbackErrors.length) {
+        Logger.log(
+          'Customer receipt allocation rollback failed for ' + receiptId + ': ' +
+            rollbackErrors.join('; ')
+        );
+        throw _apiError(
+          'ALLOCATION_ROLLBACK_FAILED',
+          'تعذر التراجع الكامل عن تخصيص سند القبض؛ رقم السند: ' + receiptId,
+          false
+        );
+      }
+      throw error;
+    }
     return { success: true, allocation_id: allocation.allocation_id };
   } finally {
     lock.releaseLock();
@@ -10982,39 +13364,114 @@ function _handleUpdateShipmentStatus(body, user) {
   _needRole(user, ['admin', 'manager', 'warehouse']);
   const shipmentId = body.shipmentId || body.shipment_id;
   const newStatus = String(body.status || '').trim().toLowerCase();
+  const creditOverrideReason = String(body.credit_override_reason || '').trim();
   const allowedStatuses = ['prepared', 'shipping', 'in_transit', 'delivered', 'returned', 'closed'];
   if (!shipmentId || !allowedStatuses.includes(newStatus)) throw new Error('بيانات غير صالحة');
   if (newStatus === 'closed' && _normalizeRole(user.role) !== 'admin') {
     throw new Error('إقفال الشحنة متاح للمدير العام فقط');
   }
 
-  const ss = _ss();
-  const sheet = ss.getSheetByName('Shipments');
-  if (!sheet) throw new Error('جدول الشحنات غير موجود');
-  const data = sheet.getDataRange().getValues();
-  if (!data.length) throw new Error('جدول الشحنات غير مهيأ');
-  const headers = data[0];
-  const idIdx = headers.indexOf('shipment_id');
-  const statusIdx = headers.indexOf('status');
-  if (idIdx < 0 || statusIdx < 0) throw new Error('أعمدة الشحنات غير مهيأة');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('النظام مشغول، يرجى المحاولة بعد قليل');
+  try {
+    const ss = _ss();
+    const sheet = ss.getSheetByName('Shipments');
+    if (!sheet) throw new Error('جدول الشحنات غير موجود');
+    const data = sheet.getDataRange().getValues();
+    if (!data.length) throw new Error('جدول الشحنات غير مهيأ');
+    const headers = data[0];
+    const idIdx = headers.indexOf('shipment_id');
+    const statusIdx = headers.indexOf('status');
+    if (idIdx < 0 || statusIdx < 0) throw new Error('أعمدة الشحنات غير مهيأة');
 
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][idIdx]) === String(shipmentId)) {
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][idIdx]) !== String(shipmentId)) continue;
       const oldStatus = String(data[i][statusIdx] || '').toLowerCase();
       if (['delivered', 'closed', 'locked'].includes(oldStatus) &&
           _normalizeRole(user.role) !== 'admin' && oldStatus !== newStatus) {
         throw new Error('لا يمكن تعديل شحنة مسلّمة أو مقفلة إلا للمدير العام');
       }
-      sheet.getRange(i + 1, statusIdx + 1).setValue(newStatus);
       const shipment = Object.fromEntries(headers.map((header, index) => [header, data[i][index]]));
-      const order = _all('Orders').find(o => String(o.order_id) === String(shipment.order_id));
+      const order = _all('Orders').find(o =>
+        String(o.order_id) === String(shipment.order_id)
+      );
+      if (!order) throw new Error('الطلب المرتبط بالشحنة غير موجود');
+      if (oldStatus === newStatus &&
+          String(order.status || '').toLowerCase() === 'shipping' &&
+          String(order.financial_posting_status || '').toLowerCase() !== 'pending') {
+        return { success: true, already_updated: true };
+      }
+
+      const orderUpdates = { updated_at: _now() };
+      let postingAudit = null;
+      if (newStatus === 'shipping') {
+        const orderStatus = String(order.status || '').toLowerCase();
+        if (orderStatus !== 'shipping') {
+          _validateStateTransition(order.status, 'shipping', user.role, {});
+          orderUpdates.status = 'shipping';
+        }
+        if (String(order.financial_posting_status || '').toLowerCase() === 'pending') {
+          const posting = _prepareOrderFinancialPostingAtShipment_(
+            order, user, creditOverrideReason
+          );
+          Object.assign(orderUpdates, posting.updates);
+          postingAudit = posting.audit;
+        } else if (creditOverrideReason) {
+          throw _apiError(
+            'INVALID_CREDIT_OVERRIDE',
+            'يمكن تسجيل تجاوز حد الائتمان عند ترحيل الفاتورة للشحن فقط',
+            false
+          );
+        }
+      } else if (creditOverrideReason) {
+        throw _apiError(
+          'INVALID_CREDIT_OVERRIDE',
+          'يمكن تسجيل تجاوز حد الائتمان عند ترحيل الفاتورة للشحن فقط',
+          false
+        );
+      }
+
+      if (Object.keys(orderUpdates).length > 1) {
+        _updateByField('Orders', 'order_id', order.order_id, orderUpdates);
+      }
+      if (postingAudit) {
+        _add('Audit_Log', {
+          log_id: generateId('AUD', 1, true),
+          user_id: user.user_id,
+          action: 'POST_ORDER_FINANCIAL_AT_SHIPMENT',
+          entity: 'Orders',
+          entity_id: order.order_id,
+          details: JSON.stringify(postingAudit),
+          created_at: postingAudit.posted_at || _now(),
+        });
+      }
+      if (orderUpdates.status) {
+        _add('Audit_Log', {
+          log_id: generateId('AUD', 1, true),
+          user_id: user.user_id,
+          action: 'UPDATE_ORDER_STATUS',
+          entity: 'Orders',
+          entity_id: order.order_id,
+          details: 'تحديث الحالة عبر مسار الشحن إلى: ' + orderUpdates.status,
+          created_at: orderUpdates.updated_at,
+        });
+      }
+
+      sheet.getRange(i + 1, statusIdx + 1).setValues([[newStatus]]);
       if (order && ['shipping', 'delivered'].includes(String(newStatus).toLowerCase())) {
-        _dispatchStatusNotifications(order, String(newStatus).toLowerCase(), '', false);
+        _dispatchStatusNotifications(
+          Object.assign({}, order, orderUpdates),
+          String(newStatus).toLowerCase(),
+          '',
+          false
+        );
       }
       return { success: true };
     }
+    throw new Error('الشحنة غير موجودة');
+  } finally {
+    lock.releaseLock();
   }
-  throw new Error('الشحنة غير موجودة');
 }
 
 // ============================================================
@@ -11057,14 +13514,16 @@ function _handleGetLowStockRequests(body, user) {
 // ============================================================
 function _handleGetNotifications(body, user) {
   if (!user) throw new Error('المستخدم غير معروف');
-  const isAdmin = _normalizeRole(user.role) === 'admin';
+  const role = _normalizeRole(user.role);
+  const isAdmin = role === 'admin';
+  const canReviewDelivery = isAdmin || role === 'manager';
   const since = body.since_time ? Date.parse(body.since_time) : 0;
   const notifications = _all('Notifications')
     .filter(notification => {
       const ownerId = notification.target_user_id || notification.user_id;
       const isOwned = String(ownerId) === String(user.user_id);
       return isOwned ||
-        (isAdmin && ['failed', 'pending'].includes(String(notification.status || '')));
+        (canReviewDelivery && ['failed', 'pending'].includes(String(notification.status || '')));
     })
     .filter(notification => {
       if (!Number.isFinite(since) || !since) return true;
@@ -11082,7 +13541,7 @@ function _handleGetNotifications(body, user) {
         String(result.is_read).toLowerCase() === 'true' ||
         String(result.is_read) === '1' ||
         !!result.read_at;
-      if (!isAdmin) {
+      if (!canReviewDelivery) {
         delete result.last_error;
         delete result.retry_count;
       }
@@ -11150,34 +13609,79 @@ function _handleMarkAllNotificationsAsRead(user) {
 }
 
 function _handleSendNotification(body, user) {
-  if (_normalizeRole(user && user.role) !== 'admin') {
+  if (!['admin', 'manager'].includes(_normalizeRole(user && user.role))) {
     throw _apiError('FORBIDDEN', 'ليس لديك صلاحية إرسال إشعارات إدارية', false);
-  }
-  const allowedRoles = ['admin', 'manager', 'accountant', 'warehouse', 'salesperson', 'customer'];
-  const requestedRoles = Array.isArray(body.roles)
-    ? body.roles.map(_normalizeRole).filter(role => allowedRoles.includes(role))
-    : [];
-  if (!requestedRoles.length) {
-    throw _apiError('RECIPIENT_ROLE_REQUIRED', 'يجب تحديد دور مستلم صالح', false);
   }
   const title = String(body.title || '').trim().substring(0, 100);
   const messageBody = String(body.body || '').trim().substring(0, 240);
   if (!title || !messageBody) throw new Error('العنوان والرسالة مطلوبان');
-  const activeUsers = _all('Users').filter(account =>
-    requestedRoles.includes(_normalizeRole(account.role)) &&
-    String(account.status || '').toLowerCase() === 'active'
+  const recipientType = String(body.recipient_type || body.target_type || '').trim().toLowerCase();
+  const activeCustomerAccounts = _all('Users').filter(account =>
+    _normalizeRole(account.role) === 'customer' &&
+    String(account.status || '').toLowerCase() === 'active' &&
+    String(account.customer_id || '').trim()
   );
-  activeUsers.forEach(account => _sendNotification(
+  let recipients = [];
+  if (recipientType === 'all') {
+    recipients = activeCustomerAccounts;
+  } else if (recipientType === 'customer') {
+    const customerId = String(body.customer_id || '').trim();
+    if (!customerId) throw _apiError('CUSTOMER_REQUIRED', 'يجب اختيار زبون', false);
+    recipients = activeCustomerAccounts.filter(account =>
+      String(account.customer_id) === customerId
+    );
+  } else if (recipientType === 'customer_type') {
+    const types = Array.isArray(body.customer_types)
+      ? body.customer_types.map(value => String(value).trim().toLowerCase()).filter(Boolean)
+      : body.customer_type
+        ? [String(body.customer_type).trim().toLowerCase()]
+        : [];
+    if (!types.length) throw _apiError('CUSTOMER_TYPE_REQUIRED', 'يجب اختيار نوع الزبائن', false);
+    recipients = activeCustomerAccounts.filter(account =>
+      types.includes(String(account.customer_type || '').trim().toLowerCase())
+    );
+  } else {
+    throw _apiError('RECIPIENT_TYPE_REQUIRED', 'يجب تحديد نوع المستلمين', false);
+  }
+  recipients = recipients.filter(account => {
+    const customer = _all('Customers').find(c =>
+      String(c.customer_id) === String(account.customer_id)
+    );
+    if (!customer) return false;
+    const status = String(customer.status || 'active').toLowerCase();
+    const trialText = [
+      customer.notes,
+      customer.company_name,
+      account.internal_notes,
+      account.customer_type
+    ].join(' ').toLowerCase();
+    return status === 'active' &&
+      !_isTrue_(customer.is_system_record) &&
+      !/test|demo|trial|تجريب|اختبار/.test(trialText);
+  });
+  recipients = recipients.filter((account, index, list) =>
+    list.findIndex(item => String(item.user_id) === String(account.user_id)) === index
+  );
+  recipients.forEach(account => _sendNotification(
     account.user_id,
     title,
     messageBody,
     {
       event_type: 'general.announcement',
       created_by: user.user_id,
-      target_role: _normalizeRole(account.role)
+      target_role: 'customer',
+      customer_id: account.customer_id,
+      recipient_type: recipientType,
+      recipient_count: recipients.length,
+      deep_link: '/notifications'
     }
   ));
-  return { success: true, queued: activeUsers.length };
+  return {
+    success: true,
+    queued: recipients.length,
+    recipient_count: recipients.length,
+    recipient_type: recipientType
+  };
 }
 
 function _sendNotification(userId, title, body, metadata) {
@@ -11251,7 +13755,9 @@ function _createNotificationRecord_(userId, title, body, metadata) {
     user_id: userId,
     type: eventType.split('.')[0],
     entity_type: eventType.split('.')[0],
-    entity_id: orderId || invoiceId || productId || ''
+    entity_id: orderId || invoiceId || productId || '',
+    recipient_type: String(meta.recipient_type || (meta.target_role ? 'role' : 'user')).substring(0, 40),
+    recipient_count: Number(meta.recipient_count || 1)
   };
   _add('Notifications', record);
   try {
@@ -11421,7 +13927,7 @@ function _handleDeactivateUserDevice(body, user) {
 }
 
 function _handleRetryNotification(body, user) {
-  _needRole(user, ['admin']);
+  _needRole(user, ['admin', 'manager']);
   const notificationId = String(body.notification_id || '').trim();
   if (!notificationId) throw _apiError('NOTIFICATION_REQUIRED', 'معرف الإشعار مطلوب', false);
   const notification = _all('Notifications').find(item =>
@@ -11783,6 +14289,95 @@ function retryPendingNotifications() {
     });
 }
 
+function sendWeeklyCustomerBalanceNotifications() {
+  const now = new Date();
+  const zone = Session.getScriptTimeZone() || 'Asia/Damascus';
+  const dateKey = Utilities.formatDate(now, zone, 'yyyy-MM-dd');
+  const hour = Number(Utilities.formatDate(now, zone, 'HH'));
+  const minute = Number(Utilities.formatDate(now, zone, 'mm'));
+  const weekDay = Utilities.formatDate(now, zone, 'EEE');
+  if (weekDay !== 'Thu' && weekDay !== 'Thursday') return { success: true, sent: 0, skipped: 'not_thursday' };
+
+  const syntheticAdmin = { user_id: 'SYSTEM', role: 'admin', status: 'active' };
+  let sent = 0;
+  _all('Customers').forEach(customer => {
+    if (String(customer.status || 'active').toLowerCase() !== 'active') return;
+    if (_isTrue_(customer.is_system_record) || String(customer.customer_id) === 'CUS-SHOP') return;
+    const trialText = [
+      customer.notes,
+      customer.company_name,
+      customer.full_name
+    ].join(' ').toLowerCase();
+    if (/test|demo|trial|تجريب|اختبار/.test(trialText)) return;
+
+    const accounts = _all('Users').filter(account =>
+      _normalizeRole(account.role) === 'customer' &&
+      String(account.status || '').toLowerCase() === 'active' &&
+      String(account.customer_id) === String(customer.customer_id)
+    );
+    if (!accounts.length) return;
+
+    let finalBalance = 0;
+    try {
+      const statement = _handleGetCustomerStatement(
+        { customer_id: customer.customer_id },
+        syntheticAdmin
+      );
+      finalBalance = Number(statement.finalBalance || 0);
+    } catch (error) {
+      Logger.log('Weekly balance statement failed for ' + customer.customer_id + ': ' +
+        String(error.message || error));
+      return;
+    }
+    if (!Number.isFinite(finalBalance) || finalBalance <= 0) return;
+
+    const roundedBalance = Math.round(finalBalance * 100) / 100;
+    const eventId = 'balance.weekly:' + dateKey + ':' + customer.customer_id;
+    accounts.forEach(account => {
+      const existing = _all('Notifications').some(notification =>
+        String(notification.event_id || '') === eventId &&
+        String(notification.target_user_id || notification.user_id || '') === String(account.user_id)
+      );
+      if (existing) return;
+      const title = 'تنبيه رصيد متبقٍ';
+      const body = 'لديك رصيد متبقٍ بقيمة: ' + roundedBalance.toFixed(2) + ' دولار. يرجى مراجعة كشف حسابك.';
+      const created = _sendNotification(
+        account.user_id,
+        title,
+        body,
+        {
+          event_id: eventId,
+          event_type: 'account.balance_weekly',
+          created_by: 'SYSTEM',
+          target_role: 'customer',
+          customer_id: customer.customer_id,
+          recipient_type: 'weekly_customer',
+          recipient_count: 1,
+          deep_link: '/statement'
+        }
+      );
+      if (created) sent++;
+    });
+  });
+  Logger.log('Weekly customer balance notifications date=' + dateKey +
+    ' time=' + hour + ':' + minute + ' sent=' + sent);
+  return { success: true, sent: sent, date: dateKey };
+}
+
+function installWeeklyCustomerBalanceTrigger() {
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() === 'sendWeeklyCustomerBalanceNotifications') {
+      ScriptApp.deleteTrigger(trigger);
+    }
+  });
+  ScriptApp.newTrigger('sendWeeklyCustomerBalanceNotifications')
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.THURSDAY)
+    .atHour(11)
+    .nearMinute(11)
+    .create();
+}
+
 function installNotificationRetryTrigger() {
   ScriptApp.getProjectTriggers().forEach(trigger => {
     if (trigger.getHandlerFunction() === 'retryPendingNotifications') {
@@ -11916,7 +14511,12 @@ function _handleDashboardStats(body, user) {
   if (user.role === 'customer') {
     const myOrders = orders.filter(o => o.customer_id === user.customer_id && o.status !== 'deleted');
     const myPayments = payments.filter(p => p.customer_id === user.customer_id);
-    const totalSpent = myPayments.reduce((sum, p) => sum + Number(p.amount), 0);
+    const totalSpent = myPayments.reduce((sum, payment) => {
+      const equivalent = _paymentEquivalentUsd_(payment);
+      if (equivalent === null) return sum;
+      return sum + (String(payment.action_type || 'receive') === 'pay'
+        ? -equivalent : equivalent);
+    }, 0);
     return {
       stats: [
         { title: 'طلباتي', value: myOrders.length.toString(), icon: 'shopping_cart' },
@@ -11929,7 +14529,12 @@ function _handleDashboardStats(body, user) {
   const stats = [];
   if (['admin', 'manager', 'accountant'].includes(user.role)) {
     stats.push({ title: 'إجمالي العملاء', value: customers.length.toString(), icon: 'people' });
-    const totalRevenue = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+    const totalRevenue = payments.reduce((sum, payment) => {
+      const equivalent = _paymentEquivalentUsd_(payment);
+      if (equivalent === null) return sum;
+      return sum + (String(payment.action_type || 'receive') === 'pay'
+        ? -equivalent : equivalent);
+    }, 0);
     stats.push({ title: 'إجمالي التحصيلات', value: totalRevenue.toFixed(2) + ' $', icon: 'attach_money' });
   }
 
@@ -11962,11 +14567,15 @@ function _handleGetCustomerStatement(body, user) {
   );
   const orders = _all('Orders').filter(o =>
     String(o.customer_id) === String(customerId) &&
-    ['approved', 'prepared', 'shipping', 'delivered'].includes(o.status)
+    _isOrderFinanciallyPosted_(o)
   );
   const orderItems = _all('Order_Items');
   const salesInvoices = _all('Sales_Invoices').filter(invoice =>
     String(invoice.customer_id) === String(customerId)
+  );
+  const salesReturns = _all('Sales_Returns').filter(ret =>
+    String(ret.customer_id) === String(customerId) &&
+    ['settled', 'approved'].indexOf(String(ret.status || '').toLowerCase()) >= 0
   );
 
   let statement = [];
@@ -11997,39 +14606,23 @@ function _handleGetCustomerStatement(body, user) {
   }
 
   orders.forEach(o => {
-    const items = orderItems.filter(oi => oi.order_id === o.order_id);
-    let total = 0;
+    const total = _orderNetTotalUsd_(o, orderItems);
     const currency = String(o.currency || 'USD').toUpperCase();
-    const rate = Number(o.exchange_rate || o.rate_syp_per_usd || 0);
-    items.forEach(item => {
-      const price = item.final_price === '' || item.final_price == null
-        ? item.display_price_snapshot : item.final_price;
-      const quantity = item.quantity_approved === '' || item.quantity_approved == null
-        ? item.quantity_requested : item.quantity_approved;
-      total += Number(price || 0) * Number(quantity || 0);
-    });
-    const savedTotal = Number(o.total);
-    if (o.total !== '' && o.total != null && Number.isFinite(savedTotal)) {
-      total = savedTotal;
-    } else {
-      total = _roundOrderAmount_(total - Number(o.discount || 0));
+    if (total === null || currency !== 'USD' &&
+        !(currency === 'SYP' && Number(o.exchange_rate || o.rate_syp_per_usd) > 0)) {
+      needsManualReview = true;
+      statement.push({
+        date: o.created_at,
+        type: 'طلب بعملة تاريخية تحتاج مراجعة',
+        ref: o.order_id,
+        debit: 0,
+        credit: 0,
+        note: 'عملة الطلب غير مدعومة في كشف الدولار.',
+        needs_manual_review: true,
+      });
+      return;
     }
-    if (currency === 'SYP') {
-      if (Number.isFinite(rate) && rate > 0) total /= rate;
-      else {
-        needsManualReview = true;
-        statement.push({
-          date: o.created_at,
-          type: 'طلب بعملة تاريخية تحتاج مراجعة',
-          ref: o.order_id,
-          debit: 0,
-          credit: 0,
-          note: 'لا يوجد سعر صرف تاريخي محفوظ؛ لم يُعد تقييم الطلب.',
-          needs_manual_review: true,
-        });
-        return;
-      }
-    } else if (currency !== 'USD') {
+    if (currency !== 'USD' && currency !== 'SYP') {
       needsManualReview = true;
       statement.push({
         date: o.created_at,
@@ -12043,11 +14636,13 @@ function _handleGetCustomerStatement(body, user) {
       return;
     }
     statement.push({
-      date: o.created_at,
+      date: o.financial_posted_at || o.created_at,
       type: 'طلب بضاعة',
       ref: o.order_id,
       debit: total,
       credit: 0,
+      due_date: o.due_date || '',
+      due_status: _invoiceAging_(o.due_date, total).due_status,
       note: [
         o.note || '',
         Number(o.discount || 0) > 0
@@ -12078,6 +14673,11 @@ function _handleGetCustomerStatement(body, user) {
         ref: invoice.invoice_id,
         debit: Number(invoice.net_total || 0),
         credit: 0,
+        due_date: invoice.due_date || '',
+        due_status: _invoiceAging_(
+          invoice.due_date,
+          _salesInvoicePaymentSummary_(invoice).balance_due_usd
+        ).due_status,
         note: 'المجموع بعد الحسم؛ حالة السداد: ' +
           String(invoice.financial_status || 'تُحسب من الحركات'),
         invoice_id: invoice.invoice_id,
@@ -12102,6 +14702,32 @@ function _handleGetCustomerStatement(body, user) {
         invoice_id: invoice.invoice_id,
       });
     }
+  });
+
+  salesReturns.forEach(ret => {
+    if (String(ret.currency || 'USD').toUpperCase() !== 'USD') {
+      needsManualReview = true;
+      statement.push({
+        date: ret.return_date || ret.created_at,
+        type: 'مرتجع بعملة تحتاج مراجعة',
+        ref: ret.return_id,
+        debit: 0,
+        credit: 0,
+        note: 'عملة المرتجع غير مدعومة في كشف الدولار؛ لم يُعد تقييمه.',
+        needs_manual_review: true,
+      });
+      return;
+    }
+    statement.push({
+      date: ret.approved_at || ret.return_date || ret.created_at,
+      type: 'فاتورة مرتجع',
+      ref: ret.return_id,
+      debit: 0,
+      credit: Number(ret.net_total || 0),
+      note: 'إشعار دائن مرتبط بالفاتورة ' + String(ret.invoice_number || ret.original_invoice_id || ''),
+      invoice_id: ret.original_invoice_id || '',
+      return_id: ret.return_id,
+    });
   });
 
   payments.forEach(p => {
@@ -12132,12 +14758,14 @@ function _handleGetCustomerStatement(body, user) {
         ' · ' + Number(p.amount || 0) + ' ' + String(p.currency || '') +
         (String(p.currency).toUpperCase() === 'SYP' && p.exchange_rate
           ? ' · سعر ' + p.exchange_rate + ' ل.س/USD'
-          : ''),
+          : '') +
+        (p.reference ? ' · مرجع ' + p.reference : ''),
       source_currency: p.currency || '',
       source_amount: Number(p.amount || 0),
       equivalent_usd: equivalent,
       invoice_id: p.order_id || '',
       receipt_id: p.receipt_id || '',
+      return_id: p.return_id || '',
     });
   });
 

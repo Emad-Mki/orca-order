@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../utils/entity_ids.dart';
 import '../utils/guarded_navigation.dart';
+import '../utils/number_utils.dart';
 
 class CustomerReceiptScreen extends StatefulWidget {
   const CustomerReceiptScreen({super.key});
@@ -121,10 +122,8 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
       _allocations.clear();
     });
     try {
-      final response = await ApiService().sales.getInvoices(
-            customerId: customerId,
-            status: 'posted',
-          );
+      final response =
+          await ApiService().sales.getInvoices(customerId: customerId);
       final rows = response['invoices'];
       if (rows is! List) throw StateError('استجابة فواتير الزبون غير صالحة');
       if (!mounted) return;
@@ -132,14 +131,17 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
         _invoices = rows
             .whereType<Map>()
             .map((row) => Map<String, dynamic>.from(row))
-            .where((row) =>
-                (double.tryParse(
-                          row['balance_due_usd']?.toString() ?? '0',
-                        ) ??
-                        0) >
-                    0.005 &&
-                row['financial_status'] != 'voided')
-            .toList();
+            .where((row) {
+          final status = row['status']?.toString().toLowerCase();
+          final balanceDue = tryParseFormattedNumber(
+                row['balance_due_usd'],
+              ) ??
+              ((tryParseFormattedNumber(row['net_total']) ?? 0) -
+                  (tryParseFormattedNumber(row['total_paid_usd']) ?? 0));
+          return status == 'posted' &&
+              balanceDue > 0.005 &&
+              row['financial_status']?.toString().toLowerCase() != 'voided';
+        }).toList();
         for (final invoice in _invoices) {
           _allocations[invoice['invoice_id'].toString()] =
               TextEditingController();
@@ -160,11 +162,11 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
       : error.toString().replaceFirst('Bad state: ', '');
 
   double get _totalUsd => _lines.fold(0, (total, line) {
-        final amount = double.tryParse(line.amount.text) ?? 0;
+        final amount = tryParseFormattedNumber(line.amount.text) ?? 0;
         if (line.currency == 'USD') return total + amount;
-        final equivalent = double.tryParse(line.equivalent.text);
+        final equivalent = tryParseFormattedNumber(line.equivalent.text);
         if (equivalent != null && equivalent > 0) return total + equivalent;
-        final rate = double.tryParse(line.rate.text);
+        final rate = tryParseFormattedNumber(line.rate.text);
         if (rate != null && rate > 0) return total + amount / rate;
         return total;
       });
@@ -172,7 +174,7 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
   double get _allocationTotal => _allocations.values.fold(
         0,
         (total, controller) =>
-            total + (double.tryParse(controller.text.trim()) ?? 0),
+            total + (tryParseFormattedNumber(controller.text.trim()) ?? 0),
       );
 
   Future<void> _save() async {
@@ -184,7 +186,7 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
     try {
       for (final line in _lines) {
         if (line.amount.text.trim().isEmpty) continue;
-        final amount = double.tryParse(line.amount.text.trim());
+        final amount = tryParseFormattedNumber(line.amount.text.trim());
         if (amount == null || !amount.isFinite || amount <= 0) {
           throw StateError('كل مبلغ قبض يجب أن يكون موجبًا.');
         }
@@ -195,8 +197,9 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
           'note': line.note.text.trim(),
         };
         if (line.currency == 'SYP') {
-          final equivalent = double.tryParse(line.equivalent.text.trim());
-          final rate = double.tryParse(line.rate.text.trim());
+          final equivalent =
+              tryParseFormattedNumber(line.equivalent.text.trim());
+          final rate = tryParseFormattedNumber(line.rate.text.trim());
           if (equivalent != null && equivalent > 0) {
             payload['equivalent_usd'] = equivalent;
           } else if (rate != null && rate > 0) {
@@ -233,7 +236,8 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
             .where((entry) => entry.value.text.trim().isNotEmpty)
             .map((entry) => {
                   'invoice_id': entry.key,
-                  'amount_usd': double.parse(entry.value.text.trim()),
+                  'amount_usd':
+                      tryParseFormattedNumber(entry.value.text.trim()) ?? 0,
                 })
             .toList(),
         'confirm_customer_credit': _confirmCredit,
@@ -353,6 +357,9 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
                           Expanded(
                             child: TextField(
                               controller: line.amount,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(),
+                              ],
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
@@ -378,6 +385,9 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
                             Expanded(
                               child: TextField(
                                 controller: line.equivalent,
+                                inputFormatters: const [
+                                  ThousandsSeparatorInputFormatter(),
+                                ],
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                         decimal: true),
@@ -390,6 +400,9 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
                             Expanded(
                               child: TextField(
                                 controller: line.rate,
+                                inputFormatters: const [
+                                  ThousandsSeparatorInputFormatter(),
+                                ],
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                         decimal: true),
@@ -424,7 +437,10 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
               else if (_invoices.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('لا توجد فواتير مستحقة قابلة للتخصيص.'),
+                  child: Text(
+                    'لا توجد فواتير مرحلة عليها مبلغ مستحق لهذا الزبون.',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ..._invoices.map((invoice) {
                 final id = invoice['invoice_id'].toString();
@@ -439,6 +455,9 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
                       width: 110,
                       child: TextField(
                         controller: _allocations[id],
+                        inputFormatters: const [
+                          ThousandsSeparatorInputFormatter(),
+                        ],
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
                         decoration:

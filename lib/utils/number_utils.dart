@@ -1,5 +1,117 @@
+import 'package:flutter/services.dart';
+
 // أدوات آمنة للتعامل مع الأرقام والعملات.
 // تمنع أخطاء null عند استخدام toStringAsFixed وتحوّل القيم النصية والـ dynamic بشكل آمن.
+
+/// Formats numeric input with thousands separators without changing its value.
+class ThousandsSeparatorInputFormatter extends TextInputFormatter {
+  const ThousandsSeparatorInputFormatter({this.allowDecimal = true});
+
+  final bool allowDecimal;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final selectionOffset =
+        newValue.selection.isValid ? newValue.selection.extentOffset : -1;
+    final source = newValue.text;
+    final logicalCursor = selectionOffset < 0
+        ? null
+        : _normalizedCharacters(source.substring(
+            0, selectionOffset.clamp(0, source.length).toInt()));
+    final normalized = _normalizedCharacters(source);
+    final sign = normalized.startsWith('-') ? '-' : '';
+    final unsigned = sign.isEmpty ? normalized : normalized.substring(1);
+    final pieces = unsigned.split('.');
+    final integer = pieces.first;
+    final hasDecimal = allowDecimal && unsigned.contains('.');
+    final fraction = pieces.length > 1 ? pieces[1] : '';
+    final groupedInteger = integer.replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    final formatted = '$sign$groupedInteger${hasDecimal ? '.$fraction' : ''}';
+
+    if (logicalCursor == null) {
+      return TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+
+    var cursor = 0;
+    var logicalCount = 0;
+    while (cursor < formatted.length && logicalCount < logicalCursor.length) {
+      if (formatted[cursor] != ',') logicalCount++;
+      cursor++;
+    }
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: cursor),
+    );
+  }
+
+  String _normalizedCharacters(String input) {
+    final output = StringBuffer();
+    var hasDecimal = false;
+    for (final rune in input.runes) {
+      var char = String.fromCharCode(rune);
+      if (rune >= 0x0660 && rune <= 0x0669) {
+        char = String.fromCharCode(0x30 + rune - 0x0660);
+      } else if (rune >= 0x06F0 && rune <= 0x06F9) {
+        char = String.fromCharCode(0x30 + rune - 0x06F0);
+      } else if (char == '٫') {
+        char = '.';
+      }
+
+      if (char.codeUnitAt(0) >= 0x30 && char.codeUnitAt(0) <= 0x39) {
+        output.write(char);
+      } else if (allowDecimal && (char == '.' || char == '٫') && !hasDecimal) {
+        output.write('.');
+        hasDecimal = true;
+      } else if (char == '-' && output.isEmpty) {
+        output.write('-');
+      }
+    }
+    return output.toString();
+  }
+}
+
+double? tryParseFormattedNumber(dynamic value) {
+  if (value is num) return value.toDouble();
+  final normalized = _normalizeInputDigits(value
+          ?.toString()
+          .trim()
+          .replaceAll(',', '')
+          .replaceAll('٫', '.')
+          .replaceAll('٬', '')
+          .replaceAll(' ', '') ??
+      '');
+  return normalized.isEmpty ? null : double.tryParse(normalized);
+}
+
+int? tryParseFormattedInteger(dynamic value) {
+  if (value is num) return value.toInt();
+  final normalized = _normalizeInputDigits(value
+          ?.toString()
+          .trim()
+          .replaceAll(',', '')
+          .replaceAll('٬', '')
+          .replaceAll(' ', '') ??
+      '');
+  return normalized.isEmpty ? null : int.tryParse(normalized);
+}
+
+String _normalizeInputDigits(String value) => value.replaceAllMapped(
+      RegExp('[٠-٩۰-۹]'),
+      (match) {
+        final rune = match.group(0)!.runes.single;
+        final zero = rune >= 0x06F0 && rune <= 0x06F9 ? 0x06F0 : 0x0660;
+        return String.fromCharCode(0x30 + rune - zero);
+      },
+    );
 
 /// تحويل قيمة ديناميكية إلى double بشكل آمن
 double toSafeDouble(dynamic value, {double fallback = 0.0}) {

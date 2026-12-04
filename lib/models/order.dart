@@ -22,12 +22,18 @@ class Order {
   final String? createdByRole;
   final bool isNew;
   final bool isRead;
+  final bool preorderAccepted;
   final double? totalAmount;
   final double? previousBalance;
   final double? currentBalance;
   final double? shippingCost;
   final double? discount;
   final String? clientRequestId;
+  final String? financialPostingStatus;
+  final String? financialPostingId;
+  final DateTime? financialPostedAt;
+  final String? dueDate;
+  final int? paymentTermDays;
   final Map<String, dynamic>? shipmentData;
   final List<OrderItem>? items;
 
@@ -52,12 +58,18 @@ class Order {
     this.createdByRole,
     this.isNew = false,
     this.isRead = false,
+    this.preorderAccepted = false,
     this.totalAmount,
     this.previousBalance,
     this.currentBalance,
     this.shippingCost,
     this.discount,
     this.clientRequestId,
+    this.financialPostingStatus,
+    this.financialPostingId,
+    this.financialPostedAt,
+    this.dueDate,
+    this.paymentTermDays,
     this.shipmentData,
     this.items,
   });
@@ -144,6 +156,7 @@ class Order {
       createdByRole: _nullableText(json['created_by_role']),
       isNew: _parseBool(json['is_new']) || _parseBool(json['is_read']) == false,
       isRead: _parseBool(json['is_read']),
+      preorderAccepted: _parseBool(json['preorder_accepted']),
       totalAmount: parseNullablePrice(
           json['total_amount'] ?? json['total'] ?? json['grand_total']),
       previousBalance: parseNullablePrice(json['previous_balance']),
@@ -153,6 +166,13 @@ class Order {
           parseNullablePrice(json['shipping_cost'] ?? json['shippingCost']),
       discount: parseNullablePrice(json['discount']),
       clientRequestId: json['client_request_id']?.toString(),
+      financialPostingStatus: _nullableText(json['financial_posting_status']),
+      financialPostingId: _nullableText(json['financial_posting_id']),
+      financialPostedAt: parseDate(json['financial_posted_at']),
+      dueDate: _nullableText(json['due_date']),
+      paymentTermDays: int.tryParse(
+        json['payment_term_days']?.toString() ?? '',
+      ),
       shipmentData: json['shipment_data'] is Map
           ? Map<String, dynamic>.from(json['shipment_data'] as Map)
           : null,
@@ -181,12 +201,18 @@ class Order {
     String? createdByRole,
     bool? isNew,
     bool? isRead,
+    bool? preorderAccepted,
     double? totalAmount,
     double? previousBalance,
     double? currentBalance,
     double? shippingCost,
     double? discount,
     String? clientRequestId,
+    String? financialPostingStatus,
+    String? financialPostingId,
+    DateTime? financialPostedAt,
+    String? dueDate,
+    int? paymentTermDays,
     Map<String, dynamic>? shipmentData,
     List<OrderItem>? items,
   }) {
@@ -213,12 +239,19 @@ class Order {
       createdByRole: createdByRole ?? this.createdByRole,
       isNew: isNew ?? this.isNew,
       isRead: isRead ?? this.isRead,
+      preorderAccepted: preorderAccepted ?? this.preorderAccepted,
       totalAmount: totalAmount ?? this.totalAmount,
       previousBalance: previousBalance ?? this.previousBalance,
       currentBalance: currentBalance ?? this.currentBalance,
       shippingCost: shippingCost ?? this.shippingCost,
       discount: discount ?? this.discount,
       clientRequestId: clientRequestId ?? this.clientRequestId,
+      financialPostingStatus:
+          financialPostingStatus ?? this.financialPostingStatus,
+      financialPostingId: financialPostingId ?? this.financialPostingId,
+      financialPostedAt: financialPostedAt ?? this.financialPostedAt,
+      dueDate: dueDate ?? this.dueDate,
+      paymentTermDays: paymentTermDays ?? this.paymentTermDays,
       shipmentData: shipmentData ?? this.shipmentData,
       items: items ?? this.items,
     );
@@ -264,12 +297,18 @@ class Order {
         'created_by_role': createdByRole,
         'is_new': isNew,
         'is_read': isRead,
+        'preorder_accepted': preorderAccepted,
         'total_amount': totalAmount,
         'previous_balance': previousBalance,
         'current_balance': currentBalance,
         'shipping_cost': shippingCost,
         'discount': discount,
         'client_request_id': clientRequestId,
+        'financial_posting_status': financialPostingStatus,
+        'financial_posting_id': financialPostingId,
+        'financial_posted_at': financialPostedAt?.toIso8601String(),
+        'due_date': dueDate,
+        'payment_term_days': paymentTermDays,
         'shipment_data': shipmentData,
         'items': items?.map((item) => item.toJson()).toList(),
       };

@@ -8,6 +8,7 @@ import 'inventory_movements_screen.dart';
 import 'homepage_screen.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
+import '../utils/number_utils.dart';
 
 class InventoryScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -135,6 +136,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 ),
                 TextField(
                   controller: qtyCtrl,
+                  inputFormatters: const [
+                    ThousandsSeparatorInputFormatter(),
+                  ],
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'الكمية'),
                 ),
@@ -153,7 +157,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 onPressed: saving
                     ? null
                     : () async {
-                        final qty = double.tryParse(qtyCtrl.text);
+                        final qty = tryParseFormattedNumber(qtyCtrl.text);
                         if (qty == null ||
                             !qty.isFinite ||
                             qty <= 0 ||
@@ -164,6 +168,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           ));
                           return;
                         }
+
                         setDialogState(() => saving = true);
 
                         final homeState =
@@ -210,6 +215,217 @@ class _InventoryScreenState extends State<InventoryScreen> {
     });
   }
 
+  void _showStockStatusDialog(Product product) {
+    final isolatedController =
+        TextEditingController(text: product.isolatedQuantity.toString());
+    final damagedController =
+        TextEditingController(text: product.damagedQuantity.toString());
+    final inboundController =
+        TextEditingController(text: product.expectedInboundQuantity.toString());
+    final noteController = TextEditingController();
+    var saving = false;
+    final route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('حالة المخزون: ${product.name}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                    'الموجود الفعلي: ${product.stockQuantity ?? product.quantity}'),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: isolatedController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: const [ThousandsSeparatorInputFormatter()],
+                  decoration: const InputDecoration(
+                    labelText: 'الكمية المعزولة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: damagedController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: const [ThousandsSeparatorInputFormatter()],
+                  decoration: const InputDecoration(
+                    labelText: 'الكمية التالفة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: inboundController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: const [ThousandsSeparatorInputFormatter()],
+                  decoration: const InputDecoration(
+                    labelText: 'الوارد المتوقع',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: noteController,
+                  minLines: 2,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'سبب التحديث (مطلوب)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(context),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final isolated =
+                          tryParseFormattedNumber(isolatedController.text);
+                      final damaged =
+                          tryParseFormattedNumber(damagedController.text);
+                      final inbound =
+                          tryParseFormattedNumber(inboundController.text);
+                      if (isolated == null ||
+                          damaged == null ||
+                          inbound == null ||
+                          isolated < 0 ||
+                          damaged < 0 ||
+                          inbound < 0 ||
+                          noteController.text.trim().length < 3) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('تحقق من الكميات والسبب المطلوب'),
+                          ),
+                        );
+                        return;
+                      }
+                      setDialogState(() => saving = true);
+                      final homeState =
+                          context.findAncestorStateOfType<HomePageState>();
+                      final session = homeState?.widget.session;
+                      final messenger = ScaffoldMessenger.of(context);
+                      final navigator = Navigator.of(context);
+                      try {
+                        await ApiService().post({
+                          'action': 'inventory_stock_status_update',
+                          'code': product.code,
+                          'isolated_quantity': isolated,
+                          'damaged_quantity': damaged,
+                          'expected_inbound_quantity': inbound,
+                          'note': noteController.text.trim(),
+                          'username': session?['username'],
+                          'token': session?['token'],
+                        });
+                        navigator.pop();
+                        await _fetchInventory();
+                        messenger.showSnackBar(const SnackBar(
+                          content: Text('تم تحديث حالة المخزون'),
+                          backgroundColor: Colors.green,
+                        ));
+                      } catch (e) {
+                        if (context.mounted) {
+                          setDialogState(() => saving = false);
+                        }
+                        messenger.showSnackBar(
+                          SnackBar(content: Text('تعذر تحديث المخزون: $e')),
+                        );
+                      }
+                    },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    Navigator.of(context, rootNavigator: true).push(route);
+    route.completed.whenComplete(() {
+      isolatedController.dispose();
+      damagedController.dispose();
+      inboundController.dispose();
+      noteController.dispose();
+    });
+  }
+
+  Future<void> _showReservationPolicyDialog() async {
+    final homeState = context.findAncestorStateOfType<HomePageState>();
+    final session = homeState?.widget.session;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final response = await ApiService().post({
+        'action': 'order_reservation_settings_get',
+        'username': session?['username'],
+        'token': session?['token'],
+      });
+      if (!mounted) return;
+      final initialHours = int.tryParse(
+            (response['reservation_hours'] ?? '').toString(),
+          ) ??
+          48;
+      final controller = TextEditingController(text: '$initialHours');
+      final hours = await showDialog<int>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('سياسة مدة الحجز'),
+          content: TextField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'مدة الحجز بالساعات',
+              helperText: 'من ساعة إلى 720 ساعة',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = int.tryParse(controller.text.trim());
+                if (value == null || value < 1 || value > 720) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('أدخل مدة صحيحة بين 1 و720 ساعة'),
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(context, value);
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (hours == null || !mounted) return;
+      await ApiService().post({
+        'action': 'order_reservation_settings_update',
+        'reservation_hours': hours,
+        'username': session?['username'],
+        'token': session?['token'],
+      });
+      messenger.showSnackBar(
+        SnackBar(content: Text('تم تحديث مدة الحجز إلى $hours ساعة')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('تعذر تحديث سياسة الحجز: $e')),
+      );
+    }
+  }
+
   void _showLowStockRequestDialog(Product p) {
     final qtyCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
@@ -223,6 +439,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
           children: [
             TextField(
               controller: qtyCtrl,
+              inputFormatters: const [
+                ThousandsSeparatorInputFormatter(),
+              ],
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(labelText: 'الكمية المطلوبة'),
             ),
@@ -238,7 +457,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               child: const Text('إلغاء')),
           FilledButton(
             onPressed: () async {
-              final qty = double.tryParse(qtyCtrl.text) ?? 0;
+              final qty = tryParseFormattedNumber(qtyCtrl.text) ?? 0;
               if (qty <= 0) return;
 
               final navigator = Navigator.of(context);
@@ -279,6 +498,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
       widget.session['role']?.toString() ?? 'user',
     );
     final canAdjust = role == AppRole.admin;
+    final canManageStockStatus = const {
+      AppRole.admin,
+      AppRole.manager,
+      AppRole.warehouse,
+    }.contains(role);
     final groups = _products
         .map((p) => p.group)
         .where((g) => g.isNotEmpty)
@@ -303,7 +527,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
           (_subGroup == null || p.subGroup == _subGroup);
     }).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('المخزون')),
+      appBar: AppBar(
+        title: const Text('المخزون'),
+        actions: [
+          if (role == AppRole.admin || role == AppRole.manager)
+            IconButton(
+              tooltip: 'سياسة مدة الحجز',
+              onPressed: _showReservationPolicyDialog,
+              icon: const Icon(Icons.timer_outlined),
+            ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -419,6 +653,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   final quantity =
                                       p.stockQuantity ?? p.quantity;
                                   final isLow = quantity < 10;
+                                  final inventorySummary = [
+                                    'فعلي: ${p.stockQuantity ?? p.quantity}',
+                                    if (p.reservedQuantity > 0)
+                                      'محجوز: ${p.reservedQuantity}',
+                                    if (p.isolatedQuantity > 0)
+                                      'معزول: ${p.isolatedQuantity}',
+                                    if (p.damagedQuantity > 0)
+                                      'تالف: ${p.damagedQuantity}',
+                                    'متاح للبيع: ${p.availableForSale}',
+                                    if (p.expectedInboundQuantity > 0)
+                                      'وارد متوقع: ${p.expectedInboundQuantity}',
+                                    if (p.reservationShortageQuantity > 0)
+                                      'عجز الحجوزات: ${p.reservationShortageQuantity}',
+                                  ].join(' • ');
                                   return Card(
                                     margin: const EdgeInsets.symmetric(
                                         horizontal: 12, vertical: 6),
@@ -442,7 +690,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                             fontWeight: FontWeight.bold),
                                       ),
                                       subtitle: Text(
-                                          'الكود: ${p.code} | الوحدة: ${p.unit}'),
+                                        'الكود: ${p.code} | الوحدة: ${p.unit}\n'
+                                        '$inventorySummary',
+                                      ),
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
@@ -504,6 +754,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                                   color: Colors.blue),
                                               onPressed: () =>
                                                   _showAdjustDialog(p),
+                                            ),
+                                          if (canManageStockStatus)
+                                            IconButton(
+                                              tooltip:
+                                                  'تحديث العزل والتلف والوارد',
+                                              icon: const Icon(
+                                                Icons.inventory_2_outlined,
+                                                color: Colors.deepOrange,
+                                              ),
+                                              onPressed: () =>
+                                                  _showStockStatusDialog(p),
                                             ),
                                         ],
                                       ),

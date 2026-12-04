@@ -192,7 +192,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   double? _numberValue(dynamic value) {
     if (value is num && value.isFinite) return value.toDouble();
     if (value is String) {
-      final result = double.tryParse(value.trim());
+      final result = tryParseFormattedNumber(value.trim());
       if (result != null && result.isFinite) return result;
     }
     return null;
@@ -226,18 +226,18 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
 
   double get _subtotal =>
       _cart.values.fold(0, (total, line) => total + line.total);
-  double get _discountValue => double.tryParse(_discount.text) ?? 0;
+  double get _discountValue => tryParseFormattedNumber(_discount.text) ?? 0;
   double get _netTotal => _round(_subtotal - _discountValue, 'USD');
 
   double? _lineUsd(_PaymentLine line, {required bool allowInference}) {
-    final amount = double.tryParse(line.amount.text);
+    final amount = tryParseFormattedNumber(line.amount.text);
     if (amount == null || !amount.isFinite || amount <= 0) return null;
     if (line.currency == 'USD') return _round(amount, 'USD');
-    final equivalent = double.tryParse(line.equivalent.text);
+    final equivalent = tryParseFormattedNumber(line.equivalent.text);
     if (equivalent != null && equivalent.isFinite && equivalent > 0) {
       return _round(equivalent, 'USD');
     }
-    final rate = double.tryParse(line.rate.text);
+    final rate = tryParseFormattedNumber(line.rate.text);
     if (rate != null && rate.isFinite && rate > 0) {
       return _round(amount / rate, 'USD');
     }
@@ -268,11 +268,11 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     if (unknownSypReceived.isEmpty && unknownSypRefunded.isEmpty) return null;
     final netSyp = unknownSypReceived.fold(
           0.0,
-          (sum, line) => sum + (double.tryParse(line.amount.text) ?? 0),
+          (sum, line) => sum + (tryParseFormattedNumber(line.amount.text) ?? 0),
         ) -
         unknownSypRefunded.fold(
           0.0,
-          (sum, line) => sum + (double.tryParse(line.amount.text) ?? 0),
+          (sum, line) => sum + (tryParseFormattedNumber(line.amount.text) ?? 0),
         );
     final knownUsd = _netPaidUsd;
     final neededUsd = _netTotal - knownUsd;
@@ -296,11 +296,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     if (inferred == null) return _netPaidUsd;
     final received = missingSypReceived.fold(
       0.0,
-      (sum, line) => sum + (double.tryParse(line.amount.text) ?? 0) / inferred,
+      (sum, line) =>
+          sum + (tryParseFormattedNumber(line.amount.text) ?? 0) / inferred,
     );
     final refunded = missingSypRefunded.fold(
       0.0,
-      (sum, line) => sum + (double.tryParse(line.amount.text) ?? 0) / inferred,
+      (sum, line) =>
+          sum + (tryParseFormattedNumber(line.amount.text) ?? 0) / inferred,
     );
     return _round(_netPaidUsd + received - refunded, 'USD');
   }
@@ -362,7 +364,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     return lines
         .where((line) => line.amount.text.trim().isNotEmpty)
         .map((line) {
-      final amount = double.tryParse(line.amount.text.trim());
+      final amount = tryParseFormattedNumber(line.amount.text.trim());
       if (amount == null || !amount.isFinite || amount <= 0) {
         throw StateError('أدخل مبلغًا موجبًا لكل حركة مالية.');
       }
@@ -373,8 +375,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         'note': line.note.text.trim(),
       };
       if (line.currency == 'SYP') {
-        final equivalent = double.tryParse(line.equivalent.text.trim());
-        final rate = double.tryParse(line.rate.text.trim());
+        final equivalent = tryParseFormattedNumber(line.equivalent.text.trim());
+        final rate = tryParseFormattedNumber(line.rate.text.trim());
         if (equivalent != null && equivalent > 0) {
           payload['equivalent_usd'] = equivalent;
         }
@@ -441,13 +443,14 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       context: context,
       builder: (context) {
         String paymentSummary(_PaymentLine line, {required bool refund}) {
-          final amount = double.tryParse(line.amount.text) ?? 0;
+          final amount = tryParseFormattedNumber(line.amount.text) ?? 0;
           final equivalent = _lineUsd(line, allowInference: false) ??
               (_settleFull && _inferredRate != null && line.currency == 'SYP'
                   ? amount / _inferredRate!
                   : null);
-          final enteredRate = double.tryParse(line.rate.text);
-          final enteredEquivalent = double.tryParse(line.equivalent.text);
+          final enteredRate = tryParseFormattedNumber(line.rate.text);
+          final enteredEquivalent =
+              tryParseFormattedNumber(line.equivalent.text);
           final rate = line.currency == 'SYP'
               ? enteredRate ??
                   (enteredEquivalent != null && enteredEquivalent > 0
@@ -576,6 +579,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   Future<void> _submit({
     required List<Map<String, dynamic>> received,
     required List<Map<String, dynamic>> refunded,
+    String? creditOverrideReason,
   }) async {
     setState(() {
       _submitting = true;
@@ -603,6 +607,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         'buyer_name': _buyerName.text.trim(),
         'buyer_phone': _buyerPhone.text.trim(),
         'notes': _notes.text.trim(),
+        if (creditOverrideReason != null)
+          'credit_override_reason': creditOverrideReason,
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -616,6 +622,57 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       popAfterGuard(context,
           allowPop: () => setState(() => _allowPop = true), result: true);
     } catch (error) {
+      final role = PermissionHelper.fromString(
+        ApiService().currentUser?['role']?.toString() ?? '',
+      );
+      if (error is ApiException &&
+          error.code == 'CREDIT_LIMIT_EXCEEDED' &&
+          creditOverrideReason == null &&
+          const {AppRole.admin, AppRole.manager, AppRole.accountant}
+              .contains(role)) {
+        if (mounted) setState(() => _submitting = false);
+        final controller = TextEditingController();
+        final reason = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('تجاوز حد الائتمان'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'سبب التجاوز المعتمد',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('إلغاء'),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, value, _) => FilledButton(
+                  onPressed: value.text.trim().length < 3
+                      ? null
+                      : () => Navigator.pop(context, value.text.trim()),
+                  child: const Text('اعتماد وإصدار'),
+                ),
+              ),
+            ],
+          ),
+        );
+        controller.dispose();
+        if (reason != null && mounted) {
+          await _submit(
+            received: received,
+            refunded: refunded,
+            creditOverrideReason: reason,
+          );
+        }
+        return;
+      }
       if (mounted) {
         setState(() {
           _error = _errorMessage(error);
@@ -687,6 +744,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                           child: TextField(
                             controller: line.amount,
                             enabled: !_isSubmissionLocked,
+                            inputFormatters: const [
+                              ThousandsSeparatorInputFormatter(),
+                            ],
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             decoration: InputDecoration(
@@ -720,6 +780,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                             child: TextField(
                               controller: line.equivalent,
                               enabled: !_isSubmissionLocked,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(),
+                              ],
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
@@ -733,6 +796,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                             child: TextField(
                               controller: line.rate,
                               enabled: !_isSubmissionLocked,
+                              inputFormatters: const [
+                                ThousandsSeparatorInputFormatter(),
+                              ],
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
@@ -773,7 +839,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                         alignment: AlignmentDirectional.centerStart,
                         child: Text(
                           'المقابل المتوقع: ${formatMoneyShort(
-                            (double.tryParse(line.amount.text) ?? 0) /
+                            (tryParseFormattedNumber(line.amount.text) ?? 0) /
                                 _inferredRate!,
                             currency: 'USD',
                             decimalPlaces: _decimals('USD'),
@@ -1043,13 +1109,17 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                     key: ValueKey('price-$code'),
                                     initialValue: line.unitPrice.toString(),
                                     enabled: !_isSubmissionLocked,
+                                    inputFormatters: const [
+                                      ThousandsSeparatorInputFormatter(),
+                                    ],
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
                                             decimal: true),
                                     decoration: const InputDecoration(
                                         labelText: 'سعر الوحدة USD'),
                                     onChanged: (value) {
-                                      final price = double.tryParse(value);
+                                      final price =
+                                          tryParseFormattedNumber(value);
                                       if (price != null && price >= 0) {
                                         setState(() => _cart[code] =
                                             line.copyWith(unitPrice: price));

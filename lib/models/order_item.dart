@@ -22,7 +22,7 @@ class OrderItem {
   final String? warehousePackageNumbers;
   final String? warehousePackageType;
   final String? warehouseCustomPackageType;
-  final int stockAvailable;
+  final double stockAvailable;
   final String? imageUrl;
   final String? imageFileId;
   final String? imageName;
@@ -112,11 +112,6 @@ class OrderItem {
       return '';
     }
 
-    int parseInt(dynamic value) {
-      if (value is num) return value.toInt();
-      return int.tryParse(value?.toString() ?? '') ?? 0;
-    }
-
     double? parseNullableDouble(dynamic value) {
       if (value == null) return null;
       if (value is num) return value.toDouble();
@@ -149,7 +144,7 @@ class OrderItem {
       savedLineTotal: parseNullableDouble(json['total_price']),
       currency: textValue(json['currency'], fallback: 'USD'),
       status: textValue(json['status']),
-      customerNote: _nullableText(json['customer_note']),
+      customerNote: _nullableText(json['customer_note'] ?? json['note']),
       accountantNote: _nullableText(json['accountant_note']),
       warehouseNote: _nullableText(json['warehouse_note']),
       warehousePackageNumbers: _nullableText(json['warehouse_package_numbers']),
@@ -157,7 +152,7 @@ class OrderItem {
       warehouseCustomPackageType: _nullableText(
         json['warehouse_custom_package_type'],
       ),
-      stockAvailable: parseInt(json['stock_available']),
+      stockAvailable: parseNullableDouble(json['stock_available']) ?? 0,
       imageUrl: _nullableText(json['image_url']),
       imageFileId: _nullableText(json['image_file_id']),
       imageName: _nullableText(json['image_name']),
@@ -235,7 +230,7 @@ class OrderItem {
       finalPrice: null,
       currency: product.currency,
       status: 'pending',
-      stockAvailable: product.stock,
+      stockAvailable: product.availableForSale,
       imageUrl: product.imageUrl,
       offer: offer,
       expectedUnitPrice: expectedUnitPrice,
@@ -316,7 +311,7 @@ class OrderItem {
     String? warehousePackageNumbers,
     String? warehousePackageType,
     String? warehouseCustomPackageType,
-    int? stockAvailable,
+    double? stockAvailable,
     String? imageUrl,
     String? imageFileId,
     String? imageName,

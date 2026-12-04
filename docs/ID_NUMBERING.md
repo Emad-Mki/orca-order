@@ -46,6 +46,9 @@ It does not inspect or modify a live production spreadsheet.
 | General audit event | `AUD` / `Audit_Log.log_id` | Apps Script audit writes; references the affected entity using `entity` and `entity_id`. |
 | Sales invoice audit | `AIA` / `Sales_Invoice_Audit.audit_id` | Apps Script sales-invoice audit writes; references `Sales_Invoices.invoice_id`. |
 | Notification record | `NTF` / `Notifications.notification_id` | Apps Script persisted notification creation; references its event/entity and optional order/invoice/product. |
+| Sales return | `RMA` / `Sales_Returns.return_id` | Server-created return document linked to its original invoice; see `docs/SALES_RETURNS.md` for current supported workflow and limits. |
+| Sales return item | `RIT` / `Sales_Return_Items.return_item_id` | Server-created item row referencing the original `Sales_Invoice_Items.item_id`. |
+| Sales return allocation | `RAL` / `Sales_Return_Allocations.return_allocation_id` | Server-created settlement allocation linked to the return, customer, and original invoice. |
 
 ### Local database and identifiers not converted
 
@@ -134,6 +137,9 @@ remain online-only and must not be presented as queued offline actions.
 | `AUD` | General audit event | `AUD-A2600000001` |
 | `AIA` | Sales invoice audit | `AIA-A2600000001` |
 | `NTF` | Persisted notification | `NTF-A2600000001` |
+| `RMA` | Sales return | `RMA-A2600000001` |
+| `RIT` | Sales return item | `RIT-A2600000001` |
+| `RAL` | Sales return allocation | `RAL-A2600000001` |
 
 ## Adding a new entity
 

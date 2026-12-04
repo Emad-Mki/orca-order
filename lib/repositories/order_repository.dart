@@ -263,6 +263,13 @@ class OrderRepository {
       if (response.containsKey('shipment')) {
         orderWithShipment['shipment_data'] = response['shipment'];
       }
+      final balanceInfo = response['balanceInfo'];
+      if (balanceInfo is Map) {
+        orderWithShipment.addAll({
+          'previous_balance': balanceInfo['previous_balance'],
+          'current_balance': balanceInfo['new_balance'],
+        });
+      }
       final order = Order.fromJson(orderWithShipment);
       if (order.orderId == orderId) {
         try {
@@ -296,8 +303,8 @@ class OrderRepository {
       final orderJson = order.toJson();
 
       // توليد معرف فريد للطلب من جهة العميل لمنع التكرار في حال إعادة المحاولة
-      final String clientRequestId = order.clientRequestId ??
-          ClientRequestId.create();
+      final String clientRequestId =
+          order.clientRequestId ?? ClientRequestId.create();
 
       orderJson['action'] = 'create_order';
       orderJson['client_request_id'] = clientRequestId;
@@ -323,13 +330,16 @@ class OrderRepository {
 
   /// تحديث حالة الطلب
   Future<bool> updateOrderStatus(String orderId, String status,
-      {String? reason, bool proxyForCustomer = false}) async {
+      {String? reason,
+      String? creditOverrideReason,
+      bool proxyForCustomer = false}) async {
     try {
       // استخدام الخدمة المنفصلة للطلبات
       final response = await _apiService.orders.updateOrderStatus(
         orderId,
         status,
         reason: reason,
+        creditOverrideReason: creditOverrideReason,
         proxyForCustomer: proxyForCustomer,
       );
       return response['ok'] == true || response['success'] == true;

@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:showcaseview/showcaseview.dart';
 import '../services/app_update_service.dart';
 import '../services/guide_coordinator.dart';
+import '../utils/number_utils.dart';
 import 'screens.dart';
 
 class HomePage extends StatefulWidget {
@@ -48,6 +49,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _productsGuideReplay = 0;
   bool _guideInterrupted = false;
   late final VoidCallback _interruptGuideCallback = _interruptGuide;
+  OverlayEntry? _customerBalanceOverlay;
+  Timer? _customerBalanceOverlayTimer;
+  bool _checkingCustomerBalance = false;
 
   void _interruptGuide() {
     final guide = _guide;
@@ -78,8 +82,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         disableBarrierInteraction: true,
         semanticEnable: true,
         globalTooltipActionConfig: const TooltipActionConfig(
-          position: TooltipActionPosition.insideRight,
-          mainAxisSize: MainAxisSize.min,
+          position: TooltipActionPosition.inside,
+          alignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          actionGap: 8,
+          gapBetweenContentAndAction: 16,
+          mainAxisSize: MainAxisSize.max,
         ),
         globalTooltipActions: const [
           TooltipActionButton(
@@ -124,6 +132,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _notificationsInitialized = true;
     _updateGuideReadiness();
     await _tryStartGuide();
+    await _showCustomerBalancePrompt();
   }
 
   void _updateGuideReadiness() {
@@ -214,10 +223,30 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return Showcase(
       key: key,
       scope: 'customer-home',
+      title: 'إرشادات الاستخدام',
       description: description,
+      titleTextAlign: TextAlign.start,
+      descriptionTextAlign: TextAlign.start,
       descriptionTextDirection: TextDirection.rtl,
       tooltipBackgroundColor: colors.surface,
       textColor: colors.onSurface,
+      titleTextStyle: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.bold,
+          ),
+      descTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: colors.onSurface,
+            height: 1.5,
+          ),
+      tooltipPadding: const EdgeInsets.all(18),
+      titlePadding: const EdgeInsets.only(bottom: 6),
+      descriptionPadding: const EdgeInsets.only(bottom: 4),
+      tooltipBorderRadius: BorderRadius.circular(18),
+      targetShapeBorder: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      targetPadding: const EdgeInsets.all(4),
+      overlayOpacity: 0.72,
       disableDefaultTargetGestures: true,
       child: child,
     );
@@ -256,9 +285,177 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     };
   }
 
+  Future<void> _showCustomerBalancePrompt() async {
+    if (!mounted || userRole != AppRole.customer || _checkingCustomerBalance) {
+      return;
+    }
+    final customerId =
+        ApiService().currentUser?['customer_id']?.toString().trim() ?? '';
+    if (customerId.isEmpty) return;
+    _checkingCustomerBalance = true;
+    try {
+      final userId =
+          ApiService().currentUser?['user_id']?.toString().trim() ??
+              customerId;
+      final now = DateTime.now();
+      final dateKey = '${now.year.toString().padLeft(4, '0')}-'
+          '${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}';
+      final preferences = await SharedPreferences.getInstance();
+      final reminderKey =
+          'orca_order_customer_balance_last_shown_$userId';
+      if (preferences.getString(reminderKey) == dateKey) return;
+
+      final response = await ApiService().post({
+        'action': 'getCustomerStatement',
+        'customer_id': customerId,
+      });
+      if (!mounted) return;
+      final rawBalance = response['finalBalance'];
+      final balance = rawBalance is num
+          ? rawBalance.toDouble()
+          : double.tryParse(rawBalance?.toString() ?? '0') ?? 0;
+      if (!await preferences.setString(reminderKey, dateKey)) {
+        throw StateError('تعذر حفظ تاريخ عرض رسالة الرصيد');
+      }
+      if (!mounted) return;
+      _customerBalanceOverlay?.remove();
+      _customerBalanceOverlay = null;
+      _customerBalanceOverlayTimer?.cancel();
+
+      final theme = Theme.of(context);
+      _customerBalanceOverlay = OverlayEntry(
+        builder: (overlayContext) => Positioned(
+          right: 16,
+          left: 16,
+          bottom: 96,
+          child: Material(
+            elevation: 12,
+            color: Colors.transparent,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: theme.colorScheme.outlineVariant,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.18),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        balance > 0
+                            ? Icons.account_balance_wallet_outlined
+                            : Icons.shopping_bag_outlined,
+                        color: balance > 0
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.tertiary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          balance > 0
+                              ? 'إجمالي الرصيد المتبقّي عليك'
+                              : 'تذكير بالطلب',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'إغلاق',
+                        onPressed: _removeCustomerBalanceOverlay,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  if (balance > 0)
+                    Text(
+                      formatMoney(balance, currency: 'USD'),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    )
+                  else
+                    Text(
+                      'لا تنسَ تسجيل طلبيتك الجديدة.',
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      if (balance > 0)
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              _removeCustomerBalanceOverlay();
+                              _pushScreen(CustomerStatementScreen(
+                                customerId: customerId,
+                              ));
+                            },
+                            icon: const Icon(Icons.receipt_long_outlined),
+                            label: const Text('عرض كشف الحساب'),
+                          ),
+                        )
+                      else
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              _removeCustomerBalanceOverlay();
+                              _pushScreen(
+                                  NewOrderScreen(session: widget.session));
+                            },
+                            icon: const Icon(Icons.add_shopping_cart),
+                            label: const Text('إنشاء طلبية'),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      Overlay.of(context).insert(_customerBalanceOverlay!);
+      _customerBalanceOverlayTimer =
+          Timer(const Duration(seconds: 6), _removeCustomerBalanceOverlay);
+    } catch (error) {
+      debugPrint('Unable to load live customer balance: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر تحديث رصيدك الحالي: $error')),
+        );
+      }
+    } finally {
+      _checkingCustomerBalance = false;
+    }
+  }
+
+  void _removeCustomerBalanceOverlay() {
+    _customerBalanceOverlayTimer?.cancel();
+    _customerBalanceOverlayTimer = null;
+    _customerBalanceOverlay?.remove();
+    _customerBalanceOverlay = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    unawaited(_showCustomerBalancePrompt());
     FcmService.instance.refreshRegistration().catchError((Object error) {
       debugPrint('Unable to refresh notification device: $error');
     });
@@ -271,6 +468,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     GuideCoordinator.ready = false;
     DeepLinkService.navigationReady = false;
+    _removeCustomerBalanceOverlay();
     WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     _guide?.unregister();
@@ -451,6 +649,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const NewOrdersListScreen())),
         _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
+        _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
+            () => _navigate(const SalesReturnsScreen())),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',
             () => _navigate(const CashBoxesScreen())),
         _buildMenuOption(Icons.add_card, 'سند قبض من زبون',
@@ -482,6 +682,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(ReportsScreen(session: widget.session))),
         _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
+        _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
+            () => _navigate(const SalesReturnsScreen())),
         _buildMenuOption(Icons.payments, 'الدفعات',
             () => _navigate(PaymentsScreen(session: widget.session))),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',
@@ -499,6 +701,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(PaymentsScreen(session: widget.session))),
         _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
+        _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
+            () => _navigate(const SalesReturnsScreen())),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',
             () => _navigate(const CashBoxesScreen())),
         _buildMenuOption(Icons.add_card, 'سند قبض من زبون',

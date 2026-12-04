@@ -153,9 +153,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final retailValue = double.tryParse(retail.text.trim());
-          final wholesaleValue = double.tryParse(wholesale.text.trim());
-          final quantityValue = double.tryParse(quantityPrice.text.trim());
+          final retailValue = tryParseFormattedNumber(retail.text.trim());
+          final wholesaleValue = tryParseFormattedNumber(wholesale.text.trim());
+          final quantityValue =
+              tryParseFormattedNumber(quantityPrice.text.trim());
           final priceWarning = (retailValue != null &&
                   wholesaleValue != null &&
                   wholesaleValue > retailValue) ||
@@ -175,6 +176,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   children: [
                     TextField(
                       controller: retail,
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(),
+                      ],
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
@@ -185,6 +189,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     ),
                     TextField(
                       controller: wholesale,
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(),
+                      ],
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
@@ -195,6 +202,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     ),
                     TextField(
                       controller: quantityPrice,
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(),
+                      ],
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
@@ -205,6 +215,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     ),
                     TextField(
                       controller: quantityThreshold,
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(),
+                      ],
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
@@ -269,13 +282,14 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 onPressed: saving
                     ? null
                     : () async {
-                        final retailValue = double.tryParse(retail.text.trim());
+                        final retailValue =
+                            tryParseFormattedNumber(retail.text.trim());
                         final wholesaleValue =
-                            double.tryParse(wholesale.text.trim());
+                            tryParseFormattedNumber(wholesale.text.trim());
                         final quantityValue =
-                            double.tryParse(quantityPrice.text.trim());
-                        final thresholdValue =
-                            double.tryParse(quantityThreshold.text.trim());
+                            tryParseFormattedNumber(quantityPrice.text.trim());
+                        final thresholdValue = tryParseFormattedNumber(
+                            quantityThreshold.text.trim());
                         final hasQuantityPrice =
                             quantityPrice.text.trim().isNotEmpty;
                         final hasThreshold =
@@ -633,10 +647,44 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           Icon(Icons.inventory_2_outlined, color: colors.onSurfaceVariant),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              'الكمية المسجلة: ${_formatProductQuantity(quantity)}${product.unit.trim().isEmpty ? '' : ' ${product.unit}'}',
-              style: Theme.of(context).textTheme.bodyMedium,
-              softWrap: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'الموجود فعليًا: ${_formatProductQuantity(quantity)}${product.unit.trim().isEmpty ? '' : ' ${product.unit}'}',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                if (product.reservedQuantity > 0 ||
+                    product.isolatedQuantity > 0 ||
+                    product.damagedQuantity > 0)
+                  Text(
+                    [
+                      if (product.reservedQuantity > 0)
+                        'المحجوز: ${_formatProductQuantity(product.reservedQuantity)}',
+                      if (product.isolatedQuantity > 0)
+                        'المعزول: ${_formatProductQuantity(product.isolatedQuantity)}',
+                      if (product.damagedQuantity > 0)
+                        'التالف: ${_formatProductQuantity(product.damagedQuantity)}',
+                    ].join(' • '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                Text(
+                  'متاح للبيع: ${_formatProductQuantity(product.availableForSale)}'
+                  '${product.expectedInboundQuantity > 0 ? ' • وارد متوقع: ${_formatProductQuantity(product.expectedInboundQuantity)}' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                if (product.reservationShortageQuantity > 0)
+                  Text(
+                    'عجز الحجوزات: ${_formatProductQuantity(product.reservationShortageQuantity)}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.error,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+              ],
             ),
           ),
         ],

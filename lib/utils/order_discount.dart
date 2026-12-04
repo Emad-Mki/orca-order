@@ -76,16 +76,25 @@ OrderDiscountCalculation calculateOrderDiscount({
     throw const FormatException('صيغة الحسم غير واضحة؛ ضع % بعد النسبة');
   }
   if (isPercent) normalized = normalized.substring(0, normalized.length - 1);
-  if (normalized.contains(',') && normalized.contains('.')) {
-    throw const FormatException(
-        'استخدم فاصلة عشرية واحدة فقط، ولا تستخدم فواصل الآلاف');
+  final commaGrouped =
+      RegExp(r'^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$').hasMatch(normalized);
+  if (commaGrouped) {
+    normalized = normalized.replaceAll(',', '');
+  } else if (normalized.contains(',') && normalized.contains('.')) {
+    throw const FormatException('صيغة الحسم غير واضحة');
+  } else if (normalized.contains(',')) {
+    if (RegExp(r'^\d+(?:,\d{3})+$').hasMatch(normalized)) {
+      normalized = normalized.replaceAll(',', '');
+    } else {
+      normalized = normalized.replaceAll(',', '.');
+    }
   }
-  final numberPattern = RegExp(r'^\d+(?:[.,]\d{1,2})?$');
+  final numberPattern = RegExp(r'^\d+(?:\.\d{1,2})?$');
   if (!numberPattern.hasMatch(normalized)) {
     throw const FormatException(
         'أدخل رقماً غير سالب مثل 25.50 أو نسبة مثل 10%');
   }
-  final value = double.tryParse(normalized.replaceAll(',', '.'));
+  final value = double.tryParse(normalized);
   if (value == null || !value.isFinite || value < 0) {
     throw const FormatException('قيمة الحسم يجب أن تكون رقماً غير سالب');
   }
