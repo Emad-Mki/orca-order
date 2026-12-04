@@ -8,6 +8,7 @@ class Order {
   final String customerName;
   final String status;
   final String currency;
+  final int? currencyDecimals;
   final String? note;
   final String? accountantNotes;
   final String? accountingInvoiceNo;
@@ -16,6 +17,9 @@ class Order {
   final String? discountType;
   final String? discountInput;
   final String? discountReason;
+  final String? discountStatus;
+  final String? discountApprovedBy;
+  final DateTime? discountApprovedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final String? createdBy;
@@ -44,6 +48,7 @@ class Order {
     required this.customerName,
     required this.status,
     required this.currency,
+    this.currencyDecimals,
     this.note,
     this.accountantNotes,
     this.accountingInvoiceNo,
@@ -52,6 +57,9 @@ class Order {
     this.discountType,
     this.discountInput,
     this.discountReason,
+    this.discountStatus,
+    this.discountApprovedBy,
+    this.discountApprovedAt,
     this.createdAt,
     this.updatedAt,
     this.createdBy,
@@ -139,6 +147,9 @@ class Order {
       ),
       status: textValue(json['status']),
       currency: textValue(json['currency'], fallback: 'USD'),
+      currencyDecimals: int.tryParse(
+        json['currency_decimals']?.toString() ?? '',
+      ),
       note: _nullableText(json['note']),
       accountantNotes: _nullableText(json['accountant_notes']),
       accountingInvoiceNo: _nullableInvoiceNumber(
@@ -150,6 +161,9 @@ class Order {
       discountType: _nullableText(json['discount_type']),
       discountInput: _nullableText(json['discount_input']),
       discountReason: _nullableText(json['discount_reason']),
+      discountStatus: _nullableText(json['discount_status']),
+      discountApprovedBy: _nullableText(json['discount_approved_by']),
+      discountApprovedAt: parseDate(json['discount_approved_at']),
       createdAt: parseDate(json['created_at'] ?? json['date']),
       updatedAt: parseDate(json['updated_at']),
       createdBy: _nullableText(json['created_by']),
@@ -187,6 +201,7 @@ class Order {
     String? customerName,
     String? status,
     String? currency,
+    int? currencyDecimals,
     String? note,
     String? accountantNotes,
     String? accountingInvoiceNo,
@@ -195,6 +210,9 @@ class Order {
     String? discountType,
     String? discountInput,
     String? discountReason,
+    String? discountStatus,
+    String? discountApprovedBy,
+    DateTime? discountApprovedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
     String? createdBy,
@@ -223,6 +241,7 @@ class Order {
       customerName: customerName ?? this.customerName,
       status: status ?? this.status,
       currency: currency ?? this.currency,
+      currencyDecimals: currencyDecimals ?? this.currencyDecimals,
       note: note ?? this.note,
       accountantNotes: accountantNotes ?? this.accountantNotes,
       accountingInvoiceNo: accountingInvoiceNo ?? this.accountingInvoiceNo,
@@ -233,6 +252,9 @@ class Order {
       discountType: discountType ?? this.discountType,
       discountInput: discountInput ?? this.discountInput,
       discountReason: discountReason ?? this.discountReason,
+      discountStatus: discountStatus ?? this.discountStatus,
+      discountApprovedBy: discountApprovedBy ?? this.discountApprovedBy,
+      discountApprovedAt: discountApprovedAt ?? this.discountApprovedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       createdBy: createdBy ?? this.createdBy,
@@ -282,6 +304,7 @@ class Order {
         'customer_name': customerName,
         'status': status,
         'currency': currency,
+        'currency_decimals': currencyDecimals,
         'note': note,
         'accountant_notes': accountantNotes,
         'accounting_invoice_no': accountingInvoiceNo,
@@ -291,6 +314,9 @@ class Order {
         'discount_type': discountType,
         'discount_input': discountInput,
         'discount_reason': discountReason,
+        'discount_status': discountStatus,
+        'discount_approved_by': discountApprovedBy,
+        'discount_approved_at': discountApprovedAt?.toIso8601String(),
         'created_at': createdAt?.toIso8601String(),
         'updated_at': updatedAt?.toIso8601String(),
         'created_by': createdBy,

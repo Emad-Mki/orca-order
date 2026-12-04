@@ -561,6 +561,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
       return calculateOrderDiscount(
         input: _discountController.text,
         subtotal: _subtotal,
+        currencyDecimals: widget.order.currencyDecimals ?? 2,
       );
     } on FormatException {
       return null;
@@ -1205,9 +1206,6 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                                     contentPadding:
                                         EdgeInsets.symmetric(vertical: 8),
                                   ),
-                                  inputFormatters: const [
-                                    ThousandsSeparatorInputFormatter(),
-                                  ],
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
                                           decimal: true),

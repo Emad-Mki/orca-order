@@ -8,6 +8,7 @@ import '../providers/products_provider.dart';
 import '../services/api_service.dart';
 import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
+import '../utils/order_discount.dart';
 import '../utils/guarded_navigation.dart';
 import '../widgets/product_image_widget.dart';
 import '../widgets/sales_customer_form.dart';
@@ -26,6 +27,7 @@ class SalesInvoiceScreen extends StatefulWidget {
 class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   final _search = TextEditingController();
   final _discount = TextEditingController(text: '0');
+  final _discountReason = TextEditingController();
   final _buyerName = TextEditingController();
   final _buyerPhone = TextEditingController();
   final _notes = TextEditingController();
@@ -67,6 +69,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         _buyerPhone.text.trim().isNotEmpty ||
         _notes.text.trim().isNotEmpty ||
         _discount.text.trim() != '0' ||
+        _discountReason.text.trim().isNotEmpty ||
         [..._received, ..._refunded].any((line) =>
             line.amount.text.trim().isNotEmpty ||
             line.equivalent.text.trim().isNotEmpty ||
@@ -118,6 +121,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     _search.dispose();
     _searchDebounce?.cancel();
     _discount.dispose();
+    _discountReason.dispose();
     _buyerName.dispose();
     _buyerPhone.dispose();
     _notes.dispose();
@@ -226,8 +230,20 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
 
   double get _subtotal =>
       _cart.values.fold(0, (total, line) => total + line.total);
-  double get _discountValue => tryParseFormattedNumber(_discount.text) ?? 0;
-  double get _netTotal => _round(_subtotal - _discountValue, 'USD');
+  OrderDiscountCalculation? get _discountCalculation {
+    try {
+      return calculateOrderDiscount(
+        input: _discount.text,
+        subtotal: _subtotal,
+        currencyDecimals: _decimals('USD'),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  double get _discountValue => _discountCalculation?.amount ?? 0;
+  double get _netTotal => _discountCalculation?.netTotal ?? _subtotal;
 
   double? _lineUsd(_PaymentLine line, {required bool allowInference}) {
     final amount = tryParseFormattedNumber(line.amount.text);
@@ -401,8 +417,12 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       };
 
   Future<void> _reviewAndSubmit() async {
-    if (_cart.isEmpty || _discountValue < 0 || _discountValue > _subtotal) {
+    if (_cart.isEmpty || _discountCalculation == null) {
       setState(() => _error = 'تحقق من المواد والحسم.');
+      return;
+    }
+    if (_discountValue > 0 && _discountReason.text.trim().length < 3) {
+      setState(() => _error = 'أدخل سبباً مختصراً للحسم.');
       return;
     }
     if (_previewNetPaid > _netTotal + 0.005 &&
@@ -600,6 +620,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             .toList(),
         'customer_id': _customerId,
         'discount': _discountValue,
+        'discount_input': _discount.text.trim(),
+        'discount_reason': _discountReason.text.trim(),
         'received_lines': received,
         'refunded_lines': refunded,
         'settle_full': _settleFull,
@@ -1228,11 +1250,21 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
-                      labelText: 'الحسم الثابت (USD)',
+                      labelText: 'الحسم (مبلغ USD أو نسبة مثل 10%)',
                       isDense: true,
                     ),
                     onChanged: (_) => setState(() {}),
                   ),
+                  if (_discountValue > 0)
+                    TextField(
+                      controller: _discountReason,
+                      enabled: !_isSubmissionLocked,
+                      maxLength: 160,
+                      decoration: const InputDecoration(
+                        labelText: 'سبب الحسم (إلزامي)',
+                        isDense: true,
+                      ),
+                    ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('تسوية الفاتورة بالكامل'),

@@ -39,7 +39,7 @@ OrderDiscountCalculation calculateOrderDiscount({
     );
   }
 
-  var normalized = raw.replaceAll('٫', '.').replaceAll('٪', '%');
+  var normalized = raw.replaceAll('٪', '%');
   const digits = {
     '٠': '0',
     '١': '1',
@@ -66,6 +66,14 @@ OrderDiscountCalculation calculateOrderDiscount({
     RegExp('[${digits.keys.join()}]'),
     (match) => digits[match.group(0)]!,
   );
+  final arabicGrouped = RegExp(
+    r'^\d{1,3}(?:٬\d{3})+(?:٫\d{1,2})?$',
+  ).hasMatch(normalized);
+  if (arabicGrouped) {
+    normalized = normalized.replaceAll('٬', '').replaceAll('٫', '.');
+  } else {
+    normalized = normalized.replaceAll('٫', '.').replaceAll('٬', ',');
+  }
   if (RegExp(r'\d\s+\d').hasMatch(normalized)) {
     throw const FormatException('المسافات داخل الرقم تجعل قيمة الحسم غامضة');
   }
@@ -76,17 +84,18 @@ OrderDiscountCalculation calculateOrderDiscount({
     throw const FormatException('صيغة الحسم غير واضحة؛ ضع % بعد النسبة');
   }
   if (isPercent) normalized = normalized.substring(0, normalized.length - 1);
-  final commaGrouped =
-      RegExp(r'^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$').hasMatch(normalized);
+  final commaGrouped = normalized.contains('.') &&
+      RegExp(r'^\d{1,3}(?:,\d{3})+\.\d{1,2}$').hasMatch(normalized);
   if (commaGrouped) {
     normalized = normalized.replaceAll(',', '');
   } else if (normalized.contains(',') && normalized.contains('.')) {
     throw const FormatException('صيغة الحسم غير واضحة');
   } else if (normalized.contains(',')) {
-    if (RegExp(r'^\d+(?:,\d{3})+$').hasMatch(normalized)) {
-      normalized = normalized.replaceAll(',', '');
-    } else {
+    if (RegExp(r'^\d+,\d{1,2}$').hasMatch(normalized)) {
       normalized = normalized.replaceAll(',', '.');
+    } else {
+      throw const FormatException(
+          'الفاصلة ملتبسة؛ استخدم فاصلة عشرية واضحة أو افصل الآلاف بنقطة عشرية');
     }
   }
   final numberPattern = RegExp(r'^\d+(?:\.\d{1,2})?$');

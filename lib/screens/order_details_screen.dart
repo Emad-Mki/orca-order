@@ -223,6 +223,35 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       bool proxyForCustomer = false}) async {
     if (_provider == null) return;
     final order = _provider!.currentOrder;
+    if (newStatus == 'approved' && order != null) {
+      final subtotal = _provider!.subtotal;
+      final discount = _provider!.discount ?? 0;
+      final net = _provider!.subtotal - (_provider!.discount ?? 0);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          title: const Text('تأكيد اعتماد الفاتورة'),
+          content: Text(
+            'الإجمالي: ${subtotal.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}\n'
+            'الحسم: -${discount.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}\n'
+            'الصافي المستحق: ${net.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}\n\n'
+            'سيُرحّل الصافي إلى حساب الزبون عند الاعتماد.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('مراجعة'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('اعتماد وترحيل'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     if (newStatus == 'approved' &&
         order != null &&
         _canEditAccountingInvoiceNo &&
@@ -270,7 +299,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           orderId: widget.orderId, status: newStatus);
     } else {
       final role = PermissionHelper.fromString(_role ?? '');
-      if (newStatus == 'shipping' &&
+      if ((newStatus == 'shipping' || newStatus == 'approved') &&
           creditOverrideReason == null &&
           const {AppRole.admin, AppRole.manager, AppRole.accountant}
               .contains(role) &&
@@ -1154,7 +1183,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ? 'الحسم (${order.discountInput})'
         : 'الحسم';
     final shipping = provider.shippingCost ?? 0.0;
-    final finalAmount = order.totalAmount ?? provider.total;
+    final finalAmount = hasPricing
+        ? approvedTotal - discount + shipping
+        : (order.totalAmount ?? provider.total);
     final hasHistoricalPrices = provider.items.every(
       (item) => item.hasConfiguredUnitPrice || item.isUnavailable,
     );
@@ -1213,7 +1244,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 hasPricing
                     ? 'المجموع الكلي قبل الحسم'
                     : 'المجموع التقديري للطلب',
-                '${grossTotal.toStringAsFixed(2)} ${order.currency}',
+                '${grossTotal.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
               )
             else if (provider.items.isNotEmpty)
               Text(
@@ -1223,14 +1254,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             const SizedBox(height: 6),
             _summaryRow(
               discountLabel,
-              '-${discount.toStringAsFixed(2)} ${order.currency}',
+              '-${discount.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
               color: discount > 0 ? theme.colorScheme.error : null,
             ),
+            if (_canApproveOrderDiscount &&
+                order.discountStatus == 'pending_approval') ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () => _decideOrderDiscount('approve'),
+                    icon: const Icon(Icons.verified_outlined),
+                    label: const Text('اعتماد الحسم'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _decideOrderDiscount('reject'),
+                    icon: const Icon(Icons.block_outlined),
+                    label: const Text('رفض الحسم'),
+                  ),
+                ],
+              ),
+            ],
             if (shipping > 0) ...[
               const SizedBox(height: 6),
               _summaryRow(
                 'تكلفة الشحن',
-                '+${shipping.toStringAsFixed(2)} ${order.currency}',
+                '+${shipping.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
               ),
             ],
             const SizedBox(height: 12),
@@ -1253,7 +1303,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ),
                   Text(
-                    '${finalAmount.toStringAsFixed(2)} ${order.currency}',
+                    '${finalAmount.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
                     style: theme.textTheme.titleMedium?.copyWith(
                       color: theme.colorScheme.onPrimaryContainer,
                       fontWeight: FontWeight.w800,
@@ -1284,12 +1334,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               const SizedBox(height: 12),
               _summaryRow(
                 'رصيد الحساب السابق',
-                '${order.previousBalance!.toStringAsFixed(2)} ${order.currency}',
+                '${order.previousBalance!.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
               ),
               const SizedBox(height: 6),
               _summaryRow(
                 'الرصيد النهائي المتوقع',
-                '${(order.previousBalance! + finalAmount).toStringAsFixed(2)} ${order.currency}',
+                '${(order.previousBalance! + finalAmount).toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
                 isBold: true,
                 color: theme.colorScheme.primary,
               ),
@@ -1298,6 +1348,84 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ),
       ),
     );
+  }
+
+  bool get _canApproveOrderDiscount {
+    final role = PermissionHelper.fromString(_role ?? '');
+    return role == AppRole.admin || role == AppRole.manager;
+  }
+
+  Future<void> _decideOrderDiscount(String decision) async {
+    final order = _provider?.currentOrder;
+    if (order == null || !_canApproveOrderDiscount) return;
+    final reasonController = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(decision == 'approve' ? 'اعتماد الحسم' : 'رفض الحسم'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'الحسم ${order.discount?.toStringAsFixed(order.currencyDecimals ?? 2) ?? '0'} '
+              '${order.currency} · الصافي '
+              '${(order.totalAmount ?? 0).toStringAsFixed(order.currencyDecimals ?? 2)} '
+              '${order.currency}',
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: reasonController,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'سبب القرار (إلزامي)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = reasonController.text.trim();
+              if (value.length < 3) return;
+              Navigator.pop(context, value);
+            },
+            child: Text(decision == 'approve' ? 'اعتماد' : 'تأكيد الرفض'),
+          ),
+        ],
+      ),
+    );
+    reasonController.dispose();
+    if (reason == null || !mounted) return;
+    try {
+      await ApiService().post({
+        'action': 'order_discount_approval',
+        'order_id': order.orderId,
+        'decision': decision,
+        'reason': reason,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(decision == 'approve'
+              ? 'تم اعتماد الحسم'
+              : 'تم رفض الحسم؛ أعد التسعير قبل اعتماد الفاتورة'),
+        ),
+      );
+      await _fetchDetails();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر حفظ قرار الحسم: $error')),
+      );
+    }
   }
 
   bool get _canEditAccountingInvoiceNo => {
@@ -1652,12 +1780,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         'due_date': order.dueDate,
       'customer_name': order.customerName,
       'currency': order.currency,
+      'currency_decimals': order.currencyDecimals ?? 2,
       'subtotal': canSeeFinancials ? provider.subtotal : null,
       'discount': canSeeFinancials ? order.discount : null,
       'discount_type': canSeeFinancials ? order.discountType : null,
       'discount_input': canSeeFinancials ? order.discountInput : null,
+      'discount_reason': canSeeFinancials ? order.discountReason : null,
       'shipping_cost': canSeeFinancials ? order.shippingCost : null,
-      'net_total': canSeeFinancials ? order.totalAmount : null,
+      'net_total': canSeeFinancials
+          ? provider.subtotal - (order.discount ?? 0) +
+              (order.shippingCost ?? 0)
+          : null,
       'notes': order.note,
       'shipment_summary': provider.shipmentData == null
           ? ''

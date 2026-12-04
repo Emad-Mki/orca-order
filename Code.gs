@@ -12,7 +12,7 @@ const H = {
   Customers: ['customer_id','full_name','company_name','phone','address','province','notes','opening_usd','opening_syp','status','created_at','is_system_record','creation_request_id','credit_limit_usd','payment_term_days'],
   Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit','isolated_quantity','damaged_quantity','expected_inbound_quantity'],
   Offers: ['offer_id','product_code','title','unit','old_price','offer_price','currency','min_quantity','starts_at','ends_at','note','enabled','sort_order','revision','created_at','created_by','updated_at','updated_by','archived_at','archived_by','bundle_items'],
-  Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id','financial_posting_status','financial_posting_id','financial_posted_at','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at','reservation_status','reserved_at','reservation_expires_at','reservation_released_at','reservation_released_by','reservation_release_reason','preorder_accepted'],
+  Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'discount_status', 'discount_approved_by', 'discount_approved_at', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id','financial_posting_status','financial_posting_id','financial_posted_at','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at','reservation_status','reserved_at','reservation_expires_at','reservation_released_at','reservation_released_by','reservation_release_reason','preorder_accepted'],
   Order_Items: ['item_id', 'order_id', 'order_number', 'code', 'name_snapshot', 'unit', 'unit_factor', 'base_price_snapshot', 'unit_price_snapshot', 'unit_1', 'unit_2', 'factor_2', 'unit_3', 'factor_3', 'quantity_requested', 'quantity_approved', 'quantity_prepared', 'display_price_snapshot', 'final_price', 'currency', 'status', 'customer_note', 'accountant_note', 'warehouse_note', 'warehouse_package_numbers', 'warehouse_package_type', 'warehouse_custom_package_type', 'total_price', 'offer_id', 'offer_revision', 'offer_old_price', 'offer_min_quantity', 'offer_starts_at', 'offer_ends_at'],
   Customer_Product_Prices: ['customer_id','product_code','unit','unit_factor','currency','unit_price','source_type','source_id','source_number','updated_at','updated_by'],
   Payments: ['payment_id','customer_id','order_id','amount','currency','box_type','method','payment_date','note','created_by','created_at','action_type','payment_method','invoice_currency','invoice_equivalent','exchange_rate','reference','client_request_id','change_amount','change_currency','receipt_id','reversal_of','return_id','credit_source_invoice_id'],
@@ -28,13 +28,14 @@ const H = {
   Product_Images: ['image_name', 'normalized_name', 'file_id', 'image_url', 'mime_type', 'last_checked', 'status', 'modified_time'],
   New_Products: ['code','name','description','unit','price','image_url','show_in_new','created_at'],
   Sales_Stock: ['user_id','code','quantity','updated_at','updated_by'],
-  Sales_Invoices: ['invoice_id','invoice_number','created_by','created_by_role','customer_id','customer_name','buyer_name','buyer_phone','seller_id','invoice_date','created_at','updated_at','modified_by','revision','status','stock_source','currency','subtotal','discount','net_total','amount_received','payment_currency','payment_method','rate_syp_per_usd','equivalent_received','change_amount','net_received','notes','payment_reference','cash_box_id','client_request_id','total_received_usd','total_refunded_usd','net_paid_usd','balance_due_usd','financial_status','payment_detail_version','void_request_id','void_reason','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at'],
+  Sales_Invoices: ['invoice_id','invoice_number','created_by','created_by_role','customer_id','customer_name','buyer_name','buyer_phone','seller_id','invoice_date','created_at','updated_at','modified_by','revision','status','stock_source','currency','subtotal','discount','discount_type','discount_input','discount_reason','net_total','amount_received','payment_currency','payment_method','rate_syp_per_usd','equivalent_received','change_amount','net_received','notes','payment_reference','cash_box_id','client_request_id','total_received_usd','total_refunded_usd','net_paid_usd','balance_due_usd','financial_status','payment_detail_version','void_request_id','void_reason','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at'],
   Sales_Invoice_Items: ['item_id','invoice_id','code','name_snapshot','unit','unit_factor','quantity','unit_price','line_total','note','stock_source'],
   Sales_Invoice_Audit: ['audit_id','invoice_id','user_id','created_at','action','reason','before_json','after_json','return_id'],
   Sales_Invoice_Allocations: ['allocation_id','receipt_id','invoice_id','customer_id','amount_usd','created_by','created_at','client_request_id','allocation_type','return_id','currency','exchange_rate','reversal_of'],
   Sales_Returns: ['return_id','source_type','original_invoice_id','original_order_id','invoice_number','customer_id','customer_name','return_date','status','reason','note','currency','subtotal','discount_allocated','net_total','settlement_method','client_request_id','created_by','approved_by','approved_at','received_at','updated_at'],
   Sales_Return_Items: ['return_item_id','return_id','original_item_id','code','name_snapshot','unit','unit_factor','original_quantity','previously_returned_quantity','quantity','unit_price','gross_amount','discount_allocated','net_amount','disposition','received_quantity'],
   Sales_Return_Allocations: ['return_allocation_id','return_id','invoice_id','customer_id','allocation_type','amount_usd','currency','amount','exchange_rate','exchange_source','reference','created_at','created_by','client_request_id'],
+  Sales_Discounts: ['discount_entry_id','account_code','account_name','source_type','source_id','invoice_id','customer_id','customer_name','discount_type','discount_input','amount','currency','subtotal','net_total','reason','entry_type','reversal_of','created_by','created_at','exchange_rate','exchange_reference'],
   App_Settings: ['key','value','updated_at','updated_by'],
   Support_Tickets: ['ticket_id','user_id','username','created_at','type','description','diagnostics_json','attachment_base64','status','response','updated_at','updated_by','client_request_id'],
   Counters: ['prefix','series','year','last_number','updated_at'],
@@ -61,6 +62,7 @@ const ID_PREFIXES = {
   RMA: { sheet: 'Sales_Returns', field: 'return_id' },
   RIT: { sheet: 'Sales_Return_Items', field: 'return_item_id' },
   RAL: { sheet: 'Sales_Return_Allocations', field: 'return_allocation_id' },
+  DSC: { sheet: 'Sales_Discounts', field: 'discount_entry_id' },
 };
 const SALES_RETURN_ID_PREFIXES_ = {
   return: 'RMA',
@@ -957,33 +959,256 @@ function _isOrderFinanciallyPosted_(order) {
 }
 
 function _orderNetTotalUsd_(order, items) {
-  const subtotal = Number(order.subtotal);
-  const discount = Number(order.discount || 0);
-  const hasSubtotal = order.subtotal !== '' && order.subtotal != null &&
-    Number.isFinite(subtotal) && Number.isFinite(discount);
-  let total = hasSubtotal ? subtotal - discount : Number(order.total);
-  if (!Number.isFinite(total)) {
-    const lineTotal = (items || [])
-      .filter(item => String(item.order_id) === String(order.order_id))
-      .reduce((sum, item) => {
-        const price = item.final_price === '' || item.final_price == null
-          ? item.display_price_snapshot : item.final_price;
-        const quantity = item.quantity_approved === '' || item.quantity_approved == null
-          ? item.quantity_requested : item.quantity_approved;
-        const storedLineTotal = Number(item.total_price);
-        return sum + (item.total_price !== '' && item.total_price != null &&
-            Number.isFinite(storedLineTotal)
-          ? storedLineTotal
-          : Number(price || 0) * Number(quantity || 0));
-      }, 0);
-    total = lineTotal - discount;
-  }
+  const total = _orderNetTotalInCurrency_(order, items);
+  if (total === null) return null;
   const currency = String(order.currency || 'USD').toUpperCase();
   if (currency === 'USD') return _roundOrderAmount_(total);
   const rate = Number(order.exchange_rate || order.rate_syp_per_usd || 0);
   return currency === 'SYP' && Number.isFinite(rate) && rate > 0
     ? _roundOrderAmount_(total / rate)
     : null;
+}
+
+function _orderNetTotalInCurrency_(order, items) {
+  const currency = String(order.currency || 'USD').toUpperCase();
+  const round = amount => _roundOrderCurrencyAmount_(amount, currency);
+  const discount = Number(order.discount || 0);
+  if (!Number.isFinite(discount) || discount < 0) return null;
+  const subtotal = Number(order.subtotal);
+  const hasSubtotal = order.subtotal !== '' && order.subtotal != null &&
+    Number.isFinite(subtotal);
+  let netTotal;
+  if (hasSubtotal) {
+    netTotal = round(subtotal - discount);
+  } else {
+    const storedTotal = Number(order.total);
+    if (order.total !== '' && order.total != null &&
+        Number.isFinite(storedTotal)) {
+      // Old rows often store the net in total without a subtotal.
+      netTotal = round(storedTotal);
+    } else {
+      const lineTotal = (items || [])
+        .filter(item => String(item.order_id) === String(order.order_id))
+        .reduce((sum, item) => {
+          if (String(item.status || '').toLowerCase() === 'unavailable') return sum;
+          const price = item.final_price === '' || item.final_price == null
+            ? item.display_price_snapshot : item.final_price;
+          const quantity = item.quantity_approved === '' || item.quantity_approved == null
+            ? item.quantity_requested : item.quantity_approved;
+          const storedLineTotal = Number(item.total_price);
+          return sum + (item.total_price !== '' && item.total_price != null &&
+              Number.isFinite(storedLineTotal)
+            ? storedLineTotal
+            : Number(price || 0) * Number(quantity || 0));
+        }, 0);
+      netTotal = round(lineTotal - discount);
+    }
+  }
+  return Number.isFinite(netTotal) && netTotal >= 0
+    ? round(netTotal)
+    : null;
+}
+
+function _buildSalesDiscountEntry_(data) {
+  const amount = Number(data.amount || 0);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const currency = String(data.currency || '').toUpperCase();
+  if (!['USD', 'SYP'].includes(currency)) {
+    throw _apiError(
+      'DISCOUNT_CURRENCY_UNSUPPORTED',
+      'لا يمكن ترحيل الحسم دون عملة فاتورة مدعومة',
+      false
+    );
+  }
+  const precision = (() => {
+    try { return _salesCurrencyDecimals_(currency); }
+    catch (error) {
+      if (error && error.code === 'SALES_CURRENCY_NOT_CONFIGURED') return 2;
+      throw error;
+    }
+  })();
+  const factor = Math.pow(10, precision);
+  const roundedAmount = Math.round((amount + Number.EPSILON) * factor) / factor;
+  return {
+    discount_entry_id: generateId('DSC', 1, true),
+    account_code: 'SALES-DISCOUNT',
+    account_name: 'حسومات المبيعات',
+    source_type: data.sourceType,
+    source_id: data.sourceId,
+    invoice_id: data.invoiceId || data.sourceId,
+    customer_id: data.customerId || '',
+    customer_name: data.customerName || '',
+    discount_type: data.type || 'amount',
+    discount_input: data.input || '',
+    amount: roundedAmount,
+    currency: currency,
+    subtotal: Number(data.subtotal || 0),
+    net_total: Number(data.netTotal || 0),
+    reason: data.reason || '',
+    entry_type: 'sale_discount',
+    reversal_of: '',
+    created_by: data.userId || '',
+    created_at: data.createdAt || _now(),
+    exchange_rate: data.exchangeRate || '',
+    exchange_reference: data.exchangeReference || '',
+  };
+}
+
+function _orderDiscountManagerApprovalRequired_(discount, subtotal, currency) {
+  const amount = Number(discount || 0);
+  if (!Number.isFinite(amount) || amount <= 0) return false;
+  const raw = PropertiesService.getScriptProperties()
+    .getProperty('ORDER_DISCOUNT_ACCOUNTANT_LIMITS');
+  let limits = {};
+  if (raw) {
+    try {
+      limits = JSON.parse(raw);
+    } catch (error) {
+      throw _apiError(
+        'INVALID_DISCOUNT_LIMIT_CONFIGURATION',
+        'إعداد حدود حسومات المحاسب غير صالح؛ راجع ORDER_DISCOUNT_ACCOUNTANT_LIMITS',
+        false
+      );
+    }
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
+      throw _apiError(
+        'INVALID_DISCOUNT_LIMIT_CONFIGURATION',
+        'إعداد حدود حسومات المحاسب يجب أن يكون كائنًا حسب العملة',
+        false
+      );
+    }
+  }
+  const currencyLimits = limits[String(currency || 'USD').toUpperCase()] || {};
+  const maxAmount = Number(currencyLimits.amount || 0);
+  const maxPercent = Number(currencyLimits.percent || 0);
+  if (!Number.isFinite(maxAmount) || maxAmount < 0 ||
+      !Number.isFinite(maxPercent) || maxPercent < 0 || maxPercent > 100) {
+    throw _apiError(
+      'INVALID_DISCOUNT_LIMIT_CONFIGURATION',
+      'حد الحسم يجب أن يكون مبلغًا ونسبة غير سالبين والنسبة لا تتجاوز 100%',
+      false
+    );
+  }
+  const appliedPercent = Number(subtotal) > 0
+    ? amount * 100 / Number(subtotal)
+    : 0;
+  return amount > maxAmount || appliedPercent > maxPercent;
+}
+
+function _handleOrderDiscountApproval_(body, user) {
+  _needRole(user, ['admin', 'manager']);
+  const orderId = resolveOrderIdentifier_(body);
+  const decision = String(body.decision || '').trim().toLowerCase();
+  const reason = String(body.reason || '').trim();
+  if (!orderId || !['approve', 'reject'].includes(decision) ||
+      reason.length < 3) {
+    throw _apiError(
+      'INVALID_DISCOUNT_APPROVAL',
+      'حدد الطلب والقرار وسببًا لا يقل عن 3 أحرف',
+      false
+    );
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw _apiError('BUSY', 'النظام مشغول، أعد المحاولة لاحقًا', true);
+  }
+  try {
+    _requireColumns_('Orders', [
+      'order_id', 'discount', 'discount_status', 'discount_approved_by',
+      'discount_approved_at', 'discount_reason', 'financial_posting_status',
+      'updated_at',
+    ]);
+    const order = _all('Orders').find(row =>
+      String(row.order_id) === String(orderId)
+    );
+    if (!order) throw _apiError('ORDER_NOT_FOUND', 'الطلب غير موجود', false);
+    if (String(order.financial_posting_status || '').toLowerCase() === 'posted' ||
+        ['approved', 'prepared', 'shipping', 'shipped', 'delivered'].includes(
+          String(order.status || '').toLowerCase()
+        )) {
+      throw _apiError(
+        'DISCOUNT_LOCKED',
+        'الحسم مقفل بعد الترحيل المالي؛ استخدم تصحيحًا محاسبيًا موثقًا',
+        false
+      );
+    }
+    if (Number(order.discount || 0) <= 0 ||
+        !['proposed', 'pending_approval'].includes(
+          String(order.discount_status || '').toLowerCase()
+        )) {
+      throw _apiError(
+        'DISCOUNT_NOT_PENDING',
+        'لا يوجد حسم مقترح بانتظار موافقة المدير',
+        false
+      );
+    }
+    const now = _now();
+    const old = {
+      status: order.discount_status,
+      approved_by: order.discount_approved_by || '',
+      approved_at: order.discount_approved_at || '',
+    };
+    const status = decision === 'approve' ? 'approved' : 'rejected';
+    const updates = {
+      discount_status: status,
+      discount_approved_by: status === 'approved'
+        ? String(user.user_id || '') : '',
+      discount_approved_at: status === 'approved' ? now : '',
+      discount_reason: String(order.discount_reason || '') +
+        ' | قرار المدير: ' + reason,
+      updated_at: now,
+    };
+    if (!_updateByField('Orders', 'order_id', orderId, updates)) {
+      throw _apiError('DISCOUNT_APPROVAL_FAILED', 'تعذر حفظ قرار الحسم', false);
+    }
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: user.user_id,
+      action: decision === 'approve'
+        ? 'ORDER_DISCOUNT_APPROVED'
+        : 'ORDER_DISCOUNT_REJECTED',
+      entity: 'Orders',
+      entity_id: orderId,
+      details: JSON.stringify({
+        previous: old,
+        new: {
+          status: status,
+          approved_by: updates.discount_approved_by,
+          approved_at: updates.discount_approved_at,
+        },
+        amount: Number(order.discount || 0),
+        currency: String(order.currency || 'USD'),
+        reason: reason,
+      }),
+      created_at: now,
+    });
+    return { success: true, order_id: orderId, discount_status: status };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _appendSalesDiscountEntry_(entry) {
+  if (!entry) return null;
+  _requireColumns_('Sales_Discounts', H.Sales_Discounts);
+  const existing = _all('Sales_Discounts').find(row =>
+    String(row.source_type) === String(entry.source_type) &&
+    String(row.source_id) === String(entry.source_id) &&
+    String(row.entry_type || 'sale_discount') === 'sale_discount'
+  );
+  if (existing) {
+    if (Number(existing.amount) !== Number(entry.amount) ||
+        String(existing.currency).toUpperCase() !== entry.currency) {
+      throw _apiError(
+        'DISCOUNT_LEDGER_CONFLICT',
+        'يوجد قيد حسم سابق مختلف لهذا المستند؛ يلزم فحص محاسبي',
+        false
+      );
+    }
+    return existing.discount_entry_id;
+  }
+  _add('Sales_Discounts', entry);
+  return entry.discount_entry_id;
 }
 
 function _addPaymentTermDays_(dateValue, days) {
@@ -1448,6 +1673,9 @@ function doPost(e) {
       case 'order_accounting_invoice_update':
         result = _handleUpdateAccountingInvoiceNumber(body, user);
         break;
+      case 'order_discount_approval':
+        result = _handleOrderDiscountApproval_(body, user);
+        break;
       case 'order_create':
       case 'createOrder':
       case 'create_order':
@@ -1624,6 +1852,9 @@ function doPost(e) {
       case 'reports':
       case 'getReports':
         result = _handleReports(body, user);
+        break;
+      case 'discounts_report':
+        result = _handleSalesDiscountsReport_(body, user);
         break;
       case 'dashboard_stats':
       case 'getDashboardStats':
@@ -4686,22 +4917,16 @@ function _handleGetOrders(body, user) {
   _all('Customers').forEach(customer => {
     customersById[String(customer.customer_id)] = customer;
   });
+  const orderItems = _all('Order_Items');
   orders = orders.map(o => {
     const customer = customersById[String(o.customer_id)];
-    const subtotal = Number(o.subtotal);
-    const discount = Number(o.discount || 0);
-    const storedTotal = Number(o.total);
-    const netTotal = o.subtotal !== '' && o.subtotal != null &&
-        Number.isFinite(subtotal) && Number.isFinite(discount)
-      ? _roundOrderAmount_(subtotal - discount)
-      : (o.total !== '' && o.total != null && Number.isFinite(storedTotal)
-          ? storedTotal
-          : null);
+    const netTotal = _orderNetTotalInCurrency_(o, orderItems);
     return {
       ...(userRole === 'admin' || userRole === 'manager' || userRole === 'accountant'
           ? o
           : _withoutInternalOrderFields(_withoutFinancialFields(o, userRole))),
       total_amount: netTotal,
+      currency_decimals: _orderCurrencyDecimals_(o.currency || 'USD'),
       // إضافة id كمرادف لـ order_id للتوافق مع Flutter
       id: o.order_id || '',
       order_number: o.order_number || o.order_id || '',
@@ -5007,12 +5232,10 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
         previousOrdersTotal += orderValue;
       }
     });
-    const savedCurrentTotal = Number(order.total);
-    if (order.total !== '' && order.total != null && Number.isFinite(savedCurrentTotal)) {
-      currentOrderTotal = savedCurrentTotal;
-    } else {
-      currentOrderTotal = _roundOrderAmount_(currentOrderTotal - Number(order.discount || 0));
-    }
+    const canonicalCurrentTotal = _orderNetTotalInCurrency_(order, allOrderItems);
+    currentOrderTotal = canonicalCurrentTotal === null
+      ? _roundOrderAmount_(currentOrderTotal - Number(order.discount || 0))
+      : canonicalCurrentTotal;
     const currentCurrency = String(order.currency || 'USD').toUpperCase();
     const currentRate = Number(order.exchange_rate || order.rate_syp_per_usd || 0);
     if (currentCurrency === 'SYP') {
@@ -5055,6 +5278,7 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     status: order.status || '',
     normalized_status: _getStatusTextAr(order.status),
     currency: order.currency || 'USD',
+    currency_decimals: _orderCurrencyDecimals_(order.currency || 'USD'),
     note: order.note || '',
     accountant_notes: ['admin', 'manager', 'accountant', 'customer', 'warehouse']
       .includes(userRole) ? order.accountant_notes || '' : '',
@@ -5092,6 +5316,9 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
       orderResponse.discount_type = order.discount_type || '';
       orderResponse.discount_input = order.discount_input || '';
       orderResponse.discount_reason = order.discount_reason || '';
+      orderResponse.discount_status = order.discount_status || '';
+      orderResponse.discount_approved_by = order.discount_approved_by || '';
+      orderResponse.discount_approved_at = order.discount_approved_at || '';
     }
   } else {
     delete orderResponse.accounting_invoice_no;
@@ -5564,7 +5791,7 @@ function _handleCreateOrder(body, user) {
   }
 }
 
-function _prepareOrderFinancialPostingAtShipment_(order, user, reason) {
+function _prepareOrderFinancialPosting_(order, user, reason, postingStage) {
   _requireColumns_('Orders', [
     'financial_posting_status', 'financial_posting_id',
     'financial_posted_at', 'due_date', 'payment_term_days',
@@ -5600,6 +5827,46 @@ function _prepareOrderFinancialPostingAtShipment_(order, user, reason) {
     payment_term_days: paymentTermDays,
     due_date: _addPaymentTermDays_(financialPostedAt, paymentTermDays),
   };
+  if (Number(order.discount || 0) > 0) {
+    _requireColumns_('Sales_Discounts', H.Sales_Discounts);
+    const discountStatus = String(order.discount_status || '').toLowerCase();
+    if (discountStatus === 'rejected') {
+      throw _apiError(
+        'DISCOUNT_REJECTED',
+        'الحسم مرفوض؛ أعد تسعير الطلب قبل اعتماده',
+        false
+      );
+    }
+    const managerApprovalRequired = _orderDiscountManagerApprovalRequired_(
+      Number(order.discount || 0),
+      Number(order.subtotal || 0),
+      String(order.currency || 'USD').toUpperCase()
+    );
+    const priorApprover = _all('Users').find(row =>
+      String(row.user_id) === String(order.discount_approved_by || '') &&
+      ['admin', 'manager'].includes(_normalizeRole(row.role))
+    );
+    const managerApproved = discountStatus === 'approved' && !!priorApprover;
+    const role = _normalizeRole(user && user.role);
+    const managerCanApproveNow = ['admin', 'manager'].includes(role);
+    if ((discountStatus === 'pending_approval' &&
+          !managerApproved && !managerCanApproveNow) ||
+        (managerApprovalRequired &&
+          !managerCanApproveNow && !managerApproved)) {
+      throw _apiError(
+        'DISCOUNT_MANAGER_APPROVAL_REQUIRED',
+        'يتجاوز الحسم حد المحاسب؛ يجب أن يعتمد المدير الحسم والفاتورة',
+        false
+      );
+    }
+    updates.discount_status = 'approved';
+    updates.discount_approved_by = managerApproved
+      ? String(order.discount_approved_by)
+      : String(user.user_id || '');
+    updates.discount_approved_at = managerApproved
+      ? String(order.discount_approved_at || financialPostedAt)
+      : financialPostedAt;
+  }
   if (creditOverride) {
     updates.credit_override_reason = creditOverride.credit_override_reason;
     updates.credit_override_by = creditOverride.credit_override_by;
@@ -5614,7 +5881,29 @@ function _prepareOrderFinancialPostingAtShipment_(order, user, reason) {
       posted_at: financialPostedAt,
       override_reason: creditOverride
         ? creditOverride.credit_override_reason : '',
+      posting_stage: postingStage || 'shipment',
+      discount: Number(order.discount || 0),
     },
+    discountEntry: Number(order.discount || 0) > 0
+      ? _buildSalesDiscountEntry_({
+          sourceType: 'order',
+          sourceId: String(order.order_id),
+          invoiceId: financialPostingId,
+          customerId: String(order.customer_id || ''),
+          customerName: String(order.customer_name || ''),
+          type: String(order.discount_type || 'amount'),
+          input: String(order.discount_input || order.discount || ''),
+          amount: Number(order.discount || 0),
+          currency: String(order.currency || 'USD').toUpperCase(),
+          subtotal: Number(order.subtotal || 0),
+          netTotal: _orderNetTotalInCurrency_(order, _all('Order_Items')),
+          reason: String(order.discount_reason || ''),
+          userId: String(user.user_id || ''),
+          createdAt: financialPostedAt,
+          exchangeRate: order.exchange_rate || order.rate_syp_per_usd || '',
+          exchangeReference: order.exchange_rate_reference || '',
+        })
+      : null,
   };
 }
 
@@ -5692,17 +5981,24 @@ function _handleUpdateOrderStatus(body, user) {
       'updated_at': _now()
     };
 
-    // اعتماد الطلب يحجز المخزون؛ الترحيل المالي النهائي يتم عند الشحن.
+    let preparedFinancialPosting = null;
+    // اعتماد الطلب يثبت ذمة الزبون بصافي الفاتورة، إلى جانب حجز المخزون.
     if (newStatus === 'approved') {
       if (order.status === 'approved' || order.posting_id) {
         return { success: true, message: 'الطلب معتمد مخزنيًا مسبقًا', already_posted: true };
       }
       _requireColumns_('Orders', [
-        'financial_posting_status', 'reservation_status'
+        'financial_posting_status', 'financial_posting_id',
+        'financial_posted_at', 'due_date', 'payment_term_days',
+        'discount_status', 'discount_approved_by', 'discount_approved_at',
+        'reservation_status'
       ]);
       updates.posting_id = generateId('PST', 1, true);
+      preparedFinancialPosting = _prepareOrderFinancialPosting_(
+        order, user, creditOverrideReason, 'approval'
+      );
+      Object.assign(updates, preparedFinancialPosting.updates);
       _executeFinalPosting(order, user, updates.posting_id);
-      updates.financial_posting_status = 'pending';
       updates.reservation_status = 'consumed';
     }
 
@@ -5711,29 +6007,39 @@ function _handleUpdateOrderStatus(body, user) {
       updates['revision_no'] = (Number(order.revision_no || 0) + 1);
     }
 
-    let financialPostingAudit = null;
+    let financialPostingAudit = preparedFinancialPosting
+      ? preparedFinancialPosting.audit : null;
+    let financialDiscountEntry = preparedFinancialPosting
+      ? preparedFinancialPosting.discountEntry : null;
     if (newStatus === 'shipping' &&
         String(order.financial_posting_status || '').toLowerCase() === 'pending') {
-      const posting = _prepareOrderFinancialPostingAtShipment_(
-        order, user, creditOverrideReason
+      const posting = _prepareOrderFinancialPosting_(
+        order, user, creditOverrideReason, 'shipment'
       );
       Object.assign(updates, posting.updates);
       financialPostingAudit = posting.audit;
-    } else if (creditOverrideReason) {
+      financialDiscountEntry = posting.discountEntry;
+    } else if (creditOverrideReason && newStatus !== 'approved') {
       throw _apiError(
         'INVALID_CREDIT_OVERRIDE',
-        'يمكن تسجيل تجاوز حد الائتمان عند ترحيل الفاتورة للشحن فقط',
+        'لا يمكن تسجيل تجاوز حد الائتمان في هذا الإجراء',
         false
       );
     }
 
     _updateByField('Orders', 'order_id', orderId, updates);
 
+    if (financialDiscountEntry) {
+      _appendSalesDiscountEntry_(financialDiscountEntry);
+    }
+
     if (financialPostingAudit) {
       _add('Audit_Log', {
         log_id: generateId('AUD', 1, true),
         user_id: user.user_id,
-        action: 'POST_ORDER_FINANCIAL_AT_SHIPMENT',
+        action: financialPostingAudit.posting_stage === 'approval'
+          ? 'POST_ORDER_FINANCIAL_AT_APPROVAL'
+          : 'POST_ORDER_FINANCIAL_AT_SHIPMENT',
         entity: 'Orders',
         entity_id: orderId,
         details: JSON.stringify(financialPostingAudit),
@@ -6653,6 +6959,21 @@ function _roundOrderAmount_(amount) {
   return Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
 }
 
+function _roundOrderCurrencyAmount_(amount, currency) {
+  const factor = Math.pow(10, _orderCurrencyDecimals_(currency));
+  return Math.round((Number(amount) + Number.EPSILON) * factor) / factor;
+}
+
+function _orderCurrencyDecimals_(currency) {
+  const code = String(currency || 'USD').toUpperCase();
+  try {
+    return _salesCurrencyDecimals_(code);
+  } catch (error) {
+    if (!error || error.code !== 'SALES_CURRENCY_NOT_CONFIGURED') throw error;
+    return 2;
+  }
+}
+
 function _customerPriceSuggestion_(
     rows, customerId, product, selectedUnit, currency, excludeSourceId) {
   const selectedFactor = _productFactorForUnit_(product, selectedUnit);
@@ -6766,10 +7087,11 @@ function _saveCustomerPriceSuggestions_(records) {
   });
 }
 
-function _parseOrderDiscount_(input, subtotal) {
+function _parseOrderDiscount_(input, subtotal, currency) {
+  const round = amount => _roundOrderCurrencyAmount_(amount, currency);
   const raw = String(input == null ? '' : input).trim();
   if (!raw) {
-    return { type: 'none', input: '', amount: 0, netTotal: _roundOrderAmount_(subtotal) };
+    return { type: 'none', input: '', amount: 0, netTotal: round(subtotal) };
   }
   const digits = {
     '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
@@ -6778,7 +7100,10 @@ function _parseOrderDiscount_(input, subtotal) {
     '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9'
   };
   let normalized = raw.replace(/[٠-٩۰-۹]/g, digit => digits[digit]);
-  normalized = normalized.replace(/٫/g, '.');
+  const arabicGrouped = /^\d{1,3}(?:٬\d{3})+(?:٫\d{1,2})?$/.test(normalized);
+  normalized = arabicGrouped
+    ? normalized.replace(/٬/g, '').replace(/٫/g, '.')
+    : normalized.replace(/٫/g, '.').replace(/٬/g, ',');
   if (/\d\s+\d/.test(normalized)) {
     throw _apiError('INVALID_DISCOUNT', 'المسافات داخل الرقم تجعل قيمة الحسم غامضة', false);
   }
@@ -6791,11 +7116,21 @@ function _parseOrderDiscount_(input, subtotal) {
     }
     normalized = normalized.slice(0, -1);
   }
-  if (!/^\d+(?:[.,]\d{1,2})?$/.test(normalized) ||
-      (normalized.includes('.') && normalized.includes(','))) {
+  if (normalized.includes(',') && normalized.includes('.')) {
+    if (!/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(normalized)) {
+      throw _apiError('INVALID_DISCOUNT', 'صيغة الحسم غير واضحة', false);
+    }
+    normalized = normalized.replace(/,/g, '');
+  } else if (normalized.includes(',')) {
+    if (!/^\d+,\d{1,2}$/.test(normalized)) {
+      throw _apiError('INVALID_DISCOUNT', 'الفاصلة ملتبسة؛ استخدم فاصلة عشرية واضحة', false);
+    }
+    normalized = normalized.replace(',', '.');
+  }
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) {
     throw _apiError('INVALID_DISCOUNT', 'أدخل مبلغاً أو نسبة صحيحة؛ لا تستخدم فواصل آلاف أو قيمة سالبة', false);
   }
-  const numeric = Number(normalized.replace(',', '.'));
+  const numeric = Number(normalized);
   if (!Number.isFinite(numeric) || numeric < 0) {
     throw _apiError('INVALID_DISCOUNT', 'قيمة الحسم يجب أن تكون رقماً غير سالب', false);
   }
@@ -6804,10 +7139,10 @@ function _parseOrderDiscount_(input, subtotal) {
     if (numeric > 100) {
       throw _apiError('INVALID_DISCOUNT', 'نسبة الحسم يجب ألا تتجاوز 100%', false);
     }
-    amount = _roundOrderAmount_(subtotal * numeric / 100);
+    amount = round(subtotal * numeric / 100);
   } else {
-    amount = _roundOrderAmount_(numeric);
-    if (amount > _roundOrderAmount_(subtotal)) {
+    amount = round(numeric);
+    if (amount > round(subtotal)) {
       throw _apiError('INVALID_DISCOUNT', 'مبلغ الحسم لا يجوز أن يتجاوز إجمالي الفاتورة', false);
     }
   }
@@ -6815,7 +7150,7 @@ function _parseOrderDiscount_(input, subtotal) {
     type: type,
     input: raw.replace(/\s+/g, ' ').trim(),
     amount: amount,
-    netTotal: _roundOrderAmount_(subtotal - amount)
+    netTotal: round(subtotal - amount)
   };
 }
 
@@ -6911,10 +7246,18 @@ function _handleUpdateOrderPricing(body, user) {
       }
     }
     if (!currentOrderData) throw new Error('الطلب غير موجود');
+    if (String(currentOrderData.financial_posting_status || '').toLowerCase() === 'posted') {
+      throw _apiError(
+        'ORDER_FINANCIALLY_POSTED',
+        'لا يمكن تعديل فاتورة مرحلة؛ يلزم إجراء تصحيح مالي موثق',
+        false
+      );
+    }
     _requireColumns_('Customer_Product_Prices', H.Customer_Product_Prices);
     _requireColumns_('Orders', [
       'order_id', 'subtotal', 'total', 'discount', 'discount_type',
       'discount_input', 'discount_reason', 'updated_at',
+      'discount_status', 'discount_approved_by', 'discount_approved_at',
       'reservation_status', 'reserved_at', 'reservation_expires_at',
       'reservation_released_at', 'reservation_released_by',
       'reservation_release_reason'
@@ -7037,6 +7380,7 @@ function _handleUpdateOrderPricing(body, user) {
       }
     }
 
+    const orderCurrency = String(currentOrderData.currency || 'USD').toUpperCase();
     let calculatedSubtotal = 0;
     const submittedCodesForTotals = new Set();
     itemsUpdates.forEach(item => {
@@ -7057,9 +7401,9 @@ function _handleUpdateOrderPricing(body, user) {
           !Number.isFinite(price) || price < 0) {
         throw _apiError('INVALID_PRICING_ITEM', 'الكمية والسعر يجب أن يكونا رقمين غير سالبين', false);
       }
-      calculatedSubtotal += _roundOrderAmount_(quantity * price);
+      calculatedSubtotal += _roundOrderCurrencyAmount_(quantity * price, orderCurrency);
     });
-    calculatedSubtotal = _roundOrderAmount_(calculatedSubtotal);
+    calculatedSubtotal = _roundOrderCurrencyAmount_(calculatedSubtotal, orderCurrency);
 
     const hasDiscountInput = Object.prototype.hasOwnProperty.call(body, 'discount_input');
     const previousType = String(currentOrderData.discount_type || (previousDiscount > 0 ? 'amount' : 'none'));
@@ -7067,22 +7411,22 @@ function _handleUpdateOrderPricing(body, user) {
     const previousInput = storedPreviousInput || (previousDiscount > 0 ? String(previousDiscount) : '');
     let parsedDiscount;
     if (hasDiscountInput) {
-      parsedDiscount = _parseOrderDiscount_(body.discount_input, calculatedSubtotal);
+      parsedDiscount = _parseOrderDiscount_(body.discount_input, calculatedSubtotal, orderCurrency);
     } else if (previousType === 'percent' && previousInput) {
-      parsedDiscount = _parseOrderDiscount_(previousInput, calculatedSubtotal);
+      parsedDiscount = _parseOrderDiscount_(previousInput, calculatedSubtotal, orderCurrency);
     } else {
       parsedDiscount = {
         type: previousDiscount > 0 ? 'amount' : 'none',
         input: previousInput,
-        amount: _roundOrderAmount_(previousDiscount),
-        netTotal: _roundOrderAmount_(calculatedSubtotal - previousDiscount)
+        amount: _roundOrderCurrencyAmount_(previousDiscount, orderCurrency),
+        netTotal: _roundOrderCurrencyAmount_(calculatedSubtotal - previousDiscount, orderCurrency)
       };
       if (parsedDiscount.amount > calculatedSubtotal) {
         throw _apiError('INVALID_DISCOUNT', 'مبلغ الحسم المحفوظ يتجاوز إجمالي الفاتورة', false);
       }
     }
     const discountChanged =
-      Math.abs(previousDiscount - parsedDiscount.amount) >= 0.005 ||
+      previousDiscount !== parsedDiscount.amount ||
       previousType !== parsedDiscount.type ||
       (storedPreviousInput !== '' && previousInput !== parsedDiscount.input);
     if (discountChanged && String(body.discount_reason || '').trim().length < 3) {
@@ -7113,7 +7457,9 @@ function _handleUpdateOrderPricing(body, user) {
         throw _apiError('INVALID_PRICING_ITEM', 'الكمية والسعر يجب أن يكونا رقمين غير سالبين', false);
       }
       const note = item.accountant_note || item.note || '';
-      const lineTotal = available ? _roundOrderAmount_(qty * price) : 0;
+      const lineTotal = available
+        ? _roundOrderCurrencyAmount_(qty * price, orderCurrency)
+        : 0;
       const unit = item.unit || '';
 
       // Additional tracking fields
@@ -7212,6 +7558,25 @@ function _handleUpdateOrderPricing(body, user) {
       'discount_type': parsedDiscount.type,
       'discount_input': parsedDiscount.input,
       'discount': parsedDiscount.amount,
+      'discount_status': discountChanged
+        ? (parsedDiscount.amount > 0 &&
+            _orderDiscountManagerApprovalRequired_(
+              parsedDiscount.amount,
+              calculatedSubtotal,
+              orderCurrency
+            ) &&
+            _normalizeRole(user && user.role) === 'accountant'
+              ? 'pending_approval'
+              : (parsedDiscount.amount > 0
+                  ? 'proposed'
+                  : (previousDiscount > 0 ? 'cancelled' : 'none')))
+        : (currentOrderData.discount_status ||
+            (String(currentOrderData.financial_posting_status || '').toLowerCase() === 'posted'
+              ? 'approved' : (parsedDiscount.amount > 0 ? 'proposed' : 'none'))),
+      'discount_approved_by': discountChanged
+        ? '' : (currentOrderData.discount_approved_by || ''),
+      'discount_approved_at': discountChanged
+        ? '' : (currentOrderData.discount_approved_at || ''),
       'discount_reason': discountChanged ? String(body.discount_reason || '').trim() : (currentOrderData.discount_reason || ''),
       'accountant_notes': body.notes || '',
       'priced_by': body.pricedBy || user.user_id,
@@ -7322,11 +7687,20 @@ function _handleEditOrder(body, user) {
     const orders = _all('Orders');
     const order = orders.find(item => String(item.order_id) === orderId);
     if (!order) throw _apiError('ORDER_NOT_FOUND', 'الطلب غير موجود', false);
+    if (!customerCanEdit &&
+        String(order.financial_posting_status || '').toLowerCase() === 'posted') {
+      throw _apiError(
+        'ORDER_FINANCIALLY_POSTED',
+        'لا يمكن تعديل فاتورة مرحلة؛ يلزم إجراء تصحيح مالي موثق',
+        false
+      );
+    }
     _requireOrderOwnership(user, order);
     _requireColumns_('Orders', [
       'reservation_status', 'reserved_at', 'reservation_expires_at',
       'reservation_released_at', 'reservation_released_by',
-      'reservation_release_reason'
+      'reservation_release_reason', 'discount_status',
+      'discount_approved_by', 'discount_approved_at'
     ]);
 
     const status = String(order.status || '').trim().toLowerCase();
@@ -7483,8 +7857,9 @@ function _handleEditOrder(body, user) {
         throw _apiError('INVALID_PRICE', 'سعر الصنف غير صالح: ' + code, false);
       }
       const approvedStage = ['priced', 'customer_confirmed', 'approved'].includes(status);
+      const orderCurrency = String(order.currency || 'USD').toUpperCase();
       const lineTotal = !customerCanEdit && approvedStage && lineStatus !== 'unavailable'
-        ? _roundOrderAmount_(quantity * price)
+        ? _roundOrderCurrencyAmount_(quantity * price, orderCurrency)
         : 0;
       return {
         itemId: itemId,
@@ -7688,23 +8063,50 @@ function _handleEditOrder(body, user) {
       orderUpdates.discount_type = 'none';
       orderUpdates.discount_input = '';
       orderUpdates.discount_reason = '';
+      orderUpdates.discount_status = Number(order.discount || 0) > 0
+        ? 'cancelled' : 'none';
+      orderUpdates.discount_approved_by = '';
+      orderUpdates.discount_approved_at = '';
       orderUpdates.accountant_notes = '';
       orderUpdates.priced_by = '';
       orderUpdates.priced_at = '';
     } else if (['priced', 'customer_confirmed', 'approved'].includes(status)) {
-      subtotal = _roundOrderAmount_(subtotal);
+      const orderCurrency = String(order.currency || 'USD').toUpperCase();
+      subtotal = _roundOrderCurrencyAmount_(subtotal, orderCurrency);
       const previousDiscount = Number(order.discount || 0);
       const discountType = String(order.discount_type || (previousDiscount > 0 ? 'amount' : 'none'));
       const discountInput = String(order.discount_input || (previousDiscount > 0 ? previousDiscount : ''));
       const recalculatedDiscount = discountType === 'percent' && discountInput
-        ? _parseOrderDiscount_(discountInput, subtotal)
-        : _parseOrderDiscount_(discountType === 'none' ? '' : (discountInput || previousDiscount), subtotal);
+        ? _parseOrderDiscount_(discountInput, subtotal, orderCurrency)
+        : _parseOrderDiscount_(discountType === 'none' ? '' : (discountInput || previousDiscount), subtotal, orderCurrency);
       orderUpdates.subtotal = subtotal;
       orderUpdates.total = recalculatedDiscount.netTotal;
       orderUpdates.discount = recalculatedDiscount.amount;
       orderUpdates.discount_type = recalculatedDiscount.type;
       orderUpdates.discount_input = recalculatedDiscount.input;
       orderUpdates.discount_reason = order.discount_reason || '';
+      const discountChanged =
+        previousDiscount !== recalculatedDiscount.amount ||
+        discountType !== recalculatedDiscount.type ||
+        discountInput !== recalculatedDiscount.input;
+      orderUpdates.discount_status = discountChanged
+        ? (recalculatedDiscount.amount > 0 &&
+            _orderDiscountManagerApprovalRequired_(
+              recalculatedDiscount.amount,
+              subtotal,
+              String(order.currency || 'USD').toUpperCase()
+            ) &&
+            _normalizeRole(user && user.role) === 'accountant'
+              ? 'pending_approval'
+              : (recalculatedDiscount.amount > 0
+                  ? 'proposed'
+                  : (previousDiscount > 0 ? 'cancelled' : 'none')))
+        : (order.discount_status || (recalculatedDiscount.amount > 0
+            ? 'proposed' : 'none'));
+      if (discountChanged) {
+        orderUpdates.discount_approved_by = '';
+        orderUpdates.discount_approved_at = '';
+      }
       if (Math.abs(previousDiscount - recalculatedDiscount.amount) >= 0.005) {
         _add('Audit_Log', {
           log_id: generateId('AUD', 1, true),
@@ -9991,10 +10393,12 @@ function _handleCreateSalesInvoiceV2(body, user) {
   }
   const usdDecimals = _salesCurrencyDecimals_('USD');
   const sypDecimals = _salesCurrencyDecimals_('SYP');
-  const discountInput = Number(body.discount || 0);
+  const discountInput = Object.prototype.hasOwnProperty.call(body, 'discount_input')
+    ? body.discount_input
+    : (body.discount == null ? 0 : body.discount);
+  const discountReason = String(body.discount_reason || '').trim();
   const items = body.items;
-  if (!Array.isArray(items) || items.length === 0 ||
-      !Number.isFinite(discountInput) || discountInput < 0) {
+  if (!Array.isArray(items) || items.length === 0) {
     throw _apiError('INVALID_SALES_INVOICE', 'بيانات الفاتورة أو الحسم غير صالحة', false);
   }
   const received = _normalizeSalesPaymentLines_(body.received_lines, {
@@ -10014,6 +10418,7 @@ function _handleCreateSalesInvoiceV2(body, user) {
   const boxSnapshots = {};
   const paymentIds = [];
   let invoiceAdded = false;
+  let discountEntryId = '';
   let auditAdded = false;
   let itemsAdded = false;
   let movementsAdded = false;
@@ -10118,9 +10523,14 @@ function _handleCreateSalesInvoiceV2(body, user) {
       });
     });
     subtotal = _roundSalesAmount_(subtotal, 'USD');
-    const discount = _roundSalesAmount_(discountInput, 'USD');
-    if (discount > subtotal) {
-      throw _apiError('INVALID_DISCOUNT', 'الحسم لا يجوز أن يتجاوز مجموع الفاتورة', false);
+    const calculatedDiscount = _parseOrderDiscount_(
+      discountInput,
+      subtotal,
+      'USD'
+    );
+    const discount = _roundSalesAmount_(calculatedDiscount.amount, 'USD');
+    if (discount > 0 && discountReason.length < 3) {
+      throw _apiError('DISCOUNT_REASON_REQUIRED', 'أدخل سبباً مختصراً للحسم', false);
     }
     const netTotal = _roundSalesAmount_(subtotal - discount, 'USD');
     const settlement = _completeSalesPaymentRates_(received, refunded, {
@@ -10199,6 +10609,9 @@ function _handleCreateSalesInvoiceV2(body, user) {
       currency: 'USD',
       subtotal: subtotal,
       discount: discount,
+      discount_type: calculatedDiscount.type,
+      discount_input: calculatedDiscount.input,
+      discount_reason: discountReason,
       net_total: netTotal,
       amount_received: settlement.total_received_usd,
       payment_currency: 'USD',
@@ -10254,6 +10667,25 @@ function _handleCreateSalesInvoiceV2(body, user) {
     });
     _add('Sales_Invoices', invoice);
     invoiceAdded = true;
+    if (discount > 0) {
+      const discountEntry = _buildSalesDiscountEntry_({
+        sourceType: 'sales_invoice',
+        sourceId: invoiceId,
+        invoiceId: invoiceId,
+        customerId: customerId,
+        customerName: String(customer.full_name || 'زبائن محل'),
+        type: calculatedDiscount.type,
+        input: calculatedDiscount.input,
+        amount: discount,
+        currency: 'USD',
+        subtotal: subtotal,
+        netTotal: netTotal,
+        reason: discountReason,
+        userId: creatorId,
+        createdAt: now,
+      });
+      discountEntryId = _appendSalesDiscountEntry_(discountEntry) || '';
+    }
     itemsAdded = true;
     preparedItems.forEach((item, index) => {
       _add('Sales_Invoice_Items', {
@@ -10394,6 +10826,13 @@ function _handleCreateSalesInvoiceV2(body, user) {
     if (invoiceAdded) {
       try { _deleteRowsByField_('Sales_Invoices', 'invoice_id', invoiceId); }
       catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+    }
+    if (discountEntryId) {
+      try {
+        _deleteRowsByField_('Sales_Discounts', 'discount_entry_id', discountEntryId);
+      } catch (rollbackError) {
+        rollbackErrors.push(String(rollbackError));
+      }
     }
     if (itemsAdded) {
       try { _deleteRowsByField_('Sales_Invoice_Items', 'invoice_id', invoiceId); }
@@ -12131,6 +12570,7 @@ function _handleApproveSalesReturn_(body, user) {
     var itemSnapshots = [];
     var auditId = generateId('AIA', 1, true);
     var headerUpdateAttempted = false;
+    var discountReversalEntryId = '';
     var previousHeader = JSON.parse(JSON.stringify(ret));
     try {
       settlementLines.forEach(function(line) {
@@ -12248,6 +12688,35 @@ function _handleApproveSalesReturn_(body, user) {
       if (!_updateByField('Sales_Returns', 'return_id', returnId, ret)) {
         throw new Error('تعذر تحديث حالة المرتجع');
       }
+      if (discountMinor > 0) {
+        var sourceDiscount = _all('Sales_Discounts').find(function(entry) {
+          return String(entry.source_id) === String(sourceId) &&
+            String(entry.entry_type || 'sale_discount') === 'sale_discount';
+        });
+        var reversal = _buildSalesDiscountEntry_({
+          sourceType: 'return',
+          sourceId: returnId,
+          invoiceId: invoiceId || sourceId,
+          customerId: ret.customer_id || '',
+          customerName: ret.customer_name || '',
+          type: sourceDiscount && sourceDiscount.discount_type || 'amount',
+          input: sourceDiscount && sourceDiscount.discount_input || '',
+          amount: discountMinor / scale,
+          currency: 'USD',
+          subtotal: currentGrossTotal / scale,
+          netTotal: netMinor / scale,
+          reason: ret.reason || 'عكس حسم متناسب مع المرتجع',
+          userId: user && (user.username || user.user_id) || '',
+          createdAt: now,
+        });
+        reversal.amount = -reversal.amount;
+        reversal.entry_type = 'return_discount_reversal';
+        reversal.reversal_of = sourceDiscount
+          ? sourceDiscount.discount_entry_id : String(sourceId);
+        _requireColumns_('Sales_Discounts', H.Sales_Discounts);
+        _add('Sales_Discounts', reversal);
+        discountReversalEntryId = reversal.discount_entry_id;
+      }
       _salesReturnAppendAudit_(user, sourceId, returnId, 'return_approved_and_settled',
         previousHeader, {
           return: ret,
@@ -12301,6 +12770,15 @@ function _handleApproveSalesReturn_(body, user) {
         try {
           if (!_updateByField('Sales_Returns', 'return_id', returnId, previousHeader)) {
             throw new Error('تعذر استعادة سجل المرتجع');
+          }
+          if (discountReversalEntryId) {
+            try {
+              _deleteRowsByField_(
+                'Sales_Discounts',
+                'discount_entry_id',
+                discountReversalEntryId
+              );
+            } catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
           }
         } catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
       }
@@ -13404,6 +13882,7 @@ function _handleUpdateShipmentStatus(body, user) {
 
       const orderUpdates = { updated_at: _now() };
       let postingAudit = null;
+      let postingDiscountEntry = null;
       if (newStatus === 'shipping') {
         const orderStatus = String(order.status || '').toLowerCase();
         if (orderStatus !== 'shipping') {
@@ -13411,11 +13890,12 @@ function _handleUpdateShipmentStatus(body, user) {
           orderUpdates.status = 'shipping';
         }
         if (String(order.financial_posting_status || '').toLowerCase() === 'pending') {
-          const posting = _prepareOrderFinancialPostingAtShipment_(
-            order, user, creditOverrideReason
+          const posting = _prepareOrderFinancialPosting_(
+            order, user, creditOverrideReason, 'shipment'
           );
           Object.assign(orderUpdates, posting.updates);
           postingAudit = posting.audit;
+          postingDiscountEntry = posting.discountEntry;
         } else if (creditOverrideReason) {
           throw _apiError(
             'INVALID_CREDIT_OVERRIDE',
@@ -13433,6 +13913,9 @@ function _handleUpdateShipmentStatus(body, user) {
 
       if (Object.keys(orderUpdates).length > 1) {
         _updateByField('Orders', 'order_id', order.order_id, orderUpdates);
+      }
+      if (postingDiscountEntry) {
+        _appendSalesDiscountEntry_(postingDiscountEntry);
       }
       if (postingAudit) {
         _add('Audit_Log', {
@@ -14477,6 +14960,97 @@ function installNotificationRemindersTrigger() {
 // ============================================================
 // 15. التقارير والإحصائيات (Reports & Dashboard)
 // ============================================================
+function _handleSalesDiscountsReport_(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant']);
+  const from = body.from_date
+    ? Date.parse(String(body.from_date).slice(0, 10) + 'T00:00:00Z')
+    : -Infinity;
+  const to = body.to_date
+    ? Date.parse(String(body.to_date).slice(0, 10) + 'T23:59:59.999Z')
+    : Infinity;
+  if (Number.isNaN(from) || Number.isNaN(to) || from > to) {
+    throw _apiError('INVALID_DATE_RANGE', 'نطاق التاريخ غير صالح', false);
+  }
+  const entries = _all('Sales_Discounts').filter(row => {
+    const time = Date.parse(row.created_at || '');
+    return Number.isFinite(Number(row.amount)) &&
+      Number.isFinite(time) && time >= from && time <= to &&
+      (!body.customer_id || String(row.customer_id) === String(body.customer_id)) &&
+      (!body.created_by || String(row.created_by) === String(body.created_by)) &&
+      (!body.currency || String(row.currency).toUpperCase() ===
+        String(body.currency).toUpperCase()) &&
+      (!body.reason || String(row.reason || '').includes(String(body.reason)));
+  }).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const allDiscountEntries = _all('Sales_Discounts');
+  const hasPostedEntry = (sourceType, sourceId) => allDiscountEntries.some(row =>
+    String(row.source_type) === sourceType &&
+    String(row.source_id) === String(sourceId) &&
+    String(row.entry_type || 'sale_discount') === 'sale_discount'
+  );
+  const legacyUnposted = [];
+  _all('Orders').forEach(order => {
+    const discount = Number(order.discount || 0);
+    if (discount > 0 && _isOrderFinanciallyPosted_(order) &&
+        !hasPostedEntry('order', order.order_id)) {
+      legacyUnposted.push({
+        source_type: 'order',
+        source_id: order.order_id,
+        customer_id: order.customer_id || '',
+        customer_name: order.customer_name || '',
+        amount: discount,
+        currency: String(order.currency || 'USD').toUpperCase(),
+        created_at: order.financial_posted_at || order.created_at || '',
+        warning: 'حسم تاريخي غير ممثل في دفتر الحسومات؛ لم يُنشأ قيد تلقائي',
+      });
+    }
+  });
+  _all('Sales_Invoices').forEach(invoice => {
+    const discount = Number(invoice.discount || 0);
+    if (discount > 0 && String(invoice.status).toLowerCase() === 'posted' &&
+        !hasPostedEntry('sales_invoice', invoice.invoice_id)) {
+      legacyUnposted.push({
+        source_type: 'sales_invoice',
+        source_id: invoice.invoice_id,
+        customer_id: invoice.customer_id || '',
+        customer_name: invoice.customer_name || '',
+        amount: discount,
+        currency: String(invoice.currency || 'USD').toUpperCase(),
+        created_at: invoice.invoice_date || invoice.created_at || '',
+        warning: 'حسم تاريخي غير ممثل في دفتر الحسومات؛ لم يُنشأ قيد تلقائي',
+      });
+    }
+  });
+  const filteredLegacyUnposted = legacyUnposted.filter(row => {
+    const time = Date.parse(row.created_at || '');
+    return Number.isFinite(time) && time >= from && time <= to &&
+      (!body.customer_id || String(row.customer_id) === String(body.customer_id)) &&
+      (!body.currency || row.currency === String(body.currency).toUpperCase());
+  });
+  const totals = {};
+  const group = (key, value) => {
+    const id = String(key || 'غير محدد');
+    totals[id] = Number(((totals[id] || 0) + value).toFixed(4));
+  };
+  entries.forEach(entry => {
+    const amount = Number(entry.amount || 0);
+    const currency = String(entry.currency || '').toUpperCase();
+    group('currency:' + currency, amount);
+    group('customer:' + (entry.customer_name || entry.customer_id), amount);
+    group('user:' + (entry.created_by || 'غير محدد'), amount);
+    group('reason:' + (entry.reason || 'غير محدد'), amount);
+  });
+  return {
+    account_code: 'SALES-DISCOUNT',
+    account_name: 'حسومات المبيعات',
+    entries: entries,
+    totals: totals,
+    count: entries.length,
+    legacy_unposted: filteredLegacyUnposted,
+    from_date: body.from_date || '',
+    to_date: body.to_date || '',
+  };
+}
+
 function _handleReports(body, user) {
   _needRole(user, ['admin', 'manager']);
   const orders = _all('Orders');
@@ -14639,17 +15213,42 @@ function _handleGetCustomerStatement(body, user) {
       date: o.financial_posted_at || o.created_at,
       type: 'طلب بضاعة',
       ref: o.order_id,
-      debit: total,
+      debit: (() => {
+        const discount = Number(o.discount || 0);
+        const gross = Number(o.subtotal);
+        if (Number.isFinite(gross) && o.subtotal !== '' && o.subtotal != null) {
+          const currency = String(o.currency || 'USD').toUpperCase();
+          const rate = Number(o.exchange_rate || o.rate_syp_per_usd || 0);
+          return currency === 'USD' ? _roundOrderAmount_(gross) :
+            _roundOrderAmount_(gross / rate);
+        }
+        return _roundOrderAmount_(total + (String(o.currency || 'USD').toUpperCase() === 'SYP'
+          ? Number(o.discount || 0) / Number(o.exchange_rate || o.rate_syp_per_usd)
+          : discount));
+      })(),
       credit: 0,
       due_date: o.due_date || '',
       due_status: _invoiceAging_(o.due_date, total).due_status,
-      note: [
-        o.note || '',
-        Number(o.discount || 0) > 0
-          ? 'حسم الفاتورة: ' + Number(o.discount) + ' ' + (o.currency || 'USD')
-          : ''
-      ].filter(Boolean).join(' | ')
+      note: o.note || '',
     });
+    const discount = Number(o.discount || 0);
+    if (discount > 0) {
+      const currency = String(o.currency || 'USD').toUpperCase();
+      const rate = Number(o.exchange_rate || o.rate_syp_per_usd || 0);
+      statement.push({
+        date: o.financial_posted_at || o.created_at,
+        type: 'حسم فاتورة',
+        ref: o.order_id,
+        debit: 0,
+        credit: currency === 'USD'
+          ? _roundOrderAmount_(discount)
+          : _roundOrderAmount_(discount / rate),
+        note: (o.discount_reason || '') +
+          ' · ' + (o.discount_type === 'percent' ? String(o.discount_input || '') + ' ' : '') +
+          String(o.discount || 0) + ' ' + currency,
+        invoice_id: o.order_id,
+      });
+    }
   });
 
   salesInvoices.forEach(invoice => {
@@ -14667,11 +15266,16 @@ function _handleGetCustomerStatement(body, user) {
       return;
     }
     if (String(invoice.status) === 'posted') {
+      const invoiceDiscount = Number(invoice.discount || 0);
+      const invoiceGross = invoice.subtotal !== '' && invoice.subtotal != null &&
+          Number.isFinite(Number(invoice.subtotal))
+        ? Number(invoice.subtotal)
+        : Number(invoice.net_total || 0) + invoiceDiscount;
       statement.push({
         date: invoice.invoice_date || invoice.created_at,
         type: 'فاتورة مبيع',
         ref: invoice.invoice_id,
-        debit: Number(invoice.net_total || 0),
+        debit: invoiceGross,
         credit: 0,
         due_date: invoice.due_date || '',
         due_status: _invoiceAging_(
@@ -14682,6 +15286,18 @@ function _handleGetCustomerStatement(body, user) {
           String(invoice.financial_status || 'تُحسب من الحركات'),
         invoice_id: invoice.invoice_id,
       });
+      if (invoiceDiscount > 0) {
+        statement.push({
+          date: invoice.invoice_date || invoice.created_at,
+          type: 'حسم فاتورة',
+          ref: invoice.invoice_id,
+          debit: 0,
+          credit: invoiceDiscount,
+          note: 'حسومات المبيعات · ' + invoiceDiscount + ' ' +
+            String(invoice.currency || 'USD'),
+          invoice_id: invoice.invoice_id,
+        });
+      }
     } else if (String(invoice.status) === 'voided') {
       statement.push({
         date: invoice.invoice_date || invoice.created_at,

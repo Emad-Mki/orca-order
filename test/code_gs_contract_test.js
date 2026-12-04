@@ -290,6 +290,262 @@ test('customer balance and statement deduct an order discount exactly once', () 
     ).finalBalance,
     85,
   );
+  const statement = backend._handleGetCustomerStatement(
+    { customer_id: customer.customer_id },
+    { role: 'manager' },
+  ).statement;
+  assert.equal(statement.find(row => row.type === 'طلب بضاعة').debit, 100);
+  assert.equal(statement.find(row => row.type === 'حسم فاتورة').credit, 15);
+});
+
+test('order approval posts net customer balance and a unique discount-ledger entry', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const order = {
+    order_id: 'discount-order',
+    customer_id: 'customer-1',
+    customer_name: 'Customer',
+    status: 'customer_confirmed',
+    currency: 'USD',
+    subtotal: 100,
+    discount: 10,
+    discount_type: 'percent',
+    discount_input: '10%',
+    discount_reason: 'خصم موسمي',
+    total: 100,
+    financial_posting_status: '',
+    reservation_status: 'reserved',
+  };
+  const customer = {
+    customer_id: 'customer-1',
+    full_name: 'Customer',
+    opening_usd: 0,
+    opening_syp: 0,
+    payment_term_days: 7,
+  };
+  const discountEntries = [];
+  const audit = [];
+  let nextId = 0;
+  backend.generateId = prefix => `${prefix}-test-${++nextId}`;
+  backend._all = name => {
+    if (name === 'Orders') return [order];
+    if (name === 'Customers') return [customer];
+    if (name === 'Order_Items' || name === 'Payments' ||
+        name === 'Sales_Returns' || name === 'Sales_Invoice_Allocations') return [];
+    if (name === 'Sales_Discounts') return discountEntries;
+    return [];
+  };
+  backend._requireColumns_ = () => {};
+  backend._requireOrderOwnership = () => {};
+  backend._creditLimitOverride_ = () => null;
+  backend._executeFinalPosting = () => {};
+  backend._updateByField = (table, field, value, updates) => {
+    assert.equal(table, 'Orders');
+    Object.assign(order, updates);
+    return true;
+  };
+  backend._add = (table, row) => {
+    if (table === 'Sales_Discounts') discountEntries.push(row);
+    if (table === 'Audit_Log') audit.push(row);
+  };
+  backend._dispatchStatusNotifications = () => {};
+
+  const response = backend._handleUpdateOrderStatus(
+    { order_id: order.order_id, status: 'approved' },
+    { user_id: 'manager-1', role: 'manager' },
+  );
+  assert.equal(response.status, 'approved');
+  assert.equal(order.financial_posting_status, 'posted');
+  assert.equal(order.discount_status, 'approved');
+  assert.equal(order.discount_approved_by, 'manager-1');
+  assert.equal(backend._customerAccountSnapshot_(customer).balance, 90);
+  assert.equal(discountEntries.length, 1);
+  assert.equal(discountEntries[0].amount, 10);
+  assert.equal(discountEntries[0].account_code, 'SALES-DISCOUNT');
+  assert.equal(discountEntries[0].source_id, order.order_id);
+  assert.equal(discountEntries[0].discount_type, 'percent');
+  assert.equal(
+    audit.some(row => row.action === 'POST_ORDER_FINANCIAL_AT_APPROVAL'),
+    true,
+  );
+});
+
+test('accountant discount limits require manager approval and reject malformed settings', () => {
+  const backend = loadBackend({ scriptProperties: {
+    ORDER_DISCOUNT_ACCOUNTANT_LIMITS: '{"USD":{"amount":20,"percent":5}}',
+  } });
+  assert.equal(
+    backend._orderDiscountManagerApprovalRequired_(5, 100, 'USD'),
+    false,
+  );
+  assert.equal(
+    backend._orderDiscountManagerApprovalRequired_(25, 100, 'USD'),
+    true,
+  );
+  assert.equal(
+    backend._orderDiscountManagerApprovalRequired_(5, 50, 'USD'),
+    true,
+  );
+  backend.PropertiesService.getScriptProperties()
+    .setProperty('ORDER_DISCOUNT_ACCOUNTANT_LIMITS', '{');
+  assert.throws(
+    () => backend._orderDiscountManagerApprovalRequired_(1, 100, 'USD'),
+    error => error.code === 'INVALID_DISCOUNT_LIMIT_CONFIGURATION',
+  );
+});
+
+test('manager explicitly approves an over-limit discount before accountant posting', () => {
+  const backend = loadBackend({ scriptProperties: {
+    ORDER_DISCOUNT_ACCOUNTANT_LIMITS: '{"USD":{"amount":20,"percent":10}}',
+  } });
+  const order = {
+    order_id: 'approval-order',
+    customer_id: 'customer-1',
+    customer_name: 'Customer',
+    status: 'customer_confirmed',
+    currency: 'USD',
+    subtotal: 100,
+    discount: 25,
+    discount_type: 'amount',
+    discount_input: '25',
+    discount_reason: 'حسم خاص',
+    discount_status: 'pending_approval',
+    financial_posting_status: '',
+    reservation_status: 'reserved',
+  };
+  const customer = {
+    customer_id: 'customer-1',
+    full_name: 'Customer',
+    payment_term_days: 0,
+  };
+  const users = [
+    { user_id: 'manager-1', role: 'manager' },
+    { user_id: 'accountant-1', role: 'accountant' },
+  ];
+  const audit = [];
+  backend.generateId = prefix => `${prefix}-approval-test`;
+  backend._all = name => {
+    if (name === 'Orders') return [order];
+    if (name === 'Customers') return [customer];
+    if (name === 'Users') return users;
+    if (name === 'Order_Items' || name === 'Sales_Discounts') return [];
+    return [];
+  };
+  backend._requireColumns_ = () => {};
+  backend._creditLimitOverride_ = () => null;
+  backend._updateByField = (table, field, value, updates) => {
+    Object.assign(order, updates);
+    return true;
+  };
+  backend._add = (table, row) => {
+    if (table === 'Audit_Log') audit.push(row);
+  };
+
+  assert.throws(
+    () => backend._prepareOrderFinancialPosting_(
+      order,
+      { user_id: 'accountant-1', role: 'accountant' },
+      '',
+      'approval',
+    ),
+    error => error.code === 'DISCOUNT_MANAGER_APPROVAL_REQUIRED',
+  );
+  const decision = backend._handleOrderDiscountApproval_(
+    {
+      order_id: order.order_id,
+      decision: 'approve',
+      reason: 'موافقة المدير',
+    },
+    { user_id: 'manager-1', role: 'manager' },
+  );
+  assert.equal(decision.discount_status, 'approved');
+  assert.equal(order.discount_approved_by, 'manager-1');
+  assert.equal(
+    audit.some(row => row.action === 'ORDER_DISCOUNT_APPROVED'),
+    true,
+  );
+  const posting = backend._prepareOrderFinancialPosting_(
+    order,
+    { user_id: 'accountant-1', role: 'accountant' },
+    '',
+    'approval',
+  );
+  assert.equal(posting.updates.financial_posting_status, 'posted');
+  assert.equal(posting.updates.discount_approved_by, 'manager-1');
+  assert.equal(posting.discountEntry.amount, 25);
+});
+
+test('discount report reconciles signed return reversals and flags unposted legacy discounts', () => {
+  const backend = loadBackend({ role: 'manager' });
+  backend._all = name => {
+    if (name === 'Sales_Discounts') {
+      return [
+        {
+          source_type: 'order',
+          source_id: 'order-1',
+          entry_type: 'sale_discount',
+          amount: 10,
+          currency: 'USD',
+          created_at: '2026-12-01T10:00:00Z',
+          customer_id: 'customer-1',
+          customer_name: 'Customer',
+          created_by: 'accountant-1',
+          reason: 'Seasonal',
+        },
+        {
+          source_type: 'return',
+          source_id: 'return-1',
+          entry_type: 'return_discount_reversal',
+          amount: -2,
+          currency: 'USD',
+          created_at: '2026-12-02T10:00:00Z',
+          customer_id: 'customer-1',
+          customer_name: 'Customer',
+          created_by: 'manager-1',
+          reason: 'Partial return',
+        },
+      ];
+    }
+    if (name === 'Orders') {
+      return [{
+        order_id: 'legacy-order',
+        customer_id: 'customer-1',
+        customer_name: 'Customer',
+        status: 'approved',
+        financial_posting_status: 'posted',
+        discount: 5,
+        currency: 'USD',
+        created_at: '2026-12-03T10:00:00Z',
+      }];
+    }
+    if (name === 'Sales_Invoices') return [];
+    return [];
+  };
+  const report = backend._handleSalesDiscountsReport_(
+    { from_date: '2026-12-01', to_date: '2026-12-31' },
+    { role: 'manager' },
+  );
+  assert.equal(report.entries.length, 2);
+  assert.equal(report.totals['currency:USD'], 8);
+  assert.equal(report.legacy_unposted.length, 1);
+  assert.equal(report.legacy_unposted[0].source_id, 'legacy-order');
+  assert.match(report.legacy_unposted[0].warning, /لم يُنشأ قيد تلقائي/);
+});
+
+test('order discounts reject ambiguous amounts but accept localized valid input', () => {
+  const backend = loadBackend();
+  assert.equal(backend._parseOrderDiscount_('١٬٢٣٤٫٥٠', 2000, 'USD').amount, 1234.5);
+  assert.equal(backend._parseOrderDiscount_('10%', 100, 'USD').netTotal, 90);
+  for (const input of ['-1', '1,000', '1.000,00', '101%', '10%%']) {
+    assert.throws(
+      () => backend._parseOrderDiscount_(input, 100, 'USD'),
+      error => error.code === 'INVALID_DISCOUNT',
+      input,
+    );
+  }
+  assert.throws(
+    () => backend._parseOrderDiscount_('100.01', 100, 'USD'),
+    error => error.code === 'INVALID_DISCOUNT',
+  );
 });
 
 test('invoice collection list returns posted invoices with outstanding USD balance', () => {
@@ -2173,6 +2429,7 @@ test('sales invoice create is role-checked, globally numbered and idempotent', (
     Sales_Invoice_Items: [],
     Sales_Invoice_Audit: [],
     Sales_Invoice_Allocations: [],
+    Sales_Discounts: [],
     Inventory_Movements: [],
     Payments: [],
   };
@@ -2219,6 +2476,7 @@ test('sales invoice create is role-checked, globally numbered and idempotent', (
     customer_id: 'customer-1',
     items: [{ code: 'P-1', unit: 'box', quantity: 1, unit_price: 20 }],
     discount: 1,
+    discount_reason: 'حسم تجاري',
     received_lines: receivedLines,
     refunded_lines: [{ method: 'cash_usd', amount: 1 }],
   };
@@ -2236,6 +2494,8 @@ test('sales invoice create is role-checked, globally numbered and idempotent', (
   assert.equal(salespersonInvoice.net_paid_usd, 19);
   assert.equal(tables.Payments.length, 5);
   assert.equal(tables.Products[0].quantity, 49);
+  assert.equal(tables.Sales_Discounts[0].amount, 1);
+  assert.equal(tables.Sales_Discounts[0].account_code, 'SALES-DISCOUNT');
   assert.equal(tables.Sales_Invoice_Items[0].unit, 'box');
   assert.equal(tables.Customer_Product_Prices.length, 1);
   assert.equal(tables.Customer_Product_Prices[0].unit_factor, 2);

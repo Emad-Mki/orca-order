@@ -27,6 +27,14 @@ void main() {
       calculateOrderDiscount(input: '1,234.50', subtotal: 2000).amount,
       1234.5,
     );
+    expect(
+      calculateOrderDiscount(input: '١٬٢٣٤٫٥٠', subtotal: 2000).amount,
+      1234.5,
+    );
+    expect(
+      () => calculateOrderDiscount(input: '1,000', subtotal: 2000),
+      throwsFormatException,
+    );
   });
 
   test('applies both discount forms to the sum of multiple invoice lines', () {

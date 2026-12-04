@@ -174,7 +174,12 @@ class SalesInvoicePdf {
       'invoice_statement': (invoice['notes'] ?? '').toString(),
       'subtotal_label':
           isSalesReturn ? 'إجمالي المرتجع الكلي:' : 'مجموع الفاتورة الكلي:',
-      'discount_label': isSalesReturn ? 'الحسم الموزع:' : 'قيمة الحسم:',
+      'discount_label': isSalesReturn
+          ? 'الحسم الموزع:'
+          : invoice['discount_type'] == 'percent' &&
+                  (invoice['discount_input']?.toString().isNotEmpty ?? false)
+              ? 'قيمة الحسم (${invoice['discount_input']}):'
+              : 'قيمة الحسم:',
       'net_total_label': isSalesReturn ? 'صافي المرتجع:' : 'صافي الفاتورة:',
       'shipment_summary': _shipmentSummary(invoice),
       'currency': currency,

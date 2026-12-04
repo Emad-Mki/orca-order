@@ -226,6 +226,7 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
             _currentOrder!.discountInput ??
             (_currentOrder!.discount?.toString() ?? ''),
         subtotal: subtotal ?? _items.fold(0, (sum, item) => sum + item.total),
+        currencyDecimals: _currentOrder!.currencyDecimals ?? 2,
       );
       // تجهيز البيانات بالتنسيق الذي يتوقعه Backend
       final itemsData = _items
