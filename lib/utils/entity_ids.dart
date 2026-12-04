@@ -13,6 +13,7 @@ class EntityIdPrefixes {
   static const salesInvoiceItems = 'SII';
   static const allocations = 'ALC';
   static const receipts = 'RCP';
+  static const paymentVouchers = 'PVO';
   static const shipments = 'SHP';
   static const lowStockRequests = 'LSR';
   static const supportTickets = 'TKT';
@@ -36,6 +37,7 @@ class EntityIdPrefixes {
     salesInvoiceItems,
     allocations,
     receipts,
+    paymentVouchers,
     shipments,
     lowStockRequests,
     supportTickets,

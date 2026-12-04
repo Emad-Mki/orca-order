@@ -15,7 +15,7 @@ const H = {
   Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'discount_status', 'discount_approved_by', 'discount_approved_at', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id','financial_posting_status','financial_posting_id','financial_posted_at','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at','reservation_status','reserved_at','reservation_expires_at','reservation_released_at','reservation_released_by','reservation_release_reason','preorder_accepted'],
   Order_Items: ['item_id', 'order_id', 'order_number', 'code', 'name_snapshot', 'unit', 'unit_factor', 'base_price_snapshot', 'unit_price_snapshot', 'unit_1', 'unit_2', 'factor_2', 'unit_3', 'factor_3', 'quantity_requested', 'quantity_approved', 'quantity_prepared', 'display_price_snapshot', 'final_price', 'currency', 'status', 'customer_note', 'accountant_note', 'warehouse_note', 'warehouse_package_numbers', 'warehouse_package_type', 'warehouse_custom_package_type', 'total_price', 'offer_id', 'offer_revision', 'offer_old_price', 'offer_min_quantity', 'offer_starts_at', 'offer_ends_at'],
   Customer_Product_Prices: ['customer_id','product_code','unit','unit_factor','currency','unit_price','source_type','source_id','source_number','updated_at','updated_by'],
-  Payments: ['payment_id','customer_id','order_id','amount','currency','box_type','method','payment_date','note','created_by','created_at','action_type','payment_method','invoice_currency','invoice_equivalent','exchange_rate','reference','client_request_id','change_amount','change_currency','receipt_id','reversal_of','return_id','credit_source_invoice_id'],
+  Payments: ['payment_id','customer_id','order_id','amount','currency','box_type','method','payment_date','note','created_by','created_at','action_type','payment_method','invoice_currency','invoice_equivalent','exchange_rate','reference','client_request_id','change_amount','change_currency','receipt_id','reversal_of','return_id','credit_source_invoice_id','payment_voucher_id','payee'],
   Boxes_Balance: ['box_id','box_name','currency','balance','last_updated'],
   Sham_Cash_Balance: ['id','currency','balance','last_updated'],
   Inventory_Movements: ['movement_id','code','type','quantity','note','created_by','created_at', 'reference_id', 'posting_id', 'is_correction','return_item_id','client_request_id'],
@@ -51,6 +51,7 @@ const ID_PREFIXES = {
   SII: { sheet: 'Sales_Invoice_Items', field: 'item_id' },
   ALC: { sheet: 'Sales_Invoice_Allocations', field: 'allocation_id' },
   RCP: { sheet: 'Payments', field: 'receipt_id' },
+  PVO: { sheet: 'Payments', field: 'payment_voucher_id' },
   SHP: { sheet: 'Shipments', field: 'shipment_id' },
   LSR: { sheet: 'Low_Stock_Requests', field: 'request_id' },
   TKT: { sheet: 'Support_Tickets', field: 'ticket_id' },
@@ -136,8 +137,8 @@ function generateId(prefix, count, lockHeld) {
     let counterSheet = ss.getSheetByName('Counters');
     if (!counterSheet) {
       counterSheet = ss.insertSheet('Counters');
-      counterSheet.appendRow(H.Counters);
     } else if (counterSheet.getLastRow() === 0) {
+      counterSheet.appendRow(H.Counters);
       counterSheet.appendRow(H.Counters);
     }
 
@@ -1752,6 +1753,9 @@ function doPost(e) {
       case 'record_payment':
       case 'recordPayment':
         result = _handleRecordPayment(body, user);
+        break;
+      case 'payment_voucher_create':
+        result = _handleCreatePaymentVoucher(body, user);
         break;
       case 'payment_update':
       case 'updatePayment':
@@ -9046,6 +9050,200 @@ function _handleRecordPayment(body, user) {
   return { success: true, payment_id: paymentId };
 }
 
+function _handleCreatePaymentVoucher(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant']);
+  const requestId = String(body.client_request_id || '').trim();
+  const payee = String(body.payee || '').trim();
+  const reason = String(body.reason || '').trim();
+  if (requestId.length < 12 || requestId.length > 100 ||
+      payee.length < 2 || payee.length > 200 ||
+      reason.length < 3 || reason.length > 500) {
+    throw _apiError(
+      'INVALID_PAYMENT_VOUCHER',
+      'معرف العملية واسم المستفيد وسبب الدفع مطلوبة',
+      false
+    );
+  }
+  const lines = _normalizeSalesPaymentLines_(body.payment_lines, {
+    label: 'الدفع',
+  });
+  if (!lines.length || lines.length > 20) {
+    throw _apiError(
+      'INVALID_PAYMENT_LINES',
+      'أضف من سطر إلى 20 سطرًا في سند الدفع',
+      false
+    );
+  }
+  if (lines.some(line =>
+    line.currency === 'SYP' &&
+    (line.equivalent_usd === null || line.equivalent_usd <= 0)
+  )) {
+    throw _apiError(
+      'EXCHANGE_RATE_REQUIRED',
+      'أدخل المقابل بالدولار لكل سطر دفع بالليرة السورية',
+      false
+    );
+  }
+  const totalUsd = _roundSalesAmount_(
+    lines.reduce((sum, line) => sum + Number(line.equivalent_usd || 0), 0),
+    'USD'
+  );
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'جارٍ ترحيل عملية أخرى، حاول مجددًا', true);
+  }
+  const boxSnapshots = {};
+  const changedBoxes = [];
+  const paymentIds = [];
+  let auditAdded = false;
+  let voucherId = '';
+  try {
+    const existingLines = _all('Payments')
+      .filter(payment =>
+        String(payment.client_request_id || '').startsWith(requestId + ':')
+      )
+      .sort((a, b) =>
+        Number(String(a.client_request_id).slice(requestId.length + 1)) -
+        Number(String(b.client_request_id).slice(requestId.length + 1))
+      );
+    if (existingLines.length) {
+      const matchesRequest = existingLines.length === lines.length &&
+        existingLines.every((payment, index) => {
+          const line = lines[index];
+          return String(payment.action_type) === 'pay' &&
+            String(payment.payee || '') === payee &&
+            String(payment.note || '') === reason &&
+            String(payment.method || payment.payment_method || '') === line.method &&
+            String(payment.currency || '').toUpperCase() === line.currency &&
+            Math.abs(Number(payment.amount) - line.amount) < 0.000001 &&
+            Math.abs(Number(payment.invoice_equivalent) - line.equivalent_usd) < 0.005 &&
+            String(payment.reference || '') === line.reference;
+        });
+      if (!matchesRequest || !existingLines[0].payment_voucher_id) {
+        throw _apiError(
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'معرف العملية مستخدم لسند دفع مختلف',
+          false
+        );
+      }
+      return {
+        success: true,
+        payment_voucher_id: existingLines[0].payment_voucher_id,
+        payment_ids: existingLines.map(payment => payment.payment_id),
+        total_usd: totalUsd,
+        duplicate: true,
+      };
+    }
+
+    _requireColumns_('Payments', [
+      'payment_voucher_id', 'payee', 'invoice_equivalent',
+      'exchange_rate', 'client_request_id',
+    ]);
+    const amountsByBox = {};
+    lines.forEach(line => {
+      const key = line.box + ':' + line.currency;
+      if (!Object.prototype.hasOwnProperty.call(boxSnapshots, key)) {
+        boxSnapshots[key] = _cashBoxSnapshot_(line.box, line.currency);
+      }
+      amountsByBox[key] = (amountsByBox[key] || 0) + line.amount;
+    });
+    Object.keys(amountsByBox).forEach(key => {
+      const parts = key.split(':');
+      const balance = boxSnapshots[key]
+        ? Number(boxSnapshots[key].balance || 0) : 0;
+      if (!Number.isFinite(balance) || balance < amountsByBox[key]) {
+        throw _apiError(
+          'INSUFFICIENT_CASH_BOX_BALANCE',
+          'الرصيد غير كافٍ في الصندوق ' + parts[0] + ' بعملة ' + parts[1],
+          false
+        );
+      }
+    });
+
+    voucherId = generateId('PVO', 1, true);
+    const now = _now();
+    lines.forEach((line, index) => {
+      const key = line.box + ':' + line.currency;
+      changedBoxes.push(key);
+      const payment = _writeSalesPayment_(line, {
+        customer_id: '',
+        invoice_id: '',
+        receipt_id: '',
+        payment_voucher_id: voucherId,
+        payee: payee,
+        payment_date: String(body.payment_date || now),
+        created_at: now,
+        user_id: user.user_id,
+        action_type: 'pay',
+        note: reason,
+        client_request_id: requestId + ':' + index,
+      });
+      paymentIds.push(payment.payment_id);
+    });
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: user.user_id,
+      action: 'CREATE_PAYMENT_VOUCHER',
+      entity: 'Payments',
+      entity_id: voucherId,
+      details: JSON.stringify({
+        payee: payee,
+        reason: reason,
+        total_usd: totalUsd,
+        payment_ids: paymentIds,
+        payment_lines: lines,
+        client_request_id: requestId,
+      }),
+      created_at: now,
+    });
+    auditAdded = true;
+    return {
+      success: true,
+      payment_voucher_id: voucherId,
+      payment_ids: paymentIds,
+      total_usd: totalUsd,
+    };
+  } catch (error) {
+    const rollbackErrors = [];
+    Array.from(new Set(changedBoxes)).reverse().forEach(key => {
+      const parts = key.split(':');
+      try {
+        _restoreBoxBalance_(parts[0], parts[1], boxSnapshots[key]);
+      } catch (rollbackError) {
+        rollbackErrors.push(String(rollbackError));
+      }
+    });
+    paymentIds.forEach(paymentId => {
+      try {
+        _deleteRowsByField_('Payments', 'payment_id', paymentId);
+      } catch (rollbackError) {
+        rollbackErrors.push(String(rollbackError));
+      }
+    });
+    if (auditAdded) {
+      try {
+        _deleteRowsByField_('Audit_Log', 'entity_id', voucherId);
+      } catch (rollbackError) {
+        rollbackErrors.push(String(rollbackError));
+      }
+    }
+    if (rollbackErrors.length) {
+      Logger.log(
+        'Payment voucher rollback failed for ' + voucherId + ': ' +
+          rollbackErrors.join('; ')
+      );
+      throw _apiError(
+        'PAYMENT_VOUCHER_ROLLBACK_FAILED',
+        'تعذر التراجع الكامل عن سند الدفع؛ رقم السند: ' + voucherId,
+        false
+      );
+    }
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function _handleUpdatePayment(body, user) {
   _needRole(user, ['admin', 'manager', 'accountant']);
   throw _apiError(
@@ -9134,6 +9332,8 @@ function _handleReversePayment(body, user) {
       customer_id: original.customer_id || '',
       order_id: original.order_id || '',
       receipt_id: original.receipt_id || '',
+      payment_voucher_id: original.payment_voucher_id || '',
+      payee: original.payee || '',
       amount: amount,
       currency: currency,
       box_type: original.box_type,
@@ -9980,15 +10180,17 @@ function _writeSalesPayment_(line, input) {
     method: line.method,
     payment_method: line.method,
     payment_date: input.payment_date,
-    note: line.note || input.note || '',
+    note: _sheetLiteralText_(line.note || input.note || ''),
     created_by: input.user_id,
     created_at: input.created_at,
     action_type: input.action_type,
     invoice_currency: 'USD',
     invoice_equivalent: line.equivalent_usd,
     exchange_rate: line.currency === 'SYP' ? line.exchange_rate : '',
-    reference: line.reference || '',
+    reference: _sheetLiteralText_(line.reference || ''),
     client_request_id: input.client_request_id,
+    payment_voucher_id: input.payment_voucher_id || '',
+    payee: _sheetLiteralText_(input.payee || ''),
   };
   _add('Payments', record);
   try {
@@ -13401,6 +13603,8 @@ function _handleCashBoxStatement(body, user) {
     customer_id: payment.customer_id || '',
     invoice_id: payment.order_id || '',
     receipt_id: payment.receipt_id || '',
+    payment_voucher_id: payment.payment_voucher_id || '',
+    payee: payment.payee || '',
     date: payment.payment_date || payment.created_at,
     action_type: payment.action_type || 'receive',
     method: payment.payment_method || payment.method || '',

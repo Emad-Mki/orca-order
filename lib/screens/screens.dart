@@ -19,6 +19,7 @@ export 'new_order_screen.dart';
 export 'customers_screen.dart';
 export 'customer_statement_screen.dart';
 export 'payments_screen.dart';
+export 'payment_voucher_screen.dart';
 export 'shipping_screen.dart';
 export 'inventory_screen.dart';
 export 'inventory_movements_screen.dart';

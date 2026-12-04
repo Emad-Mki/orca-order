@@ -4,6 +4,7 @@ import '../services/api_service.dart';
 import '../utils/permissions.dart';
 import 'cash_boxes_screen.dart';
 import 'customer_receipt_screen.dart';
+import 'payment_voucher_screen.dart';
 
 class PaymentsScreen extends StatefulWidget {
   final Map<String, dynamic>? session;
@@ -20,7 +21,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   String? _error;
   String _movementFilter = 'all';
 
-  bool get _canIssueReceipt {
+  bool get _canIssueVouchers {
     final role =
         PermissionHelper.fromString(widget.session?['role']?.toString() ?? '');
     return const {AppRole.admin, AppRole.manager, AppRole.accountant}
@@ -51,13 +52,14 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
         _loading = false;
       });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _error = error is ApiException
               ? error.message
               : error.toString().replaceFirst('Bad state: ', '');
           _loading = false;
         });
+      }
     }
   }
 
@@ -84,8 +86,22 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     final payments = _visiblePayments;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('سندات القبض والحركات'),
+        title: const Text('سندات القبض والدفع'),
         actions: [
+          if (_canIssueVouchers)
+            IconButton(
+              tooltip: 'سند دفع',
+              onPressed: () async {
+                final saved = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PaymentVoucherScreen(),
+                  ),
+                );
+                if (saved == true) _fetchPayments();
+              },
+              icon: const Icon(Icons.outbox_outlined),
+            ),
           IconButton(
               onPressed: _fetchPayments, icon: const Icon(Icons.refresh)),
           IconButton(
@@ -98,7 +114,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
           ),
         ],
       ),
-      floatingActionButton: _canIssueReceipt
+      floatingActionButton: _canIssueVouchers
           ? FloatingActionButton.extended(
               onPressed: () async {
                 final saved = await Navigator.push<bool>(
@@ -216,11 +232,13 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                             '${payment['amount']} $currency',
                                           ),
                                           subtitle: Text(
-                                            '${payment['customer_name'] ?? 'حركة صندوق'} · '
+                                            '${payment['payee'] ?? payment['customer_name'] ?? 'حركة صندوق'} · '
                                             '${payment['payment_date'] ?? payment['created_at'] ?? ''}\n'
                                             '${_methodName((payment['payment_method'] ?? payment['method'])?.toString())} · '
                                             'الصندوق ${payment['box_type'] ?? 'غير محدد'}\n'
                                             'المكافئ التاريخي: $equivalentText'
+                                            '${(payment['payment_voucher_id'] ?? '').toString().isEmpty ? '' : '\nسند الدفع: ${payment['payment_voucher_id']}'}'
+                                            '${isOut && (payment['note'] ?? '').toString().trim().isNotEmpty ? '\nالسبب: ${payment['note']}' : ''}'
                                             '${reference.isEmpty ? '' : '\nالمرجع: $reference'}',
                                           ),
                                           isThreeLine: true,

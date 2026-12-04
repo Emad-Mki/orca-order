@@ -295,15 +295,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _checkingCustomerBalance = true;
     try {
       final userId =
-          ApiService().currentUser?['user_id']?.toString().trim() ??
-              customerId;
+          ApiService().currentUser?['user_id']?.toString().trim() ?? customerId;
       final now = DateTime.now();
       final dateKey = '${now.year.toString().padLeft(4, '0')}-'
           '${now.month.toString().padLeft(2, '0')}-'
           '${now.day.toString().padLeft(2, '0')}';
       final preferences = await SharedPreferences.getInstance();
-      final reminderKey =
-          'orca_order_customer_balance_last_shown_$userId';
+      final reminderKey = 'orca_order_customer_balance_last_shown_$userId';
       if (preferences.getString(reminderKey) == dateKey) return;
 
       final response = await ApiService().post({
@@ -649,6 +647,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const NewOrdersListScreen())),
         _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
+        _buildMenuOption(Icons.payments, 'الدفعات وسندات الصرف',
+            () => _navigate(PaymentsScreen(session: widget.session))),
         _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
             () => _navigate(const SalesReturnsScreen())),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',

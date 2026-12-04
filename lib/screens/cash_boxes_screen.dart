@@ -192,6 +192,8 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                               ),
                               subtitle: Text(
                                 '${row['date'] ?? ''} · ${row['method'] ?? ''}\n'
+                                '${(row['payee'] ?? '').toString().isEmpty ? '' : 'المستفيد: ${row['payee']} · '}'
+                                '${(row['payment_voucher_id'] ?? '').toString().isEmpty ? '' : 'السند: ${row['payment_voucher_id']}\n'}'
                                 'مرجع: ${row['reference'] ?? '—'} · '
                                 '${row['note'] ?? ''}',
                               ),

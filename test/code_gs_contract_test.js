@@ -815,6 +815,116 @@ test('manager collection totals convert SYP receipts to USD equivalents', () => 
   );
 });
 
+test('payment voucher atomically records mixed-currency payments from multiple boxes', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  const properties = backend.PropertiesService.getScriptProperties();
+  properties.setProperty('SALES_USD_DECIMALS', '2');
+  properties.setProperty('SALES_SYP_DECIMALS', '0');
+  backend._add('Boxes_Balance', {
+    box_id: 'box_cash_box_usd',
+    box_name: 'cash_box',
+    currency: 'USD',
+    balance: 100,
+  });
+  backend._add('Boxes_Balance', {
+    box_id: 'box_sham_cash_syp',
+    box_name: 'sham_cash',
+    currency: 'SYP',
+    balance: 50000,
+  });
+  const request = {
+    client_request_id: 'payment-voucher-request-001',
+    payee: 'مورد البضاعة',
+    reason: 'شراء بضاعة',
+    payment_lines: [
+      { method: 'cash_usd', amount: 25, reference: 'cash-1' },
+      {
+        method: 'sham_cash_syp',
+        amount: 15000,
+        equivalent_usd: 10,
+        reference: 'sham-1',
+      },
+    ],
+  };
+  const user = { user_id: 'accountant-1', role: 'accountant' };
+  const result = backend._handleCreatePaymentVoucher(request, user);
+  assert.equal(result.success, true);
+  assert.match(result.payment_voucher_id, /^PVO-/);
+  assert.equal(result.total_usd, 35);
+  const payments = backend._all('Payments');
+  assert.equal(payments.length, 2);
+  assert.ok(payments.every(payment =>
+    payment.action_type === 'pay' &&
+    payment.payment_voucher_id === result.payment_voucher_id &&
+    payment.payee === 'مورد البضاعة' &&
+    payment.note === 'شراء بضاعة'
+  ));
+  assert.equal(payments[1].exchange_rate, 1500);
+  assert.equal(
+    backend._all('Boxes_Balance').find(box => box.box_id === 'box_cash_box_usd').balance,
+    75,
+  );
+  assert.equal(
+    backend._all('Boxes_Balance').find(box => box.box_id === 'box_sham_cash_syp').balance,
+    35000,
+  );
+  assert.equal(
+    backend._all('Audit_Log').filter(row =>
+      row.entity_id === result.payment_voucher_id &&
+      row.action === 'CREATE_PAYMENT_VOUCHER'
+    ).length,
+    1,
+  );
+  const cashStatement = backend._handleCashBoxStatement(
+    { box_name: 'cash_box', currency: 'USD' },
+    user,
+  );
+  assert.equal(cashStatement.movements[0].payee, 'مورد البضاعة');
+  assert.equal(
+    cashStatement.movements[0].payment_voucher_id,
+    result.payment_voucher_id,
+  );
+
+  const duplicate = backend._handleCreatePaymentVoucher(request, user);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.payment_voucher_id, result.payment_voucher_id);
+  assert.equal(backend._all('Payments').length, 2);
+});
+
+test('payment vouchers require a USD equivalent for Syrian-pound lines and sufficient box balance', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const properties = backend.PropertiesService.getScriptProperties();
+  properties.setProperty('SALES_USD_DECIMALS', '2');
+  properties.setProperty('SALES_SYP_DECIMALS', '0');
+  const user = { user_id: 'manager-1', role: 'manager' };
+  const base = {
+    client_request_id: 'payment-voucher-request-002',
+    payee: 'موظف',
+    reason: 'راتب',
+  };
+  assert.throws(
+    () => backend._handleCreatePaymentVoucher({
+      ...base,
+      payment_lines: [{ method: 'cash_syp', amount: 10000 }],
+    }, user),
+    error => error.code === 'EXCHANGE_RATE_REQUIRED',
+  );
+  backend._add('Boxes_Balance', {
+    box_id: 'box_cash_box_usd',
+    box_name: 'cash_box',
+    currency: 'USD',
+    balance: 5,
+  });
+  assert.throws(
+    () => backend._handleCreatePaymentVoucher({
+      ...base,
+      payment_lines: [{ method: 'cash_usd', amount: 10 }],
+    }, user),
+    error => error.code === 'INSUFFICIENT_CASH_BOX_BALANCE',
+  );
+  assert.equal(backend._all('Payments').length, 0);
+});
+
 test('invoice template actions enforce authentication and reader/writer roles', () => {
   for (const role of ['admin', 'manager', 'accountant', 'salesperson', 'customer', 'warehouse']) {
     const f = invoiceTemplateFixture(role);

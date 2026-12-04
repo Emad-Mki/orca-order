@@ -617,6 +617,11 @@ class SalesApiService {
   ) =>
       _apiService.post({'action': 'customer_receipt_create', ...receipt});
 
+  Future<Map<String, dynamic>> createPaymentVoucher(
+    Map<String, dynamic> voucher,
+  ) =>
+      _apiService.post({'action': 'payment_voucher_create', ...voucher});
+
   Future<Map<String, dynamic>> collectInvoicePayment(
     Map<String, dynamic> collection,
   ) =>

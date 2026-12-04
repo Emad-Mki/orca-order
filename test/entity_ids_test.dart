@@ -2,10 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orca_order/utils/entity_ids.dart';
 
 void main() {
-  test('official ID validator accepts the configured format and legacy IDs remain distinguishable', () {
+  test(
+      'official ID validator accepts the configured format and legacy IDs remain distinguishable',
+      () {
     expect(EntityIdPrefixes.isNewFormat('ITM-A2600000001'), isTrue);
     expect(EntityIdPrefixes.isNewFormat('USR-00001'), isFalse);
-    expect(EntityIdPrefixes.isNewFormat('PAY-A260000001', sequenceWidth: 7), isTrue);
+    expect(EntityIdPrefixes.isNewFormat('PAY-A260000001', sequenceWidth: 7),
+        isTrue);
+    expect(EntityIdPrefixes.isNewFormat('PVO-A2600000001'), isTrue);
     expect(EntityIdPrefixes.isNewFormat('BAD-A2600000001'), isFalse);
     expect(EntityIdPrefixes.all, contains(EntityIdPrefixes.supportTickets));
   });
