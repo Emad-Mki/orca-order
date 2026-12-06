@@ -253,6 +253,28 @@ function _all(name) {
     .map((row) => Object.fromEntries(headers.map((h, i) => [String(h).trim(), row[i]])));
 }
 
+// Read the displayed phone text so numeric Sheets cells retain their formatting.
+function _displayTextByIdForPrint_(sheetName, idColumn, valueColumn) {
+  const sheet = _ss().getSheetByName(sheetName);
+  if (!sheet) return {};
+  const rows = sheet.getDataRange().getDisplayValues();
+  if (!rows.length) return {};
+  const headers = rows[0].map(h => String(h).trim());
+  const id = headers.indexOf(idColumn);
+  const phone = headers.indexOf(valueColumn);
+  if (id < 0 || phone < 0) return {};
+  const result = {};
+  rows.slice(1).forEach(row => {
+    const key = String(row[id] || '').trim();
+    if (key) result[key] = String(row[phone] || '').trim();
+  });
+  return result;
+}
+
+function _customerPhonesForPrint_() {
+  return _displayTextByIdForPrint_('Customers', 'customer_id', 'phone');
+}
+
 /**
  * الحصول على رؤوس الأعمدة الفعلية من ورقة
  */
@@ -5279,6 +5301,8 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     order_number: order.order_number || order.order_no || orderId,
     customer_id: order.customer_id || '',
     customer_name: order.customer_name || (customer ? customer.full_name : '') || 'غير معروف',
+    customer_phone: customer ? (_customerPhonesForPrint_()[String(order.customer_id)] ||
+      (typeof customer.phone === 'string' ? customer.phone : '')) : '',
     status: order.status || '',
     normalized_status: _getStatusTextAr(order.status),
     currency: order.currency || 'USD',
@@ -11660,6 +11684,8 @@ function _handleListSalesInvoicesV2(body, user) {
     throw _apiError('INVALID_DATE_RANGE', 'نطاق التاريخ غير صالح', false);
   }
   const customers = _all('Customers');
+  const customerPhones = _customerPhonesForPrint_();
+  const buyerPhones = _displayTextByIdForPrint_('Sales_Invoices', 'invoice_id', 'buyer_phone');
   const users = _all('Users');
   const invoiceShipments = _all('Shipments');
   const shipmentSummaryByInvoice = {};
@@ -11734,8 +11760,11 @@ function _handleListSalesInvoicesV2(body, user) {
       const result = Object.assign({}, invoice, summary, {
         customer_name: customer ? customer.full_name : invoice.customer_name,
         phone: customer && String(invoice.customer_id) !== 'CUS-SHOP'
-          ? String(customer.phone || '')
+          ? (customerPhones[String(invoice.customer_id)] ||
+            (typeof customer.phone === 'string' ? customer.phone : ''))
           : '',
+        buyer_phone: buyerPhones[String(invoice.invoice_id)] ||
+          (typeof invoice.buyer_phone === 'string' ? invoice.buyer_phone : ''),
         seller_name: seller ? seller.full_name : String(invoice.seller_id || ''),
         creator_name: creator
           ? creator.full_name
@@ -12407,6 +12436,9 @@ function _handleListSalesReturns_(body, user) {
       Number(allocation.amount_usd || 0);
   });
   var customers = _salesReturnRows_('Customers');
+  var customerPhones = _customerPhonesForPrint_();
+  var sourceInvoices = _salesReturnRows_('Sales_Invoices');
+  var buyerPhones = _displayTextByIdForPrint_('Sales_Invoices', 'invoice_id', 'buyer_phone');
   var query = String(body.query || '').toLowerCase();
   var unappliedReceipts = Object.keys(paymentGroups).map(function(receiptId) {
     var group = paymentGroups[receiptId];
@@ -12446,8 +12478,21 @@ function _handleListSalesReturns_(body, user) {
       ]
         .join(' ').toLowerCase().indexOf(query) >= 0;
     }).map(function(ret) {
+      var customerId = String(ret.customer_id || '');
+      var customer = customerId && customers.find(function(row) {
+        return String(row.customer_id || '') === customerId;
+      });
+      var source = ret.original_invoice_id && sourceInvoices.find(function(row) {
+        return String(row.invoice_id || '') === String(ret.original_invoice_id) &&
+          String(row.customer_id || '') === customerId;
+      });
       return {
         header: Object.assign({}, ret, {
+          customer_phone: customer && customerId !== 'CUS-SHOP'
+            ? (customerPhones[customerId] ||
+              (typeof customer.phone === 'string' ? customer.phone : '')) : '',
+          buyer_phone: source ? (buyerPhones[String(source.invoice_id)] ||
+            (typeof source.buyer_phone === 'string' ? source.buyer_phone : '')) : '',
           available_customer_credit_usd:
             Math.max(0, creditBalances[String(ret.return_id)] || 0) /
             Math.pow(10, _salesCurrencyDecimals_('USD'))

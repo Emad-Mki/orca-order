@@ -22,6 +22,32 @@ class SalesInvoicePdfScreen extends StatefulWidget {
 
 class _SalesInvoicePdfScreenState extends State<SalesInvoicePdfScreen> {
   late final Future<_GeneratedInvoice> _document = _generate();
+  bool _exporting = false;
+
+  Future<void> _export({required bool print}) async {
+    setState(() => _exporting = true);
+    try {
+      final document = await _generate();
+      if (print) {
+        await Printing.layoutPdf(
+          onLayout: (_) async => document.bytes,
+          name: document.fileName,
+          format: PdfPageFormat.a4,
+        );
+      } else {
+        await Printing.sharePdf(
+            bytes: document.bytes, filename: document.fileName);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر تصدير الفاتورة: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   Future<_GeneratedInvoice> _generate() async {
     final api = ApiService();
@@ -115,8 +141,26 @@ class _SalesInvoicePdfScreenState extends State<SalesInvoicePdfScreen> {
                     canChangePageFormat: false,
                     canChangeOrientation: false,
                     canDebug: false,
+                    allowPrinting: false,
+                    allowSharing: false,
                     pdfFileName: document.fileName,
                   ),
+                ),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _exporting ? null : () => _export(print: true),
+                      icon: const Icon(Icons.print),
+                      label: const Text('طباعة'),
+                    ),
+                    TextButton.icon(
+                      onPressed:
+                          _exporting ? null : () => _export(print: false),
+                      icon: const Icon(Icons.share),
+                      label: const Text('مشاركة PDF'),
+                    ),
+                  ],
                 ),
               ],
             );

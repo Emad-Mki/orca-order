@@ -93,7 +93,18 @@ function loadBackend(options = {}) {
           return {
             getLastRow: () => tables[name].length,
             getLastColumn: () => (tables[name][0] || []).length,
-            getDataRange: () => ({ getValues: () => tables[name].map(row => [...row]) }),
+            getDataRange: () => ({
+              getValues: () => tables[name].map(row => [...row]),
+              getDisplayValues: () => tables[name].map((row, index) =>
+                row.map((value, column) => {
+                  if (name === 'Customers' && index > 0 &&
+                      tables[name][0][column] === 'phone' &&
+                      options.displayPhones?.[String(row[0])] !== undefined) {
+                    return options.displayPhones[String(row[0])];
+                  }
+                  return String(value ?? '');
+                })),
+            }),
             getRange(row, column, rowCount = 1, columnCount = 1) {
               return {
                 getValues() {
@@ -146,7 +157,10 @@ function loadBackend(options = {}) {
 }
 
 test('stores customer phone values as text without stripping leading zeroes', () => {
-  const backend = loadBackend({ role: 'admin' });
+  const backend = loadBackend({
+    role: 'admin',
+    displayPhones: { 'customer-numeric': '0123456789' },
+  });
   backend._add('Customers', {
     customer_id: 'customer-phone-test',
     phone: '0123456789',
@@ -155,6 +169,13 @@ test('stores customer phone values as text without stripping leading zeroes', ()
     row => row.customer_id === 'customer-phone-test',
   );
   assert.equal(customer.phone, '0123456789');
+  backend._add('Customers', { customer_id: 'customer-other', phone: '+963 955-123456' });
+  backend._add('Customers', { customer_id: 'customer-numeric', phone: 123456789 });
+  const phones = backend._customerPhonesForPrint_();
+  assert.equal(phones['customer-phone-test'], '0123456789');
+  assert.equal(phones['customer-other'], '+963 955-123456');
+  assert.equal(phones['customer-numeric'], '0123456789');
+  assert.equal(phones['missing'], undefined);
 });
 
 function invoiceTemplateFixture(role = 'admin') {

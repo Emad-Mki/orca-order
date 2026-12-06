@@ -5,9 +5,11 @@ import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
 import '../services/api_service.dart';
+import '../services/invoice_print_format.dart';
 import '../services/sales_invoice_pdf.dart';
 import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
+import '../utils/permissions.dart';
 
 class SalesReturnsScreen extends StatefulWidget {
   const SalesReturnsScreen({super.key});
@@ -954,6 +956,32 @@ class SalesReturnPdfScreen extends StatefulWidget {
 
 class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
   late final Future<Uint8List> _document = _generate();
+  bool _exporting = false;
+
+  Future<void> _export({required bool print}) async {
+    setState(() => _exporting = true);
+    try {
+      final bytes = await _generate();
+      final id = (widget.entry['header'] as Map?)?['return_id'] ?? '';
+      final filename = 'sales_return_$id.pdf';
+      if (print) {
+        await Printing.layoutPdf(
+            onLayout: (_) async => bytes,
+            name: filename,
+            format: PdfPageFormat.a4);
+      } else {
+        await Printing.sharePdf(bytes: bytes, filename: filename);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر تصدير المرتجع: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   Future<Uint8List> _generate() async {
     final header =
@@ -962,13 +990,9 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
         .whereType<Map>()
         .map((item) {
       final row = Map<String, dynamic>.from(item);
-      final discount =
-          double.tryParse('${row['discount_allocated'] ?? 0}') ?? 0;
-      final net = double.tryParse('${row['net_amount'] ?? 0}') ?? 0;
       return <String, dynamic>{
         ...row,
         'line_total': row['gross_amount'] ?? 0,
-        'note': 'الحسم الموزع: $discount · الصافي: $net',
       };
     }).toList();
     if (items.isEmpty) throw StateError('بنود المرتجع غير متوفرة');
@@ -982,8 +1006,8 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
             final rate = row['exchange_rate'];
             final reference = (row['reference'] ?? '').toString().trim();
             return '${row['allocation_type'] ?? ''}: '
-                '${row['amount'] ?? row['amount_usd'] ?? 0} ${row['currency'] ?? 'USD'}'
-                '${rate == null || rate == '' ? '' : ' · سعر الصرف $rate'}'
+                '${InvoiceDecimal.parse(row['amount'] ?? row['amount_usd']).format(ceiling: true)} ${row['currency'] ?? 'USD'}'
+                '${rate == null || rate == '' ? '' : ' · سعر الصرف ${InvoiceDecimal.parse(rate).format()}'}'
                 '${reference.isEmpty ? '' : ' · المرجع $reference'}';
           }).join('، ');
     final sourceId =
@@ -995,17 +1019,16 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
       'status': 'posted',
       'invoice_id': header['return_id'],
       'invoice_number': header['return_id'],
-      'accounting_invoice_no': '$invoiceNumber ($sourceId)',
+      if (const {AppRole.admin, AppRole.manager, AppRole.accountant}.contains(
+          PermissionHelper.fromString(
+              ApiService().currentUser?['role']?.toString() ?? '')))
+        'accounting_invoice_no': '$invoiceNumber ($sourceId)',
       'invoice_date': header['return_date'] ?? '',
       'customer_name': header['customer_name'] ?? '',
+      'customer_phone': header['customer_phone'],
+      'buyer_phone': header['buyer_phone'],
       'currency': header['currency'] ?? 'USD',
       'payment_method': settlement,
-      'notes': [
-        'المصدر الأصلي: $invoiceNumber ($sourceId)',
-        'سبب الإرجاع: ${header['reason'] ?? ''}',
-        if ((header['note'] ?? '').toString().trim().isNotEmpty)
-          'ملاحظة: ${header['note']}',
-      ].join(' · '),
       'subtotal': header['subtotal'] ?? 0,
       'discount': header['discount_allocated'] ?? 0,
       'net_total': header['net_total'] ?? 0,
@@ -1034,14 +1057,31 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
               return const Center(child: CircularProgressIndicator());
             }
             final id = (widget.entry['header'] as Map?)?['return_id'] ?? '';
-            return PdfPreview(
-              build: (_) async => snapshot.data!,
-              initialPageFormat: PdfPageFormat.a4,
-              canChangePageFormat: false,
-              canChangeOrientation: false,
-              canDebug: false,
-              pdfFileName: 'sales_return_$id.pdf',
-            );
+            return Column(children: [
+              Expanded(
+                  child: PdfPreview(
+                build: (_) async => snapshot.data!,
+                initialPageFormat: PdfPageFormat.a4,
+                canChangePageFormat: false,
+                canChangeOrientation: false,
+                canDebug: false,
+                allowPrinting: false,
+                allowSharing: false,
+                pdfFileName: 'sales_return_$id.pdf',
+              )),
+              Wrap(spacing: 12, children: [
+                TextButton.icon(
+                  onPressed: _exporting ? null : () => _export(print: true),
+                  icon: const Icon(Icons.print),
+                  label: const Text('طباعة'),
+                ),
+                TextButton.icon(
+                  onPressed: _exporting ? null : () => _export(print: false),
+                  icon: const Icon(Icons.share),
+                  label: const Text('مشاركة PDF'),
+                ),
+              ]),
+            ]);
           },
         ),
       );

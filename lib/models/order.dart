@@ -6,6 +6,7 @@ class Order {
   final String orderNumber;
   final String customerId;
   final String customerName;
+  final String? customerPhone;
   final String status;
   final String currency;
   final int? currencyDecimals;
@@ -46,6 +47,7 @@ class Order {
     required this.orderNumber,
     required this.customerId,
     required this.customerName,
+    this.customerPhone,
     required this.status,
     required this.currency,
     this.currencyDecimals,
@@ -145,6 +147,7 @@ class Order {
         json['customer_name'] ?? json['full_name'] ?? json['username'],
         fallback: 'غير معروف',
       ),
+      customerPhone: _nullableText(json['customer_phone']),
       status: textValue(json['status']),
       currency: textValue(json['currency'], fallback: 'USD'),
       currencyDecimals: int.tryParse(
@@ -199,6 +202,7 @@ class Order {
     String? orderNumber,
     String? customerId,
     String? customerName,
+    String? customerPhone,
     String? status,
     String? currency,
     int? currencyDecimals,
@@ -239,6 +243,7 @@ class Order {
       orderNumber: orderNumber ?? this.orderNumber,
       customerId: customerId ?? this.customerId,
       customerName: customerName ?? this.customerName,
+      customerPhone: customerPhone ?? this.customerPhone,
       status: status ?? this.status,
       currency: currency ?? this.currency,
       currencyDecimals: currencyDecimals ?? this.currencyDecimals,
@@ -302,6 +307,7 @@ class Order {
         'order_number': orderNumber,
         'customer_id': customerId,
         'customer_name': customerName,
+        'customer_phone': customerPhone,
         'status': status,
         'currency': currency,
         'currency_decimals': currencyDecimals,

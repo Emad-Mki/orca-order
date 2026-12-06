@@ -8,10 +8,11 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../utils/shipment_summary.dart';
+import 'invoice_print_format.dart';
 
 /// Renders the invoice using the HTML template and Headless WebView for PDF generation.
 class SalesInvoicePdf {
-  static const templateVersion = 'orca-invoice-a4-v4';
+  static const templateVersion = 'orca-invoice-a4-v5';
 
   // Keep these constants for backward compatibility if referenced elsewhere.
   static const defaultColumns = [
@@ -117,15 +118,16 @@ class SalesInvoicePdf {
         'name_parts': _splitMixedText(
             (item['name_snapshot'] ?? item['name'] ?? '').toString()),
         'code': code,
-        'quantity': _invoiceValue(item['quantity']),
+        'quantity': InvoiceDecimal.parse(item['quantity']).format(),
         'unit': (item['unit'] ?? '').toString(),
-        'unit_price': _invoiceValue(_firstPresent([
+        'unit_price': InvoiceDecimal.parse(_firstPresent([
           item['unit_price'],
           item['price'],
           item['unit_price_snapshot'],
-        ])),
-        'line_total': _invoiceValue(_lineTotal(item)),
-        'note_parts': _splitMixedText((item['note'] ?? '').toString()),
+        ])).format(),
+        'line_total': _lineTotal(item).format(ceiling: true),
+        'note_parts':
+            _splitMixedText((item['accountant_note'] ?? '').toString()),
       };
     }).toList();
 
@@ -134,10 +136,10 @@ class SalesInvoicePdf {
         mappedItems.isEmpty ? 1 : (mappedItems.length / itemsPerPage).ceil();
     final pages = <Map<String, dynamic>>[];
 
-    final totalQuantity = rawItems.fold<double>(0.0, (sum, item) {
-      final qtyStr = item['quantity']?.toString() ?? '0';
-      return sum + (double.tryParse(qtyStr.replaceAll(',', '')) ?? 0.0);
-    });
+    final totalQuantity = rawItems.fold<InvoiceDecimal>(
+      InvoiceDecimal.parse(0),
+      (sum, item) => sum + InvoiceDecimal.parse(item['quantity']),
+    );
 
     for (int i = 0; i < totalPages; i++) {
       final start = i * itemsPerPage;
@@ -167,27 +169,25 @@ class SalesInvoicePdf {
       'invoice_number': (invoice['invoice_number'] ?? '').toString(),
       'accounting_invoice_no':
           (invoice['accounting_invoice_no'] ?? '').toString().trim(),
-      'invoice_date': (invoice['invoice_date'] ?? '').toString(),
-      'due_date': (invoice['due_date'] ?? '').toString(),
+      'invoice_date': InvoicePrintFormat.date(
+          _firstPresent([invoice['invoice_date'], invoice['created_at']])),
       'customer_name': (invoice['customer_name'] ?? '').toString(),
       'invoice_type': invoiceType,
-      'invoice_statement': (invoice['notes'] ?? '').toString(),
+      'invoice_statement':
+          (invoice['accountant_notes'] ?? '').toString().trim(),
       'subtotal_label':
           isSalesReturn ? 'إجمالي المرتجع الكلي:' : 'مجموع الفاتورة الكلي:',
-      'discount_label': isSalesReturn
-          ? 'الحسم الموزع:'
-          : invoice['discount_type'] == 'percent' &&
-                  (invoice['discount_input']?.toString().isNotEmpty ?? false)
-              ? 'قيمة الحسم (${invoice['discount_input']}):'
-              : 'قيمة الحسم:',
+      'discount_label': isSalesReturn ? 'الحسم الموزع:' : 'قيمة الحسم:',
       'net_total_label': isSalesReturn ? 'صافي المرتجع:' : 'صافي الفاتورة:',
       'shipment_summary': _shipmentSummary(invoice),
+      'has_detail_row': _shipmentSummary(invoice).isNotEmpty ||
+          (invoice['accounting_invoice_no'] ?? '').toString().trim().isNotEmpty,
       'currency': currency,
       'payment_method': (invoice['payment_method'] ?? 'آجل').toString(),
       ..._financialValues(invoice, rawItems, exportedAt),
       'total_quantity': invoice['total_quantity'] == null
-          ? NumberFormat('#,##0.00').format(totalQuantity)
-          : _invoiceValue(invoice['total_quantity']),
+          ? totalQuantity.format()
+          : InvoiceDecimal.parse(invoice['total_quantity']).format(),
       'total_pages': totalPages,
       'pages': pages,
     };
@@ -199,9 +199,6 @@ class SalesInvoicePdf {
     // 4. Headless Rendering and PDF Generation
     return await _convertHtmlToPdf(renderedHtml);
   }
-
-  static String _invoiceValue(dynamic value) =>
-      value == null || value == '' ? '0.00' : value.toString();
 
   static String _shipmentSummary(Map<String, dynamic> invoice) {
     final stored = invoice['shipment_summary']?.toString().trim() ?? '';
@@ -224,13 +221,13 @@ class SalesInvoicePdf {
     return null;
   }
 
-  static dynamic _lineTotal(Map<String, dynamic> item) {
+  static InvoiceDecimal _lineTotal(Map<String, dynamic> item) {
     final stored = _firstPresent(
       [item['line_total'], item['total_price'], item['total']],
     );
-    if (stored != null) return stored;
-    final quantity = _parseAmount(item['quantity']);
-    final price = _parseAmount(
+    if (stored != null) return InvoiceDecimal.parse(stored);
+    final quantity = InvoiceDecimal.parse(item['quantity']);
+    final price = InvoiceDecimal.parse(
       _firstPresent(
         [item['unit_price'], item['price'], item['unit_price_snapshot']],
       ),
@@ -238,26 +235,25 @@ class SalesInvoicePdf {
     return quantity * price;
   }
 
-  static double _sumLineTotals(List<Map<String, dynamic>> items) => items.fold(
-        0,
-        (sum, item) => sum + _parseAmount(_lineTotal(item)),
-      );
-
-  static double _parseAmount(dynamic value) {
-    if (value is num) return value.toDouble();
-    return double.tryParse(value?.toString().replaceAll(',', '') ?? '') ?? 0;
-  }
-
-  static String _subtractAmounts(dynamic subtotal, dynamic discount) =>
-      (_parseAmount(subtotal) - _parseAmount(discount)).toString();
-
   static Map<String, String> _financialValues(
     Map<String, dynamic> invoice,
     List<Map<String, dynamic>> items,
     DateTime? exportedAt,
   ) {
-    final subtotal =
-        _firstPresent([invoice['subtotal']]) ?? _sumLineTotals(items);
+    final subtotal = invoice['subtotal'] == null
+        ? items.fold<InvoiceDecimal>(
+            InvoiceDecimal.parse(0), (sum, item) => sum + _lineTotal(item))
+        : InvoiceDecimal.parse(invoice['subtotal']);
+    final rawDiscount = InvoiceDecimal.parse(invoice['discount']);
+    final discount =
+        InvoiceDecimal(rawDiscount.coefficient.abs(), rawDiscount.scale);
+    final net = invoice['net_total'] == null
+        ? subtotal - discount + InvoiceDecimal.parse(invoice['shipping_cost'])
+        : InvoiceDecimal.parse(invoice['net_total']);
+    final subtotalCents = subtotal.cents(ceiling: true);
+    final discountCents = discount.cents(ceiling: true);
+    final netCents = net.cents(ceiling: true, increment: 50);
+    final adjustment = netCents - subtotalCents + discountCents;
     final phone = _firstPresent([
           invoice['phone'],
           invoice['customer_phone'],
@@ -265,15 +261,15 @@ class SalesInvoicePdf {
         ]) ??
         '';
     return {
-      'customer_phone': phone.toString(),
-      'subtotal': _invoiceValue(subtotal),
-      'discount': _invoiceValue(invoice['discount']),
-      'net_total': _invoiceValue(
-        _firstPresent([invoice['net_total']]) ??
-            _subtractAmounts(subtotal, invoice['discount']),
-      ),
-      'print_date':
-          DateFormat('yyyy/MM/dd').format(exportedAt ?? DateTime.now()),
+      'customer_phone': InvoicePrintFormat.phone(phone),
+      'subtotal': InvoiceDecimal.formatCents(subtotalCents),
+      'discount': InvoiceDecimal.formatCents(-discountCents),
+      'discount_present': discountCents == BigInt.zero ? '' : 'yes',
+      'adjustment': adjustment == BigInt.zero
+          ? ''
+          : InvoiceDecimal.formatCents(adjustment),
+      'net_total': InvoiceDecimal.formatCents(netCents),
+      'print_date': InvoicePrintFormat.date(exportedAt ?? DateTime.now()),
     };
   }
 
@@ -287,9 +283,9 @@ class SalesInvoicePdf {
         ? itemsValue.whereType<Map>().map(Map<String, dynamic>.from).toList()
         : <Map<String, dynamic>>[];
     return {
-      'line_total': _invoiceValue(
-        items.isEmpty ? null : _lineTotal(items.first),
-      ),
+      'line_total':
+          (items.isEmpty ? InvoiceDecimal.parse(0) : _lineTotal(items.first))
+              .format(ceiling: true),
       ..._financialValues(invoice, items, exportedAt),
     };
   }

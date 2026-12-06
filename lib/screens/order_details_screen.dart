@@ -1779,6 +1779,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       if (canSeeFinancials && order.dueDate?.isNotEmpty == true)
         'due_date': order.dueDate,
       'customer_name': order.customerName,
+      'customer_phone': order.customerPhone,
       'currency': order.currency,
       'currency_decimals': order.currencyDecimals ?? 2,
       'subtotal': canSeeFinancials ? provider.subtotal : null,
@@ -1788,10 +1789,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       'discount_reason': canSeeFinancials ? order.discountReason : null,
       'shipping_cost': canSeeFinancials ? order.shippingCost : null,
       'net_total': canSeeFinancials
-          ? provider.subtotal - (order.discount ?? 0) +
+          ? provider.subtotal -
+              (order.discount ?? 0) +
               (order.shippingCost ?? 0)
           : null,
-      'notes': order.note,
+      'accountant_notes': order.accountantNotes,
       'shipment_summary': provider.shipmentData == null
           ? ''
           : ShipmentSummary.formatAll(provider.shipmentData!),
@@ -1815,7 +1817,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     canSeeFinancials && hasPricing && !item.isUnavailable
                         ? item.savedLineTotal
                         : null,
-                'note': item.customerNote,
+                'accountant_note': item.accountantNote,
               })
           .toList(),
     };

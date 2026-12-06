@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:orca_order/services/sales_invoice_pdf.dart';
+import 'package:orca_order/services/invoice_print_format.dart';
 
 Map<String, dynamic> invoice(int count) => {
       'invoice_number': 'TEST-123',
@@ -82,15 +83,17 @@ void main() {
     expect(template, contains('الحد الأدنى المقروء'));
     expect(template, contains('window.invoiceReady=true'));
     expect(template, contains('window.prepareInvoice=async function'));
-    expect(template, contains('.discount-value,.net-value{color:#f00000}'));
+    expect(template, contains('.discount-value{color:#123d75}'));
+    expect(template, contains('.discount-rule td{border-bottom:'));
     expect(template, contains('{{#shipment_summary}}'));
     expect(template, contains('الشحن: {{shipment_summary}}'));
     expect(template, contains('{{#accounting_invoice_no}}'));
     expect(template, isNot(contains('رقم الزبون:')));
     expect(template, isNot(contains('{{customer_number}}')));
     expect(template, contains('هاتف الزبون:'));
-    expect(template, contains('{{#due_date}}'));
-    expect(template, contains('تاريخ الاستحقاق:'));
+    expect(template, isNot(contains('تاريخ الاستحقاق:')));
+    expect(template, isNot(contains('{{due_date}}')));
+    expect(template, contains("querySelector('.footer-bottom .page-number')"));
     expect(template, isNot(contains('رصيد السابق:')));
     expect(template, isNot(contains('رصيد نهائي مع السابق:')));
     expect(template, isNot(contains('المدفوع:')));
@@ -106,14 +109,15 @@ void main() {
           {'quantity': 1, 'unit_price': 10, 'total_price': '10.00'},
         ],
       },
-      exportedAt: DateTime(2026, 11, 23),
+      exportedAt: DateTime.utc(2026, 11, 23),
     );
-    expect(values['line_total'], '10.0');
-    expect(values['subtotal'], '20.0');
-    expect(values['discount'], '1.25');
-    expect(values['net_total'], '18.75');
+    expect(values['line_total'], '10.00');
+    expect(values['subtotal'], '20.00');
+    expect(values['discount'], '-1.25');
+    expect(values['net_total'], '19.00');
+    expect(values['adjustment'], '0.25');
     expect(values['customer_phone'], '+963 955 123456');
-    expect(values['print_date'], '2026/11/23');
+    expect(values['print_date'], '23/11/2026 03:00 ص');
 
     final storedValues = SalesInvoicePdf.invoiceValuesForTesting({
       'phone': '0123456789',
@@ -125,9 +129,95 @@ void main() {
         {'line_total': '462.50'}
       ],
     });
-    expect(storedValues['subtotal'], '462.500');
+    expect(storedValues['subtotal'], '462.50');
     expect(storedValues['net_total'], '462.50');
     expect(storedValues['customer_phone'], '0123456789');
+  });
+
+  test('uses decimal display rules without floating point arithmetic', () {
+    for (final example in {
+      '12.353': '12.35',
+      '12.001': '12.00',
+      '12.999': '12.99',
+      '12345678901234567890.999': '12345678901234567890.99',
+    }.entries) {
+      expect(InvoiceDecimal.parse(example.key).format(), example.value);
+    }
+    for (final example in {
+      '123.343': '123.35',
+      '154.333': '154.34',
+      '123.34': '123.34',
+      '12.001': '12.01',
+      '12.999': '13.00',
+    }.entries) {
+      expect(InvoiceDecimal.parse(example.key).format(ceiling: true),
+          example.value);
+    }
+    for (final example in {
+      '12.34': '12.50',
+      '12.55': '13.00',
+      '12.50': '12.50',
+      '12.00': '12.00',
+      '12.001': '12.50',
+      '12.999': '13.00',
+      '12345678901234567890.001': '12345678901234567890.50',
+    }.entries) {
+      expect(
+          InvoiceDecimal.parse(example.key)
+              .format(ceiling: true, increment: 50),
+          example.value);
+    }
+    expect(InvoiceDecimal.parse('-0.00').format(), '0.00');
+  });
+
+  test('formats invoice and printing dates in UTC+3', () {
+    expect(
+        InvoicePrintFormat.date('2026-12-05T20:01:00Z'), '05/12/2026 11:01 م');
+    expect(
+        InvoicePrintFormat.date('2026-12-05T09:00:00Z'), '05/12/2026 12:00 م');
+    expect(
+        InvoicePrintFormat.date('2026-12-04T21:00:00Z'), '05/12/2026 12:00 ص');
+    expect(InvoicePrintFormat.date('05/12/2026 11:01 م'), '05/12/2026 11:01 م');
+    expect(InvoicePrintFormat.date('2026-12-05'), '05/12/2026 12:00 ص');
+    expect(InvoicePrintFormat.date('2026-12-05T12:01:00+03:00'),
+        '05/12/2026 12:01 م');
+    expect(InvoicePrintFormat.date(46361.5), '05/12/2026 12:00 م');
+    expect(() => InvoicePrintFormat.date('not-a-date'), throwsFormatException);
+  });
+
+  test('hides negative zero and uses the primary phone', () {
+    final values = SalesInvoicePdf.invoiceValuesForTesting({
+      'discount': '-0.00',
+      'customer_phone': '+963 955-123456، 0999999999',
+      'items': const [],
+    });
+    expect(values['discount'], '0.00');
+    expect(values['discount_present'], isEmpty);
+    expect(values['customer_phone'], '+963 955-123456');
+  });
+
+  test('each export uses its own timestamp without mutating invoice values', () {
+    final invoice = <String, dynamic>{
+      'invoice_date': '2026-12-05T20:01:00Z',
+      'subtotal': '123.343',
+      'discount': '0.00',
+      'net_total': '123.343',
+      'items': [
+        {'quantity': '1', 'unit_price': '123.343', 'line_total': '123.343'}
+      ],
+    };
+    final first = SalesInvoicePdf.invoiceValuesForTesting(
+      invoice, exportedAt: DateTime.utc(2026, 12, 5, 20, 1));
+    final second = SalesInvoicePdf.invoiceValuesForTesting(
+      invoice, exportedAt: DateTime.utc(2026, 12, 5, 20, 2));
+    expect(first['print_date'], '05/12/2026 11:01 م');
+    expect(second['print_date'], '05/12/2026 11:02 م');
+    expect(first['line_total'], '123.35');
+    expect(first['subtotal'], '123.35');
+    expect(first['net_total'], '123.50');
+    expect(first['adjustment'], '0.15');
+    expect(invoice['subtotal'], '123.343');
+    expect((invoice['items'] as List).first['line_total'], '123.343');
   });
 
   test('prefers the customer phone field over invoice buyer phone', () {
