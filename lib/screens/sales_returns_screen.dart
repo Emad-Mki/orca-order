@@ -972,10 +972,10 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
       } else {
         await Printing.sharePdf(bytes: bytes, filename: filename);
       }
-    } catch (error) {
+    } catch (error, stack) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر تصدير المرتجع: $error')),
+          SnackBar(content: Text(SalesInvoicePdf.friendlyError(error, stack))),
         );
       }
     } finally {
@@ -1050,7 +1050,8 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Center(
-                child: Text('تعذر إنشاء فاتورة المرتجع: ${snapshot.error}'),
+                child: Text(SalesInvoicePdf.friendlyError(
+                    snapshot.error!, snapshot.stackTrace)),
               );
             }
             if (!snapshot.hasData) {

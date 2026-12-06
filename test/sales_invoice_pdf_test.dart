@@ -71,23 +71,94 @@ void main() {
         : false,
   );
 
+  test('template renders without string sections in all field states',
+      () async {
+    final template = await rootBundle.loadString('Invoice.html');
+    Map<String, dynamic> data({
+      String ship = '',
+      String no = '',
+      String phone = '',
+      Object? nullable,
+    }) =>
+        {
+          'accounting_invoice_no': no,
+          'shipment_summary': ship,
+          'customer_phone': phone,
+          'invoice_statement': nullable,
+          'adjustment': '',
+          'discount_present': false,
+          'has_shipment_summary': ship.isNotEmpty,
+          'has_accounting_invoice_no': no.isNotEmpty,
+          'shipment_colspan': no.isEmpty ? 4 : 2,
+          'invoice_no_colspan': ship.isEmpty ? 4 : 2,
+          'has_customer_phone': phone.isNotEmpty,
+          'has_invoice_statement': false,
+          'has_adjustment': false,
+          'has_detail_row': ship.isNotEmpty || no.isNotEmpty,
+          'pages': [
+            {
+              'is_last_page': true,
+              'items': [
+                {
+                  'code': 'A1',
+                  'has_code': true,
+                  'has_image': true,
+                  'image_src': 'data:image/png;base64,AA==',
+                  'name_parts': [
+                    {'text': 'x', 'is_ltr': false}
+                  ],
+                  'note_parts': <Map<String, dynamic>>[],
+                },
+              ],
+            }
+          ],
+        };
+    final defaults = {
+      for (final m in RegExp(r'\{\{\{?([a-z_]+)\}?\}\}').allMatches(template))
+        m.group(1)!: ''
+    };
+    for (final d in [
+      data(),
+      data(ship: 'بغداد', no: '55'),
+      data(ship: 'بغداد'),
+      data(no: '55', phone: '0771234567'),
+    ]) {
+      final html =
+          SalesInvoicePdf.renderTemplate(template, {...defaults, ...d});
+      expect(html, isNot(contains('{{')));
+    }
+  });
+
   test('template validates text size and exposes its ready gate', () async {
     final template = await rootBundle.loadString('Invoice.html');
     expect(template, contains('@page{size:A4 portrait;margin:12.7mm}'));
-    expect(template, contains('height:16mm'));
+    expect(template, contains('height:13.5mm'));
     expect(template, contains('width:28mm;height:27mm'));
     expect(template, contains('object-fit:contain'));
-    expect(template, contains('.cell{height:15.4mm;overflow:visible}'));
-    expect(template, contains('.product-picture{width:25mm;height:14mm}'));
+    expect(template, contains('.cell{height:12.9mm;overflow:visible}'));
+    expect(template, contains('.product-picture{width:22mm;height:11mm}'));
+    expect(template, contains('length>=11)page=addPage()'));
     expect(template, contains('.text-wrap .en{display:inline'));
     expect(template, contains('الحد الأدنى المقروء'));
     expect(template, contains('window.invoiceReady=true'));
     expect(template, contains('window.prepareInvoice=async function'));
     expect(template, contains('.discount-value{color:#123d75}'));
     expect(template, contains('.discount-rule td{border-bottom:'));
-    expect(template, contains('{{#shipment_summary}}'));
+    expect(template, contains('{{#has_shipment_summary}}'));
     expect(template, contains('الشحن: {{shipment_summary}}'));
-    expect(template, contains('{{#accounting_invoice_no}}'));
+    expect(template, contains('{{#has_accounting_invoice_no}}'));
+    for (final name in [
+      'shipment_summary',
+      'accounting_invoice_no',
+      'customer_phone',
+      'invoice_statement',
+      'adjustment',
+      'image_src',
+      'code',
+    ]) {
+      expect(template, isNot(contains('{{#$name}}')));
+      expect(template, isNot(contains('{{^$name}}')));
+    }
     expect(template, isNot(contains('رقم الزبون:')));
     expect(template, isNot(contains('{{customer_number}}')));
     expect(template, contains('هاتف الزبون:'));
@@ -196,7 +267,8 @@ void main() {
     expect(values['customer_phone'], '+963 955-123456');
   });
 
-  test('each export uses its own timestamp without mutating invoice values', () {
+  test('each export uses its own timestamp without mutating invoice values',
+      () {
     final invoice = <String, dynamic>{
       'invoice_date': '2026-12-05T20:01:00Z',
       'subtotal': '123.343',
@@ -206,10 +278,10 @@ void main() {
         {'quantity': '1', 'unit_price': '123.343', 'line_total': '123.343'}
       ],
     };
-    final first = SalesInvoicePdf.invoiceValuesForTesting(
-      invoice, exportedAt: DateTime.utc(2026, 12, 5, 20, 1));
-    final second = SalesInvoicePdf.invoiceValuesForTesting(
-      invoice, exportedAt: DateTime.utc(2026, 12, 5, 20, 2));
+    final first = SalesInvoicePdf.invoiceValuesForTesting(invoice,
+        exportedAt: DateTime.utc(2026, 12, 5, 20, 1));
+    final second = SalesInvoicePdf.invoiceValuesForTesting(invoice,
+        exportedAt: DateTime.utc(2026, 12, 5, 20, 2));
     expect(first['print_date'], '05/12/2026 11:01 م');
     expect(second['print_date'], '05/12/2026 11:02 م');
     expect(first['line_total'], '123.35');

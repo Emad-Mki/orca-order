@@ -118,6 +118,8 @@ class SalesInvoicePdf {
         'name_parts': _splitMixedText(
             (item['name_snapshot'] ?? item['name'] ?? '').toString()),
         'code': code,
+        'has_code': code.trim().isNotEmpty,
+        'has_image': true,
         'quantity': InvoiceDecimal.parse(item['quantity']).format(),
         'unit': (item['unit'] ?? '').toString(),
         'unit_price': InvoiceDecimal.parse(_firstPresent([
@@ -131,7 +133,7 @@ class SalesInvoicePdf {
       };
     }).toList();
 
-    const itemsPerPage = 8;
+    const itemsPerPage = 15;
     final totalPages =
         mappedItems.isEmpty ? 1 : (mappedItems.length / itemsPerPage).ceil();
     final pages = <Map<String, dynamic>>[];
@@ -160,7 +162,7 @@ class SalesInvoicePdf {
       });
     }
 
-    final data = {
+    final data = <String, dynamic>{
       'company_logo_src': companyLogoUri,
       'font_calibri_regular_src': fontCalibriRegular,
       'font_calibri_bold_src': fontCalibriBold,
@@ -192,12 +194,51 @@ class SalesInvoicePdf {
       'pages': pages,
     };
 
+    final hasShipment = _shipmentSummary(invoice).isNotEmpty;
+    final hasOriginalNo = data['accounting_invoice_no'].toString().isNotEmpty;
+    data['has_shipment_summary'] = hasShipment;
+    data['has_accounting_invoice_no'] = hasOriginalNo;
+    data['shipment_colspan'] = hasOriginalNo ? 2 : 4;
+    data['invoice_no_colspan'] = hasShipment ? 2 : 4;
+    data['has_customer_phone'] =
+        data['customer_phone'].toString().trim().isNotEmpty;
+    data['has_invoice_statement'] =
+        data['invoice_statement'].toString().trim().isNotEmpty;
+    data['has_adjustment'] = data['adjustment'].toString().trim().isNotEmpty;
+    data['discount_present'] =
+        data['discount_present'].toString().trim().isNotEmpty;
+
     // 3. Mustache Rendering
-    final templateEngine = Template(htmlTemplate, htmlEscapeValues: true);
-    final renderedHtml = templateEngine.renderString(data);
+    final renderedHtml = renderTemplate(htmlTemplate, data);
 
     // 4. Headless Rendering and PDF Generation
     return await _convertHtmlToPdf(renderedHtml);
+  }
+
+  /// Mustache sections accept only bool/List/Map/function, so every value is
+  /// normalised first (null -> '', numbers -> text) before rendering.
+  @visibleForTesting
+  static String renderTemplate(String htmlTemplate, Map<String, dynamic> data) {
+    final templateEngine = Template(htmlTemplate, htmlEscapeValues: true);
+    return templateEngine.renderString(_safeTemplateValue(data));
+  }
+
+  static dynamic _safeTemplateValue(dynamic value) {
+    if (value == null) return '';
+    if (value is bool || value is String) return value;
+    if (value is num) return value.toString();
+    if (value is Map) {
+      return value.map((k, v) => MapEntry(k.toString(), _safeTemplateValue(v)));
+    }
+    if (value is Iterable) return value.map(_safeTemplateValue).toList();
+    return value.toString();
+  }
+
+  /// Logs the technical error and returns a short Arabic message for the user.
+  static String friendlyError(Object error, [StackTrace? stack]) {
+    debugPrint('Invoice export failed: $error\n${stack ?? ''}');
+    return 'تعذر إنشاء الفاتورة. يرجى المحاولة مرة أخرى، وإذا استمرت المشكلة '
+        'فتواصل مع الدعم الفني.';
   }
 
   static String _shipmentSummary(Map<String, dynamic> invoice) {
