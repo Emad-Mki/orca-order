@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 
 class UserManagementScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -220,15 +221,13 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
               onPressed: saving
                   ? null
                   : () async {
-                      final messenger = ScaffoldMessenger.of(context);
                       if (name.text.trim().isEmpty ||
                           username.text.trim().isEmpty ||
                           (role == 'customer' &&
                               !_customerTypes.contains(customerType))) {
-                        messenger.showSnackBar(
-                          const SnackBar(
-                            content: Text('أكمل الاسم واسم الدخول ونوع الزبون'),
-                          ),
+                        AppToast.show(
+                          context,
+                          'أكمل الاسم واسم الدخول ونوع الزبون',
                         );
                         return;
                       }
@@ -259,17 +258,17 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                         Navigator.pop(dialogContext);
                         await _fetchUsers();
                         if (mounted) {
-                          messenger.showSnackBar(
-                            const SnackBar(content: Text('تم حفظ الحساب')),
-                          );
+                          AppToast.show(context, 'تم حفظ الحساب');
                         }
                       } catch (error) {
                         if (dialogContext.mounted) {
                           setDialogState(() => saving = false);
                         }
                         if (mounted) {
-                          messenger.showSnackBar(
-                            SnackBar(content: Text('تعذر الحفظ: $error')),
+                          AppToast.show(
+                            context,
+                            'تعذر الحفظ: $error',
+                            isError: true,
                           );
                         }
                       }
@@ -324,17 +323,18 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         'user_id': user['user_id'],
       });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تمت إعادة التعيين إلى 654321 وإبطال الجلسات'),
-          ),
+        AppToast.show(
+          context,
+          'تمت إعادة التعيين إلى 654321 وإبطال الجلسات',
         );
         await _fetchUsers();
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذرت إعادة التعيين: $error')),
+        AppToast.show(
+          context,
+          'تعذرت إعادة التعيين: $error',
+          isError: true,
         );
       }
     }

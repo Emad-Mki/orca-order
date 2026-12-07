@@ -28,7 +28,7 @@ class ProductsProvider extends ChangeNotifier with AsyncSessionNotifier {
   String? _selectedCategory;
   String? _selectedSubGroup;
   ProductViewMode _viewMode = ProductViewMode.grid;
-  ProductSortOption _sortOption = ProductSortOption.name;
+  ProductSortOption _sortOption = ProductSortOption.newest;
   bool _hasChangedViewMode = false;
   SmartProductSearchIndex _searchIndex = SmartProductSearchIndex(const []);
 

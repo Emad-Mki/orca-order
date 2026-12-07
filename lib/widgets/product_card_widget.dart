@@ -3,6 +3,7 @@ import '../models/product.dart';
 import '../utils/number_utils.dart';
 import 'product_availability_badge.dart';
 import 'product_image_widget.dart';
+import 'product_price_display.dart';
 
 class ProductCardWidget extends StatelessWidget {
   final Product product;
@@ -137,22 +138,10 @@ class ProductCardWidget extends StatelessWidget {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            product.priceConfigured
-                                ? 'السعر: ${formatMoneyShort(
-                                    product.offerPrice != null &&
-                                            product.offerPrice! > 0
-                                        ? product.offerPrice!
-                                        : product.price,
-                                    currency: product.currency,
-                                  )}'
-                                : 'السعر غير مضبوط',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          ProductPriceDisplay(
+                            product: product,
                             style: theme.textTheme.titleSmall?.copyWith(
-                              color: product.priceConfigured
-                                  ? colorScheme.primary
-                                  : colorScheme.error,
+                              color: colorScheme.primary,
                               fontWeight: FontWeight.bold,
                             ),
                           ),

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../services/public_app_content.dart';
+import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 
 class ContactSettingsScreen extends StatefulWidget {
@@ -152,7 +153,8 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
           : _faqController.text.trim());
       if (faq is! List) throw const FormatException();
     } catch (_) {
-      _message('الأسئلة الشائعة يجب أن تكون قائمة JSON من السؤال والجواب.');
+      _message('الأسئلة الشائعة يجب أن تكون قائمة JSON من السؤال والجواب.',
+          isError: true);
       return;
     }
     setState(() => _saving = true);
@@ -172,7 +174,7 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
       _populate(settings);
       _message('تم حفظ بيانات التواصل ومحتوى التطبيق.');
     } catch (error) {
-      if (mounted) _message('تعذر حفظ الإعدادات: $error');
+      if (mounted) _message('تعذر حفظ الإعدادات: $error', isError: true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -213,8 +215,8 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
     );
   }
 
-  void _message(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  void _message(String value, {bool isError = false}) {
+    AppToast.show(context, value, isError: isError);
   }
 
   @override

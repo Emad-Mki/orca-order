@@ -8,6 +8,7 @@ import 'package:showcaseview/showcaseview.dart';
 import '../services/app_update_service.dart';
 import '../services/deep_link_service.dart';
 import '../services/guide_coordinator.dart';
+import '../utils/app_toast.dart';
 
 typedef GuideTarget = Widget Function(
     int index, String description, Widget child);
@@ -121,8 +122,10 @@ class _GuidedTourState extends State<GuidedTour> {
     } catch (error, stack) {
       debugPrint('Unable to save guide state: $error\n$stack');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر حفظ حالة الشرح: $error')),
+        AppToast.show(
+          context,
+          'تعذر حفظ حالة الشرح: $error',
+          isError: true,
         );
       }
     }
@@ -170,8 +173,10 @@ class _GuidedTourState extends State<GuidedTour> {
       GuideCoordinator.release(_interruptCallback);
       debugPrint('Unable to start guide: $error\n$stack');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر عرض الشرح: $error')),
+        AppToast.show(
+          context,
+          'تعذر عرض الشرح: $error',
+          isError: true,
         );
       }
     } finally {

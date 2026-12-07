@@ -7,9 +7,11 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/products_provider.dart';
 import '../utils/utils.dart';
+import '../utils/app_toast.dart';
 import '../widgets/product_availability_badge.dart';
 import '../widgets/product_card_widget.dart';
 import '../widgets/product_image_widget.dart';
+import '../widgets/product_price_display.dart';
 import '../widgets/product_skeleton_widget.dart';
 import '../widgets/app_motion.dart';
 import '../widgets/guided_tour.dart';
@@ -124,18 +126,12 @@ class _ProductsScreenState extends State<ProductsScreen>
     if (_throttleNoticeShown) return;
     _throttleNoticeShown = true;
     final seconds = provider.manualRefreshRemaining.inSeconds;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(
-          SnackBar(
-            content: Text(
-              'يرجى الانتظار ${seconds > 0 ? '$seconds ثانية' : 'قليلًا'} قبل التحديث مجددًا',
-            ),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
-        )
-        .closed
-        .then((_) {
+    AppToast.show(
+      context,
+      'يرجى الانتظار ${seconds > 0 ? '$seconds ثانية' : 'قليلًا'} قبل التحديث مجددًا',
+      duration: const Duration(seconds: 2),
+    );
+    Future<void>.delayed(const Duration(seconds: 2)).then((_) {
       _throttleNoticeShown = false;
     });
   }
@@ -148,8 +144,10 @@ class _ProductsScreenState extends State<ProductsScreen>
       await provider.setViewMode(mode);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر حفظ طريقة العرض: $error')),
+      AppToast.show(
+        context,
+        'تعذر حفظ طريقة العرض: $error',
+        isError: true,
       );
     }
   }
@@ -179,12 +177,11 @@ class _ProductsScreenState extends State<ProductsScreen>
   void _showSortBottomSheet(ProductsProvider provider, bool canViewPrices) {
     final options = <(ProductSortOption, String, IconData)>[
       (ProductSortOption.name, 'الاسم: أ إلى ي', Icons.sort_by_alpha_rounded),
-      if (provider.hasValidCreationDates)
-        (
-          ProductSortOption.newest,
-          'الأحدث أولًا',
-          Icons.schedule_rounded,
-        ),
+      (
+        ProductSortOption.newest,
+        'الأحدث أولًا',
+        Icons.schedule_rounded,
+      ),
       if (canViewPrices) ...[
         (
           ProductSortOption.priceLowHigh,
@@ -846,14 +843,13 @@ class _ProductsScreenState extends State<ProductsScreen>
           index: index,
           child: _productTransition(
             product,
-            (open) =>
-                _buildListTile(
-                  product,
-                  canViewPrices,
-                  canViewStock,
-                  open,
-                  canViewWholesale: _canViewWholesalePrices,
-                ),
+            (open) => _buildListTile(
+              product,
+              canViewPrices,
+              canViewStock,
+              open,
+              canViewWholesale: _canViewWholesalePrices,
+            ),
           ),
         );
       },
@@ -892,13 +888,9 @@ class _ProductsScreenState extends State<ProductsScreen>
     );
   }
 
-  Widget _buildListTile(
-    Product product,
-    bool canViewPrices,
-    bool canViewStock,
-    VoidCallback onTap,
-    {required bool canViewWholesale}
-  ) {
+  Widget _buildListTile(Product product, bool canViewPrices, bool canViewStock,
+      VoidCallback onTap,
+      {required bool canViewWholesale}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final availability = productAvailabilityFrom(
@@ -970,25 +962,14 @@ class _ProductsScreenState extends State<ProductsScreen>
                           compact: true,
                         ),
                         if (canViewPrices)
-                          Text(
-                            product.priceConfigured
-                                ? 'السعر: ${formatMoneyShort(
-                                    product.offerPrice != null &&
-                                            product.offerPrice! > 0
-                                        ? product.offerPrice!
-                                        : product.price,
-                                    currency: product.currency,
-                                  )}'
-                                : 'السعر غير مضبوط',
+                          ProductPriceDisplay(
+                            product: product,
                             style: theme.textTheme.labelLarge?.copyWith(
-                              color: product.priceConfigured
-                                  ? colors.primary
-                                  : colors.error,
+                              color: colors.primary,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                        if (canViewWholesale &&
-                            product.wholesalePrice != null)
+                        if (canViewWholesale && product.wholesalePrice != null)
                           Text(
                             'الجملة: ${formatMoneyShort(product.wholesalePrice!, currency: product.currency)}',
                             style: theme.textTheme.labelMedium?.copyWith(

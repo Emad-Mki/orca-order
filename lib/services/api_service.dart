@@ -12,6 +12,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../app_config.dart';
 import '../utils/permissions.dart';
 import 'invoice_template_store.dart';
+import 'sham_cash_service.dart';
 
 class ApiException implements Exception {
   final String code;
@@ -884,8 +885,18 @@ class ApiService {
   static const Duration _requestTimeout = Duration(seconds: 30);
   static const Duration _loginRequestTimeout = Duration(seconds: 90);
 
-  Duration _timeoutForAction(String action) =>
-      action == 'login' ? _loginRequestTimeout : _requestTimeout;
+  static const Duration _backupRequestTimeout = Duration(minutes: 5);
+  static const Set<String> _longBackupActions = {
+    'backup_create',
+    'backup_restore',
+    'backup_verify',
+  };
+
+  Duration _timeoutForAction(String action) {
+    if (action == 'login') return _loginRequestTimeout;
+    if (_longBackupActions.contains(action)) return _backupRequestTimeout;
+    return _requestTimeout;
+  }
 
   String get _productsCacheKey {
     final account =
@@ -1053,6 +1064,8 @@ class ApiService {
     }
 
     final previousToken = _sessionToken;
+    final previousUserId = _currentUser?['user_id']?.toString();
+    final previousCustomerId = _currentUser?['customer_id']?.toString();
     final prefs = await SharedPreferences.getInstance();
     if (token == null) {
       _sessionToken = null;
@@ -1074,6 +1087,23 @@ class ApiService {
     await prefs.remove('current_user');
     await prefs.remove('saved_pass');
     await prefs.remove('saved_user');
+    final changedIdentity =
+        previousUserId != _currentUser?['user_id']?.toString() ||
+            previousCustomerId != _currentUser?['customer_id']?.toString();
+    if (previousToken != null &&
+        (previousToken != token ||
+            changedIdentity ||
+            !ShamCashService.canView)) {
+      try {
+        await ShamCashService.clear(previousToken);
+      } catch (_) {
+        throw const ApiException(
+          code: 'SHAM_CASH_CACHE_DELETE_FAILED',
+          message: 'تعذر حذف نسخة شام كاش المحلية من التخزين الآمن',
+        );
+      }
+    }
+    ShamCashService.changes.value++;
   }
 
   String? get token => _sessionToken;
@@ -1415,8 +1445,11 @@ class ApiService {
           }.contains(code) &&
           body['token'] != null &&
           body['token'] == _sessionToken) {
-        await setSession(null);
-        onSessionExpired?.call();
+        try {
+          await setSession(null);
+        } finally {
+          onSessionExpired?.call();
+        }
       }
       throw ApiException(
         code: code,
@@ -1432,8 +1465,11 @@ class ApiService {
     if (data['session_revoked'] == true &&
         body['token'] != null &&
         body['token'] == _sessionToken) {
-      await setSession(null);
-      onSessionExpired?.call();
+      try {
+        await setSession(null);
+      } finally {
+        onSessionExpired?.call();
+      }
     }
     if (useCache &&
         body['action'] == 'product_list' &&

@@ -24,6 +24,10 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>تُستخدم الكاميرا لاختيار صورة رمز QR لإعدادات شام كاش.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>تُستخدم مكتبة الصور لاختيار صورة رمز QR لإعدادات شام كاش.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

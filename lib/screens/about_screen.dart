@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_config.dart';
 import '../services/app_update_service.dart';
 import '../services/public_app_content.dart';
+import '../utils/app_toast.dart';
 
 class AboutScreen extends StatefulWidget {
   const AboutScreen({super.key, this.session});
@@ -126,6 +127,8 @@ class _AboutScreenState extends State<AboutScreen> {
               (_updates.status == AppUpdateStatus.noUpdate
                   ? 'التطبيق محدّث إلى آخر إصدار.'
                   : 'تعذر التحقق من التحديثات حاليًا.'),
+          isError: _updates.errorMessage != null ||
+              _updates.status != AppUpdateStatus.noUpdate,
         );
         return;
       }
@@ -140,7 +143,7 @@ class _AboutScreenState extends State<AboutScreen> {
         );
       }
     } catch (error) {
-      if (mounted) _message('تعذر التحقق من التحديثات: $error');
+      if (mounted) _message('تعذر التحقق من التحديثات: $error', isError: true);
     } finally {
       if (mounted) setState(() => _checkingUpdates = false);
     }
@@ -168,14 +171,14 @@ class _AboutScreenState extends State<AboutScreen> {
       );
       if (mounted) _message('تم نسخ معلومات التشخيص غير الحساسة.');
     } catch (error) {
-      if (mounted) _message('تعذر نسخ معلومات التشخيص: $error');
+      if (mounted) _message('تعذر نسخ معلومات التشخيص: $error', isError: true);
     } finally {
       if (mounted) setState(() => _copyingDiagnostics = false);
     }
   }
 
-  void _message(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  void _message(String value, {bool isError = false}) {
+    AppToast.show(context, value, isError: isError);
   }
 
   @override

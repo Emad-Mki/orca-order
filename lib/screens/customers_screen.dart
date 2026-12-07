@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../utils/permissions.dart';
+import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 import '../widgets/order_skeleton.dart';
 import '../widgets/sales_customer_form.dart';
@@ -167,8 +168,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Future<void> _openCustomer(Map<String, dynamic> customer) async {
     final id = customer['customer_id']?.toString() ?? '';
     if (id.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('معرف العميل غير متوفر')),
+      AppToast.show(
+        context,
+        'معرف العميل غير متوفر',
+        isError: true,
       );
       return;
     }
@@ -200,16 +203,15 @@ class _CustomersScreenState extends State<CustomersScreen> {
       _pendingCustomer = null;
       await _fetchCustomers();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم إنشاء السجل التجاري')),
-        );
+        AppToast.show(context, 'تم إنشاء السجل التجاري');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              'تعذر تأكيد إنشاء العميل: $error. أعد المحاولة للعملية نفسها.'),
-        ));
+        AppToast.show(
+          context,
+          'تعذر تأكيد إنشاء العميل: $error. أعد المحاولة للعملية نفسها.',
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _creatingCustomer = false);
@@ -556,9 +558,7 @@ class _CustomerDetails extends StatelessWidget {
                     ? null
                     : () async {
                         if (fields['full_name']!.text.trim().isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('اسم العميل مطلوب')),
-                          );
+                          AppToast.show(context, 'اسم العميل مطلوب');
                           return;
                         }
                         final creditLimit = tryParseFormattedNumber(
@@ -573,12 +573,9 @@ class _CustomerDetails extends StatelessWidget {
                             creditLimit < 0 ||
                             paymentTermDays < 0 ||
                             paymentTermDays > 3650) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'تحقق من حد الائتمان ومدة السداد (0 إلى 3650 يومًا)',
-                              ),
-                            ),
+                          AppToast.show(
+                            context,
+                            'تحقق من حد الائتمان ومدة السداد (0 إلى 3650 يومًا)',
                           );
                           return;
                         }
@@ -599,9 +596,10 @@ class _CustomerDetails extends StatelessWidget {
                         } catch (error) {
                           if (!context.mounted) return;
                           setDialogState(() => saving = false);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text('تعذر تعديل العميل: $error')),
+                          AppToast.show(
+                            context,
+                            'تعذر تعديل العميل: $error',
+                            isError: true,
                           );
                         }
                       },

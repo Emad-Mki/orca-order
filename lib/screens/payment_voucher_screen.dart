@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 
 class PaymentVoucherScreen extends StatefulWidget {
   const PaymentVoucherScreen({super.key});
@@ -149,13 +150,10 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
     try {
       final response = await ApiService().sales.createPaymentVoucher(payload);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'تم إصدار سند الدفع ${response['payment_voucher_id']} '
-            'بمكافئ ${response['total_usd']} USD',
-          ),
-        ),
+      AppToast.show(
+        context,
+        'تم إصدار سند الدفع ${response['payment_voucher_id']} '
+        'بمكافئ ${response['total_usd']} USD',
       );
       Navigator.pop(context, true);
     } catch (error) {

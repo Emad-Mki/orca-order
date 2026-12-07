@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 
 class CashBoxesScreen extends StatefulWidget {
@@ -131,10 +132,7 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                 '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}',
           );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('تم تسجيل الرصيد الافتتاحي مع سجل تدقيق.')),
-      );
+      AppToast.show(context, 'تم تسجيل الرصيد الافتتاحي مع سجل تدقيق.');
       await _load();
     } catch (error) {
       if (mounted) setState(() => _error = _message(error));
@@ -211,8 +209,10 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر تحميل كشف الصندوق: ${_message(error)}')),
+        AppToast.show(
+          context,
+          'تعذر تحميل كشف الصندوق: ${_message(error)}',
+          isError: true,
         );
       }
     }

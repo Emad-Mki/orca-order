@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../screens/app_update_dialog.dart';
 import '../services/app_update_service.dart';
+import '../utils/app_toast.dart';
 
 class AppUpdateSettingsTile extends StatelessWidget {
   const AppUpdateSettingsTile({super.key});
@@ -97,17 +98,15 @@ class AppUpdateSettingsTile extends StatelessWidget {
                                 );
                               } else if (updater.status ==
                                   AppUpdateStatus.noUpdate) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content:
-                                        Text('التطبيق محدّث إلى آخر إصدار.'),
-                                  ),
+                                AppToast.show(
+                                  context,
+                                  'التطبيق محدّث إلى آخر إصدار.',
                                 );
                               } else if (updater.errorMessage != null) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(updater.errorMessage!),
-                                  ),
+                                AppToast.show(
+                                  context,
+                                  updater.errorMessage!,
+                                  isError: true,
                                 );
                               }
                             },

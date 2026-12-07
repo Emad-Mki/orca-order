@@ -7,6 +7,7 @@ import '../services/api_service.dart';
 import '../services/offers_change_notifier.dart';
 import '../utils/permissions.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 import '../widgets/product_image_widget.dart';
 
 typedef OfferRequest = Future<Map<String, dynamic>> Function(
@@ -91,19 +92,23 @@ class _OffersAdminScreenState extends State<OffersAdminScreen> {
       if (!mounted) return;
       await _load();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_error == null
+      AppToast.show(
+        context,
+        _error == null
             ? 'تم حفظ التغيير'
-            : 'تم التغيير، لكن تعذر تحديث القائمة. حاول التحديث.'),
-      ));
+            : 'تم التغيير، لكن تعذر تحديث القائمة. حاول التحديث.',
+        isError: _error != null,
+      );
     } catch (e) {
       if (mounted) {
         final uncertain = e is ApiException && e.transportFailure;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(uncertain
+        AppToast.show(
+          context,
+          uncertain
               ? 'تعذر تأكيد نتيجة العملية: $e. حدّث القائمة قبل إعادة المحاولة.'
-              : 'تعذر تنفيذ العملية: $e'),
-        ));
+              : 'تعذر تنفيذ العملية: $e',
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -529,16 +534,12 @@ class _OfferEditorState extends State<_OfferEditor> {
     if (product == null || !mounted) return;
     final units = _validUnits(product);
     if (units.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('المنتج لا يحتوي وحدة صالحة ذات سعر مضبوط'),
-      ));
+      AppToast.show(context, 'المنتج لا يحتوي وحدة صالحة ذات سعر مضبوط');
       return;
     }
     if (_bundleItems.isNotEmpty &&
         product.currency.toUpperCase() != _currency.toUpperCase()) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('يجب أن تكون جميع منتجات الحزمة بالعملة نفسها'),
-      ));
+      AppToast.show(context, 'يجب أن تكون جميع منتجات الحزمة بالعملة نفسها');
       return;
     }
     setState(() {
@@ -748,17 +749,13 @@ class _OfferEditorState extends State<_OfferEditor> {
     if (_invalidStart ||
         _invalidEnd ||
         (_start != null && _end != null && !_end!.isAfter(_start!))) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('تأكد من صحة الجدول وأن النهاية بعد البداية'),
-      ));
+      AppToast.show(context, 'تأكد من صحة الجدول وأن النهاية بعد البداية');
       return null;
     }
     List<Map<String, dynamic>> bundleItems = [];
     if (_bundleMode) {
       if (_bundleItems.length < 2) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('أضف منتجين على الأقل لإنشاء عرض مجموعة'),
-        ));
+        AppToast.show(context, 'أضف منتجين على الأقل لإنشاء عرض مجموعة');
         return null;
       }
       final keys = <String>{};
@@ -783,9 +780,7 @@ class _OfferEditorState extends State<_OfferEditor> {
             regularPrice == null ||
             oldPrice > regularPrice ||
             !keys.add(key)) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('تحقق من كمية وسعر كل منتج في الحزمة'),
-          ));
+          AppToast.show(context, 'تحقق من كمية وسعر كل منتج في الحزمة');
           return null;
         }
         bundleItems.add({
@@ -798,9 +793,7 @@ class _OfferEditorState extends State<_OfferEditor> {
         });
       }
     } else if (_product == null || _unit == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('اختر منتجاً ووحدة صالحين'),
-      ));
+      AppToast.show(context, 'اختر منتجاً ووحدة صالحين');
       return null;
     }
     final oldTotal = bundleItems.fold<double>(

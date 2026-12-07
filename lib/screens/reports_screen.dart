@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 
 class ReportsScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -328,9 +329,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
     await Clipboard.setData(ClipboardData(text: lines.join('\r\n')));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم نسخ تقرير الحسومات بصيغة CSV')),
-      );
+      AppToast.show(context, 'تم نسخ تقرير الحسومات بصيغة CSV');
     }
   }
 

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
@@ -142,7 +144,8 @@ class OrcaApp extends StatefulWidget {
   State<OrcaApp> createState() => OrcaAppState();
 }
 
-class OrcaAppState extends State<OrcaApp> with WidgetsBindingObserver {
+class OrcaAppState extends State<OrcaApp>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   Map<String, dynamic>? _session;
   int _sessionGeneration = 0;
   bool _isLoading = true;
@@ -151,6 +154,11 @@ class OrcaAppState extends State<OrcaApp> with WidgetsBindingObserver {
   late final AppUpdateService _appUpdateService;
   Timer? _autoUpdateCheckTimer;
   final Completer<void> _updateCheckSettled = Completer<void>();
+
+  final GlobalKey _appBoundaryKey = GlobalKey();
+  late final AnimationController _themeRevealController;
+  ui.Image? _themeSnapshot;
+  Offset _themeRevealOrigin = Offset.zero;
 
   // Repositories (will be injected into providers)
   late OrderRepository _orderRepository;
@@ -179,12 +187,103 @@ class OrcaAppState extends State<OrcaApp> with WidgetsBindingObserver {
     await setThemeMode(enabled ? ThemeMode.dark : ThemeMode.light);
   }
 
+  /// يبدّل الوضع النهاري/الليلي مع انتشار تدريجي من نقطة [origin].
+  /// يلتقط صورة للشاشة الحالية ويتلاشى تدريجيًا فوق الوضع الجديد دون
+  /// التأثير على التنقل أو حالة التطبيق.
+  Future<void> toggleThemeFrom(Offset origin) async {
+    if (_themeRevealController.isAnimating || _themeSnapshot != null) return;
+    final platformDark =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark;
+    final isDark = switch (_themeMode) {
+      ThemeMode.dark => true,
+      ThemeMode.light => false,
+      ThemeMode.system => platformDark,
+    };
+
+    ui.Image? snapshot;
+    try {
+      final boundary = _appBoundaryKey.currentContext?.findRenderObject();
+      if (boundary is RenderRepaintBoundary) {
+        snapshot = await boundary.toImage(
+          pixelRatio: View.of(context).devicePixelRatio,
+        );
+      }
+    } catch (error) {
+      debugPrint('Theme snapshot failed: $error');
+    }
+    if (!mounted) {
+      snapshot?.dispose();
+      return;
+    }
+
+    if (snapshot != null) {
+      setState(() {
+        _themeSnapshot = snapshot;
+        _themeRevealOrigin = origin;
+      });
+    }
+    try {
+      await setThemeMode(isDark ? ThemeMode.light : ThemeMode.dark);
+    } catch (error) {
+      debugPrint('Theme toggle failed: $error');
+      _clearThemeSnapshot();
+      return;
+    }
+    if (!mounted || _themeSnapshot == null) return;
+    unawaited(_themeRevealController.forward(from: 0));
+  }
+
+  void _onThemeRevealStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) _clearThemeSnapshot();
+  }
+
+  void _clearThemeSnapshot() {
+    final old = _themeSnapshot;
+    if (old == null) return;
+    _themeRevealController.reset();
+    if (mounted) {
+      setState(() => _themeSnapshot = null);
+    } else {
+      _themeSnapshot = null;
+    }
+    // تأجيل التخلص من الصورة حتى ينتهي الإطار الذي كان يرسمها.
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
+  Widget _buildThemeRevealOverlay(ui.Image snapshot) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _themeRevealController,
+          builder: (context, _) {
+            final t = Curves.easeInOut.transform(_themeRevealController.value);
+            return ClipPath(
+              clipper: _ThemeRevealClipper(
+                origin: _themeRevealOrigin,
+                progress: t,
+              ),
+              child: Opacity(
+                opacity: 1 - t,
+                child: RawImage(image: snapshot, fit: BoxFit.fill),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     _database = AppDatabase();
     _appUpdateService = AppUpdateService();
     _themeMode = widget.initialThemeMode;
+    _themeRevealController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    )..addStatusListener(_onThemeRevealStatus);
     WidgetsBinding.instance.addObserver(this);
     _initRepositories();
     ApiService().onSessionExpired = _handleSessionExpired;
@@ -230,6 +329,8 @@ class OrcaAppState extends State<OrcaApp> with WidgetsBindingObserver {
     _autoUpdateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _appUpdateService.dispose();
+    _themeRevealController.dispose();
+    _themeSnapshot?.dispose();
     super.dispose();
   }
 
@@ -333,52 +434,62 @@ class OrcaAppState extends State<OrcaApp> with WidgetsBindingObserver {
               previous ?? DraftsProvider(localRepo),
         ),
       ],
-      child: MaterialApp(
-        navigatorKey: DeepLinkService.navigatorKey,
-        title: 'Orca Order',
-        debugShowCheckedModeBanner: false,
-        builder: (context, child) {
-          final theme = Theme.of(context);
-          final statusBarColor =
-              theme.appBarTheme.backgroundColor ?? theme.colorScheme.primary;
-          final isDark = theme.brightness == Brightness.dark;
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: SystemUiOverlayStyle(
-              statusBarColor: statusBarColor,
-              statusBarIconBrightness: Brightness.light,
-              statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-              systemNavigationBarColor: theme.colorScheme.surface,
-              systemNavigationBarIconBrightness:
-                  isDark ? Brightness.light : Brightness.dark,
-            ),
-            child: SafeArea(
-              bottom: true,
-              child: child ?? const SizedBox.shrink(),
-            ),
-          );
-        },
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        themeMode: _themeMode,
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        supportedLocales: const [
-          Locale('ar'),
-          Locale('en'),
-        ],
-        locale: const Locale('ar'),
-        home: _session == null
-            ? LoginPage(onLoginSuccess: _saveSession)
-            : _mustChangePassword(_session!)
-                ? ForcePasswordChangeScreen(onComplete: _logout)
-                : HomePage(
-                    session: _session!,
-                    onLogout: _logout,
-                    tutorialGate: _updateCheckSettled.future,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            key: _appBoundaryKey,
+            child: MaterialApp(
+              navigatorKey: DeepLinkService.navigatorKey,
+              title: 'Orca Order',
+              debugShowCheckedModeBanner: false,
+              builder: (context, child) {
+                final theme = Theme.of(context);
+                final statusBarColor = theme.appBarTheme.backgroundColor ??
+                    theme.colorScheme.primary;
+                final isDark = theme.brightness == Brightness.dark;
+                return AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: SystemUiOverlayStyle(
+                    statusBarColor: statusBarColor,
+                    statusBarIconBrightness: Brightness.light,
+                    statusBarBrightness:
+                        isDark ? Brightness.dark : Brightness.light,
+                    systemNavigationBarColor: theme.colorScheme.surface,
+                    systemNavigationBarIconBrightness:
+                        isDark ? Brightness.light : Brightness.dark,
                   ),
+                  child: SafeArea(
+                    bottom: true,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                );
+              },
+              theme: AppTheme.lightTheme,
+              darkTheme: AppTheme.darkTheme,
+              themeMode: _themeMode,
+              localizationsDelegates: const [
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              supportedLocales: const [
+                Locale('ar'),
+                Locale('en'),
+              ],
+              locale: const Locale('ar'),
+              home: _session == null
+                  ? LoginPage(onLoginSuccess: _saveSession)
+                  : _mustChangePassword(_session!)
+                      ? ForcePasswordChangeScreen(onComplete: _logout)
+                      : HomePage(
+                          session: _session!,
+                          onLogout: _logout,
+                          tutorialGate: _updateCheckSettled.future,
+                        ),
+            ),
+          ),
+          if (_themeSnapshot != null) _buildThemeRevealOverlay(_themeSnapshot!),
+        ],
       ),
     );
   }
@@ -389,4 +500,35 @@ class OrcaAppState extends State<OrcaApp> with WidgetsBindingObserver {
         value == 1 ||
         const {'1', 'true', 'yes'}.contains(value?.toString().toLowerCase());
   }
+}
+
+class _ThemeRevealClipper extends CustomClipper<Path> {
+  const _ThemeRevealClipper({required this.origin, required this.progress});
+
+  final Offset origin;
+  final double progress;
+
+  @override
+  Path getClip(Size size) {
+    final corners = [
+      Offset.zero,
+      Offset(size.width, 0),
+      Offset(0, size.height),
+      size.bottomRight(Offset.zero),
+    ];
+    final maxRadius = corners
+        .map((corner) => (corner - origin).distance)
+        .reduce((a, b) => a > b ? a : b);
+    return Path.combine(
+      PathOperation.difference,
+      Path()..addRect(Offset.zero & size),
+      Path()
+        ..addOval(
+            Rect.fromCircle(center: origin, radius: maxRadius * progress)),
+    );
+  }
+
+  @override
+  bool shouldReclip(covariant _ThemeRevealClipper oldClipper) =>
+      oldClipper.origin != origin || oldClipper.progress != progress;
 }

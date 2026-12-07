@@ -7,14 +7,20 @@ import '../services/api_service.dart';
 import '../services/deep_link_service.dart';
 import '../services/fcm_service.dart';
 import '../providers/notification_provider.dart';
+import '../main.dart';
+import '../widgets/action_fab_label.dart';
+import '../widgets/backup_stale_banner.dart';
 import '../widgets/notification_badge.dart';
+import '../widgets/sham_cash_entry.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:showcaseview/showcaseview.dart';
 import '../services/app_update_service.dart';
 import '../services/guide_coordinator.dart';
+import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 import 'screens.dart';
+import 'product_favorites_screen.dart';
 
 class HomePage extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -152,8 +158,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر حفظ حالة الشرح: $error')),
+        AppToast.show(
+          context,
+          'تعذر حفظ حالة الشرح: $error',
+          isError: true,
         );
       }
     }
@@ -170,9 +178,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         !_guideGateOpen ||
         !_notificationsInitialized) {
       if (manual && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('سيكون الشرح متاحًا بعد اكتمال تهيئة التطبيق.'),
-        ));
+        AppToast.show(context, 'سيكون الشرح متاحًا بعد اكتمال تهيئة التطبيق.');
       }
       return;
     }
@@ -192,9 +198,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               WidgetsBinding.instance.lifecycleState !=
                   AppLifecycleState.resumed)) {
         if (manual && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('تعذر عرض الشرح الآن. أعد المحاولة لاحقًا.'),
-          ));
+          AppToast.show(
+            context,
+            'تعذر عرض الشرح الآن. أعد المحاولة لاحقًا.',
+            isError: true,
+          );
         }
         return;
       }
@@ -208,8 +216,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (error) {
       GuideCoordinator.release(_interruptGuideCallback);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر عرض الشرح: $error')),
+        AppToast.show(
+          context,
+          'تعذر عرض الشرح: $error',
+          isError: true,
         );
       }
     } finally {
@@ -264,20 +274,16 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await FcmService.instance.handlePendingTap();
     FcmService.instance.onForegroundMessage = () async {
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);
       await notificationProvider.load();
       if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: const Text('لديك إشعار جديد'),
-            action: SnackBarAction(
-              label: 'عرض',
-              onPressed: () => navigator.push(
-                MaterialPageRoute(
-                  builder: (_) => const NotificationsScreen(),
-                ),
-              ),
+        AppToast.show(
+          context,
+          'لديك إشعار جديد',
+          actionLabel: 'عرض',
+          onAction: () => navigator.push(
+            MaterialPageRoute(
+              builder: (_) => const NotificationsScreen(),
             ),
           ),
         );
@@ -434,8 +440,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (error) {
       debugPrint('Unable to load live customer balance: $error');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر تحديث رصيدك الحالي: $error')),
+        AppToast.show(
+          context,
+          'تعذر تحديث رصيدك الحالي: $error',
+          isError: true,
         );
       }
     } finally {
@@ -616,6 +624,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         'الملف الشخصي',
         () => _navigate(ProfileScreen(session: widget.session)),
       ),
+      const ShamCashEntry(menu: true),
+      if (PermissionHelper.hasPermission(userRole, AppPermission.viewProducts))
+        _buildMenuOption(
+          Icons.favorite_border,
+          'المنتجات المفضلة',
+          () => _navigate(ProductFavoritesScreen(session: widget.session)),
+        ),
       _buildMenuSection('الإعدادات'),
       _buildMenuOption(
         Icons.settings_outlined,
@@ -711,6 +726,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(ReportsScreen(session: widget.session))),
         _buildMenuOption(Icons.manage_accounts, 'إدارة الحسابات',
             () => _navigate(UserManagementScreen(session: widget.session))),
+        _buildMenuOption(Icons.backup_table, 'سجل النسخ الاحتياطي',
+            () => _navigate(BackupSettingsScreen(
+                session: widget.session, logsOnly: true))),
       ]);
     } else if (userRole == AppRole.warehouse) {
       options.addAll([
@@ -851,7 +869,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 final navigator = Navigator.of(context);
                 final notificationProvider =
                     context.read<NotificationProvider>();
-                final messenger = ScaffoldMessenger.of(context);
                 navigator.pop();
                 String? logoutError;
                 String? deviceId;
@@ -870,9 +887,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       'تم إنهاء الجلسة محلياً، وتعذر تأكيد الإبطال على الخادم: $error';
                 }
                 if (mounted && logoutError != null) {
-                  messenger.showSnackBar(
-                    SnackBar(content: Text(logoutError)),
-                  );
+                  AppToast.show(context, logoutError, isError: true);
                 }
                 if (mounted) {
                   navigator.popUntil((route) => route.isFirst);
@@ -904,10 +919,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Image.asset('assets/images/logo.png',
-                  height: 30,
-                  errorBuilder: (_, __, ___) =>
-                      const Icon(Icons.shopping_basket)),
+              Semantics(
+                button: true,
+                label: 'تبديل الوضع النهاري والليلي',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) => context
+                      .findAncestorStateOfType<OrcaAppState>()
+                      ?.toggleThemeFrom(details.globalPosition),
+                  child: Image.asset('assets/images/logo.png',
+                      height: 30,
+                      errorBuilder: (_, __, ___) =>
+                          const Icon(Icons.shopping_basket)),
+                ),
+              ),
               const SizedBox(width: 8),
               const Text('أوركا أوردر',
                   style: TextStyle(fontWeight: FontWeight.bold)),
@@ -922,13 +947,21 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         body: SafeArea(
           bottom: false,
-          child: PageView.builder(
-            controller: _pageController,
-            itemCount: _navItems.length - 1,
-            onPageChanged: (index) => setState(() => selectedIndex = index),
-            itemBuilder: (context, index) => _KeepAlivePage(
-              child: _navItems[index].builder!(widget.session),
-            ),
+          child: Column(
+            children: [
+              if (userRole == AppRole.admin)
+                BackupStaleBanner(session: widget.session),
+              Expanded(
+                child: PageView.builder(
+                  controller: _pageController,
+                  itemCount: _navItems.length - 1,
+                  onPageChanged: (index) => setState(() => selectedIndex = index),
+                  itemBuilder: (context, index) => _KeepAlivePage(
+                    child: _navItems[index].builder!(widget.session),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         floatingActionButton: selectedIndex == 2 &&
@@ -942,8 +975,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     FloatingActionButton.extended(
                       heroTag: 'new-sales-invoice',
                       onPressed: () => _pushScreen(const SalesInvoiceScreen()),
-                      icon: const Icon(Icons.point_of_sale),
-                      label: const Text('فاتورة جديدة'),
+                      icon: const Icon(Icons.receipt_long),
+                      label: const ActionFabLabel('فاتورة جديدة'),
                     ),
                     const SizedBox(height: 12),
                   ],
@@ -958,7 +991,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             : NewOrderScreen(session: widget.session),
                       ),
                       icon: const Icon(Icons.add_shopping_cart),
-                      label: Text(
+                      label: ActionFabLabel(
                         userRole == AppRole.salesperson
                             ? 'فاتورة نقدية'
                             : 'إضافة طلب',

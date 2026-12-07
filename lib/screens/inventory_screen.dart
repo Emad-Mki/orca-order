@@ -9,6 +9,7 @@ import 'homepage_screen.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 
 class InventoryScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -162,10 +163,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             !qty.isFinite ||
                             qty <= 0 ||
                             noteCtrl.text.trim().isEmpty) {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(const SnackBar(
-                            content: Text('أدخل كمية موجبة وسبب التسوية'),
-                          ));
+                          AppToast.show(context, 'أدخل كمية موجبة وسبب التسوية');
                           return;
                         }
 
@@ -174,7 +172,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         final homeState =
                             context.findAncestorStateOfType<HomePageState>();
                         final session = homeState?.widget.session;
-                        final scaffoldMessenger = ScaffoldMessenger.of(context);
+                        final pageContext = this.context;
                         final navigator = Navigator.of(context);
 
                         try {
@@ -190,15 +188,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
                           navigator.pop();
                           await _fetchInventory();
-                          scaffoldMessenger.showSnackBar(const SnackBar(
-                              content: Text('تم تحديث المخزون'),
-                              backgroundColor: Colors.green));
+                          AppToast.show(pageContext, 'تم تحديث المخزون');
                         } catch (e) {
                           if (context.mounted) {
                             setDialogState(() => saving = false);
                           }
-                          scaffoldMessenger
-                              .showSnackBar(SnackBar(content: Text('خطأ: $e')));
+                          AppToast.show(pageContext, 'خطأ: $e', isError: true);
                         }
                       },
                 child: const Text('حفظ'),
@@ -301,18 +296,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           damaged < 0 ||
                           inbound < 0 ||
                           noteController.text.trim().length < 3) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('تحقق من الكميات والسبب المطلوب'),
-                          ),
-                        );
+                        AppToast.show(context, 'تحقق من الكميات والسبب المطلوب');
                         return;
                       }
                       setDialogState(() => saving = true);
                       final homeState =
                           context.findAncestorStateOfType<HomePageState>();
                       final session = homeState?.widget.session;
-                      final messenger = ScaffoldMessenger.of(context);
+                      final pageContext = this.context;
                       final navigator = Navigator.of(context);
                       try {
                         await ApiService().post({
@@ -327,17 +318,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         });
                         navigator.pop();
                         await _fetchInventory();
-                        messenger.showSnackBar(const SnackBar(
-                          content: Text('تم تحديث حالة المخزون'),
-                          backgroundColor: Colors.green,
-                        ));
+                        AppToast.show(pageContext, 'تم تحديث حالة المخزون');
                       } catch (e) {
                         if (context.mounted) {
                           setDialogState(() => saving = false);
                         }
-                        messenger.showSnackBar(
-                          SnackBar(content: Text('تعذر تحديث المخزون: $e')),
-                        );
+                        AppToast.show(pageContext, 'تعذر تحديث المخزون: $e',
+                            isError: true);
                       }
                     },
               child: const Text('حفظ'),
@@ -358,7 +345,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
   Future<void> _showReservationPolicyDialog() async {
     final homeState = context.findAncestorStateOfType<HomePageState>();
     final session = homeState?.widget.session;
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final response = await ApiService().post({
         'action': 'order_reservation_settings_get',
@@ -393,11 +379,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               onPressed: () {
                 final value = int.tryParse(controller.text.trim());
                 if (value == null || value < 1 || value > 720) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('أدخل مدة صحيحة بين 1 و720 ساعة'),
-                    ),
-                  );
+                  AppToast.show(context, 'أدخل مدة صحيحة بين 1 و720 ساعة');
                   return;
                 }
                 Navigator.pop(context, value);
@@ -415,14 +397,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
         'username': session?['username'],
         'token': session?['token'],
       });
-      messenger.showSnackBar(
-        SnackBar(content: Text('تم تحديث مدة الحجز إلى $hours ساعة')),
-      );
+      AppToast.show(context, 'تم تحديث مدة الحجز إلى $hours ساعة');
     } catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('تعذر تحديث سياسة الحجز: $e')),
-      );
+      AppToast.show(context, 'تعذر تحديث سياسة الحجز: $e', isError: true);
     }
   }
 
@@ -461,7 +439,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               if (qty <= 0) return;
 
               final navigator = Navigator.of(context);
-              final messenger = ScaffoldMessenger.of(context);
+              final pageContext = this.context;
               final session = context
                   .findAncestorStateOfType<HomePageState>()
                   ?.widget
@@ -477,11 +455,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 });
                 if (!mounted) return;
                 navigator.pop();
-                messenger.showSnackBar(const SnackBar(
-                    content: Text('تم إرسال طلب النواقص للمسؤول')));
+                AppToast.show(pageContext, 'تم إرسال طلب النواقص للمسؤول');
               } catch (e) {
                 if (!mounted) return;
-                messenger.showSnackBar(SnackBar(content: Text('خطأ: $e')));
+                AppToast.show(pageContext, 'خطأ: $e', isError: true);
               }
             },
             child: const Text('إرسال الطلب'),

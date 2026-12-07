@@ -11,6 +11,7 @@ import '../services/api_service.dart';
 import '../services/public_app_content.dart';
 import '../utils/entity_ids.dart';
 import '../utils/permissions.dart';
+import '../utils/app_toast.dart';
 import 'contact_screen.dart';
 
 class SupportScreen extends StatefulWidget {
@@ -136,7 +137,7 @@ class _SupportScreenState extends State<SupportScreen> {
         _attachmentName = file.name;
       });
     } catch (error) {
-      if (mounted) _message('تعذر اختيار الصورة: $error');
+      if (mounted) _message('تعذر اختيار الصورة: $error', isError: true);
     }
   }
 
@@ -188,7 +189,7 @@ class _SupportScreenState extends State<SupportScreen> {
       _message('تم إرسال البلاغ ${response['ticket_id'] ?? ''}.');
       await _loadTickets();
     } catch (error) {
-      if (mounted) _message('تعذر إرسال البلاغ: $error');
+      if (mounted) _message('تعذر إرسال البلاغ: $error', isError: true);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -210,7 +211,7 @@ class _SupportScreenState extends State<SupportScreen> {
       _message('تم تحديث البلاغ.');
       await _loadTickets();
     } catch (error) {
-      if (mounted) _message('تعذر تحديث البلاغ: $error');
+      if (mounted) _message('تعذر تحديث البلاغ: $error', isError: true);
     }
   }
 
@@ -229,8 +230,8 @@ class _SupportScreenState extends State<SupportScreen> {
         _ => 'مفتوح',
       };
 
-  void _message(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  void _message(String value, {bool isError = false}) {
+    AppToast.show(context, value, isError: isError);
   }
 
   @override

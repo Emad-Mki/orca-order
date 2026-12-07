@@ -9,6 +9,7 @@ import '../models/product.dart';
 import '../repositories/order_repository.dart';
 import '../repositories/product_repository.dart';
 import '../services/database_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/smart_product_search.dart';
@@ -182,9 +183,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
 
     if (selectedProduct == null || !mounted) return;
     if (_items.any((item) => item.code == selectedProduct.code)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('هذا الصنف موجود في الطلب بالفعل')),
-      );
+      AppToast.show(context, 'هذا الصنف موجود في الطلب بالفعل');
       return;
     }
 
@@ -256,9 +255,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
-    );
+    AppToast.show(context, message, isError: true);
   }
 
   @override

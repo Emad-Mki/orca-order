@@ -10,6 +10,7 @@ import '../screens/product_detail_screen.dart';
 import '../screens/customer_statement_screen.dart';
 import '../screens/sales_invoices_screen.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 import 'guide_coordinator.dart';
 
@@ -82,25 +83,10 @@ class DeepLinkService {
     final data = _pendingNotification;
     if (data == null) return;
     _pendingNotification = null;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(
-      const SnackBar(
-        duration: Duration(seconds: 20),
-        content: Row(
-          children: [
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white,
-              ),
-            ),
-            SizedBox(width: 12),
-            Text('جارٍ تحميل محتوى الإشعار...'),
-          ],
-        ),
-      ),
+    AppToast.show(
+      context,
+      'جارٍ تحميل محتوى الإشعار...',
+      duration: const Duration(seconds: 20),
     );
 
     final notification = NotificationModel.fromJson(data);
@@ -108,17 +94,21 @@ class DeepLinkService {
       session['role']?.toString().trim() ?? '',
     );
     if (!canOpenForSession(notification, session)) {
-      messenger?.hideCurrentSnackBar();
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('لا تملك صلاحية فتح هذا الإشعار')),
+      AppToast.hide();
+      AppToast.show(
+        context,
+        'لا تملك صلاحية فتح هذا الإشعار',
+        isError: true,
       );
       return;
     }
     final uri = Uri.tryParse(notification.deepLink);
     if (uri == null || uri.hasScheme || uri.hasAuthority) {
-      messenger?.hideCurrentSnackBar();
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('رابط الإشعار غير صالح')),
+      AppToast.hide();
+      AppToast.show(
+        context,
+        'رابط الإشعار غير صالح',
+        isError: true,
       );
       return;
     }
@@ -151,7 +141,7 @@ class DeepLinkService {
             session: session,
           ),
         ));
-        messenger?.hideCurrentSnackBar();
+        AppToast.hide();
         return;
       }
 
@@ -164,7 +154,7 @@ class DeepLinkService {
         navigator.push(MaterialPageRoute(
           builder: (_) => SalesInvoicesScreen(session: session),
         ));
-        messenger?.hideCurrentSnackBar();
+        AppToast.hide();
         return;
       }
 
@@ -185,7 +175,7 @@ class DeepLinkService {
         navigator.push(MaterialPageRoute(
           builder: (_) => const CustomerStatementScreen(),
         ));
-        messenger?.hideCurrentSnackBar();
+        AppToast.hide();
         return;
       }
 
@@ -224,22 +214,22 @@ class DeepLinkService {
                 session: session,
               ),
             ));
-            messenger?.hideCurrentSnackBar();
+            AppToast.hide();
             return;
           }
         }
       }
     } catch (error) {
-      messenger?.hideCurrentSnackBar();
-      if (messenger != null) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('تعذر فتح تفاصيل الإشعار: $error')),
-        );
-      }
+      AppToast.hide();
+      AppToast.show(
+        context,
+        'تعذر فتح تفاصيل الإشعار: $error',
+        isError: true,
+      );
       return;
     }
 
-    messenger?.hideCurrentSnackBar();
+    AppToast.hide();
     navigator.push(MaterialPageRoute(
       builder: (_) => const NotificationsScreen(),
     ));

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/product.dart';
 import '../providers/products_provider.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 import '../widgets/product_image_widget.dart';
 import '../widgets/app_motion.dart';
@@ -86,14 +87,11 @@ class _DashboardScreenState extends State<DashboardScreen>
       return;
     }
     final seconds = (remaining.inMilliseconds / 1000).ceil();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'يرجى الانتظار قليلًا قبل التحديث مجددًا'
-          '${seconds > 0 ? ' (باقي $seconds ثانية)' : ''}',
-        ),
-        duration: const Duration(seconds: 2),
-      ),
+    AppToast.show(
+      context,
+      'يرجى الانتظار قليلًا قبل التحديث مجددًا'
+      '${seconds > 0 ? ' (باقي $seconds ثانية)' : ''}',
+      duration: const Duration(seconds: 2),
     );
   }
 

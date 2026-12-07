@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 
 /// شاشة سجل التدقيق (Audit Log)
 class AuditLogScreen extends StatefulWidget {
@@ -35,9 +36,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('خطأ: $e')),
-        );
+        AppToast.show(context, 'خطأ: $e', isError: true);
       }
     }
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_update_service.dart';
+import '../utils/app_toast.dart';
 
 class AppUpdateDialog extends StatelessWidget {
   final bool requiredUpdate;
@@ -190,8 +191,10 @@ class AppUpdateDialog extends StatelessWidget {
               if (launched && context.mounted) Navigator.pop(context);
             } catch (error) {
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('تعذر فتح مثبت Android: $error')),
+              AppToast.show(
+                context,
+                'تعذر فتح مثبت Android: $error',
+                isError: true,
               );
             }
           },

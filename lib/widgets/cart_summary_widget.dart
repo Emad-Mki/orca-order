@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/order_item.dart';
 import '../models/product.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 import 'product_image_widget.dart';
 import 'guided_tour.dart';
 import '../services/guide_coordinator.dart';
@@ -298,11 +299,9 @@ class CartSummaryWidget extends StatelessWidget {
                                               controller.text =
                                                   (item.quantity ?? 0)
                                                       .toString();
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                const SnackBar(
-                                                    content: Text(
-                                                        'أدخل كمية صحيحة أكبر من صفر')),
+                                              AppToast.show(
+                                                context,
+                                                'أدخل كمية صحيحة أكبر من صفر',
                                               );
                                               setDialogState(() {});
                                             }

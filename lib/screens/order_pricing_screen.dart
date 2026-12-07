@@ -15,6 +15,7 @@ import '../models/order.dart';
 import '../widgets/product_image_widget.dart';
 import '../services/api_service.dart';
 import '../utils/order_discount.dart';
+import '../utils/app_toast.dart';
 
 import '../services/database_service.dart';
 
@@ -332,9 +333,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
     if (choice == 'save') {
       final saved = await _saveLocalDraft();
       if (!saved && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('تعذر حفظ المسودة على هذا الجهاز'),
-        ));
+        AppToast.show(
+          context,
+          'تعذر حفظ المسودة على هذا الجهاز',
+          isError: true,
+        );
         return;
       }
     }
@@ -343,9 +346,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
         await (await SharedPreferences.getInstance()).remove(_localDraftKey);
       } catch (error) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('تعذر حذف مسودة التسعير: $error'),
-          ));
+          AppToast.show(
+            context,
+            'تعذر حذف مسودة التسعير: $error',
+            isError: true,
+          );
         }
         return;
       }
@@ -546,9 +551,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
     } on FormatException catch (error) {
       await preferences.remove(_localDraftKey);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('تعذر استعادة مسودة التسعير: ${error.message}'),
-        ));
+        AppToast.show(
+          context,
+          'تعذر استعادة مسودة التسعير: ${error.message}',
+          isError: true,
+        );
       }
     }
   }
@@ -671,10 +678,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
 
     final discountCalculation = _discountCalculation;
     if (discountCalculation == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text(
-            'قيمة الحسم غير صالحة. استخدم مبلغاً مثل 25.50 أو نسبة مثل 10%.'),
-      ));
+      AppToast.show(
+        context,
+        'قيمة الحسم غير صالحة. استخدم مبلغاً مثل 25.50 أو نسبة مثل 10%.',
+        isError: true,
+      );
       return;
     }
     final currentOrder =
@@ -690,9 +698,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
             oldDiscountType != discountCalculation.type ||
             oldDiscountInput != discountCalculation.input;
     if (discountChanged && _discountReasonController.text.trim().length < 3) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('أدخل سبباً مختصراً لتعديل الحسم'),
-      ));
+      AppToast.show(context, 'أدخل سبباً مختصراً لتعديل الحسم');
       return;
     }
 
@@ -835,13 +841,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
           debugPrint('Pricing draft cleanup failed: ${error.runtimeType}');
         }
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(submitForCustomer
-                ? 'تم اعتماد وإرسال التسعير بنجاح'
-                : 'تم حفظ مسودة التسعير'),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-          ),
+        AppToast.show(
+          context,
+          submitForCustomer
+              ? 'تم اعتماد وإرسال التسعير بنجاح'
+              : 'تم حفظ مسودة التسعير',
         );
         popAfterGuard(context,
             allowPop: () => setState(() => _allowPop = true), result: true);
@@ -850,11 +854,10 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('خطأ: $e'),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ),
+      AppToast.show(
+        context,
+        'خطأ: $e',
+        isError: true,
       );
     } finally {
       if (mounted) setState(() => _isSaving = false);

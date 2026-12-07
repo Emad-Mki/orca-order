@@ -7,6 +7,7 @@ import '../models/notification_model.dart';
 import '../providers/notification_provider.dart';
 import '../services/deep_link_service.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../widgets/notification_tile.dart';
 
 class NotificationsScreen extends StatefulWidget {
@@ -42,22 +43,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _open(NotificationModel notification) async {
     final provider = context.read<NotificationProvider>();
-    final messenger = ScaffoldMessenger.of(context);
     final currentUserId =
         ApiService().currentUser?['user_id']?.toString() ?? '';
     if (['failed', 'pending'].contains(notification.status) &&
         notification.targetUserId != currentUserId) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(notification.lastError ?? 'تعذر إرسال الإشعار'),
-        ),
+      AppToast.show(
+        context,
+        notification.lastError ?? 'تعذر إرسال الإشعار',
+        isError: true,
       );
       return;
     }
     unawaited(provider.markRead(notification.id).then((marked) {
       if (!marked && mounted) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(provider.error ?? 'تعذر تحديث حالة الإشعار')),
+        AppToast.show(
+          context,
+          provider.error ?? 'تعذر تحديث حالة الإشعار',
+          isError: true,
         );
       }
     }));
@@ -82,13 +84,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           if (provider.unreadCount > 0)
             TextButton(
               onPressed: () async {
-                final messenger = ScaffoldMessenger.of(context);
                 final success = await provider.markAllRead();
                 if (!success && mounted) {
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text(provider.error ?? 'تعذر تحديث الإشعارات'),
-                    ),
+                  AppToast.show(
+                    context,
+                    provider.error ?? 'تعذر تحديث الإشعارات',
+                    isError: true,
                   );
                 }
               },
@@ -151,16 +152,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 ? () async {
                                     final retryProvider =
                                         context.read<NotificationProvider>();
-                                    final messenger =
-                                        ScaffoldMessenger.of(context);
                                     final success = await retryProvider
                                         .retry(visible[index].id);
                                     if (!success && mounted) {
-                                      messenger.showSnackBar(
-                                        SnackBar(
-                                          content: Text(provider.error ??
-                                              'تعذرت إعادة الإرسال'),
-                                        ),
+                                      AppToast.show(
+                                        context,
+                                        provider.error ?? 'تعذرت إعادة الإرسال',
+                                        isError: true,
                                       );
                                     }
                                   }

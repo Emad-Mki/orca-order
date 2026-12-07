@@ -271,6 +271,13 @@ function _displayTextByIdForPrint_(sheetName, idColumn, valueColumn) {
   return result;
 }
 
+// Phone of the signed-in account only, read as display text (keeps leading 0 / +).
+function _ownPhoneText_(userId) {
+  const id = String(userId || '').trim();
+  if (!id) return '';
+  return _displayTextByIdForPrint_('Users', 'user_id', 'phone')[id] || '';
+}
+
 function _customerPhonesForPrint_() {
   return _displayTextByIdForPrint_('Customers', 'customer_id', 'phone');
 }
@@ -1589,6 +1596,13 @@ function doPost(e) {
         false
       );
     }
+    if (_backupMaintenanceActive_() && BACKUP_MAINTENANCE_ALLOWED_.indexOf(action) === -1) {
+      throw _apiError(
+        'MAINTENANCE',
+        'التطبيق في وضع صيانة لاستعادة النسخة الاحتياطية؛ حاول بعد قليل',
+        true
+      );
+    }
     if (action === 'invoice_template_update') _invoiceTemplateRejectDuplicateJsonKeys_(rawBody);
 
     // تسجيل النشاط (Audit Log)
@@ -1599,7 +1613,14 @@ function doPost(e) {
         result = _handleLogout(token, body.device_id, user);
         break;
       case 'validate_session':
-        result = { valid: true, user: { username: user.username, role: user.role } };
+        result = {
+          valid: true,
+          user: {
+            username: user.username,
+            role: user.role,
+            phone: _ownPhoneText_(user.user_id)
+          }
+        };
         break;
       case 'offer_list':
         result = _handleOfferList_(body, user);
@@ -1615,6 +1636,9 @@ function doPost(e) {
       case 'getProducts':
       case 'products':
         result = _handleProducts(body, user);
+        break;
+      case 'product_share_image':
+        result = _handleProductShareImage_(body, user);
         break;
       case 'product_search':
       case 'searchProducts':
@@ -1760,6 +1784,28 @@ function doPost(e) {
       case 'getCustomerStatement':
       case 'get_customer_statement':
         result = _handleGetCustomerStatement(body, user);
+        break;
+      case 'sham_cash_get':
+        result = _handleShamCashGet_(body, user);
+        break;
+      case 'sham_cash_image':
+        result = _handleShamCashImage_(body, user);
+        break;
+      case 'sham_cash_update':
+        result = _handleShamCashUpdate_(body, user);
+        break;
+      case 'backup_create':
+      case 'backup_list':
+      case 'backup_status':
+      case 'backup_logs':
+      case 'backup_settings_get':
+      case 'backup_settings_update':
+      case 'backup_restore_preview':
+      case 'backup_restore':
+      case 'backup_pin':
+      case 'backup_verify':
+      case 'backup_delete':
+        result = _handleBackupAction_(action, body, user);
         break;
       case 'exportStatement':
         result = _handleExportStatement(body, user);
@@ -2020,6 +2066,7 @@ function _canonicalizeApiAction_(action) {
   const aliases = {
     record_payment: 'recordPayment',
     markNotificationRead: 'markNotificationAsRead',
+    backupData: 'backup_create',
   };
   return aliases[value] || value;
 }
@@ -2098,6 +2145,7 @@ function _handleLogin(body) {
       can_view_wholesale_price: _isTrue_(u.can_view_wholesale_price),
       id: u.user_id,
       name: u.full_name,
+      phone: _ownPhoneText_(u.user_id),
     },
     user: {
       user_id: u.user_id,
@@ -2105,6 +2153,7 @@ function _handleLogin(body) {
       username: u.username,
       full_name: u.full_name,
       name: u.full_name,
+      phone: _ownPhoneText_(u.user_id),
       role: role,
       customer_id: u.customer_id,
       last_login: loginUpdates.last_login,
@@ -2350,6 +2399,947 @@ function _publicAppSettings_() {
     };
   } catch (error) {
     throw _apiError('APP_SETTINGS_INVALID', 'تعذر قراءة إعدادات التطبيق', false);
+  }
+}
+
+/* ---------------- النسخ الاحتياطي ---------------- */
+const BACKUP_FOLDER_NAME_ = 'Orca_Backups';
+const BACKUP_APP_VERSION_ = '1.3.0';
+const BACKUP_MAINTENANCE_TTL_MS_ = 15 * 60 * 1000;
+const BACKUP_EXCLUDED_SHEETS_ = ['Sessions', 'Audit_Log'];
+const BACKUP_KEEP_DAILY_ = 14;
+const BACKUP_KEEP_WEEKLY_ = 8;
+const BACKUP_KEEP_SAFETY_ = 5;
+const BACKUP_MAX_ATTEMPTS_ = 3;
+const BACKUP_RESTORE_CONFIRM_ = 'استعادة';
+const BACKUP_MAINTENANCE_ALLOWED_ = ['logout', 'validate_session', 'backup_status', 'backup_list', 'backup_logs'];
+const BACKUP_WEEKDAY_NAMES_ = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const BACKUP_SETTINGS_DEFAULTS_ = { schedule: 'off', hour: 2, weekday: 1, notify_email: '', email_enabled: false, version: '' };
+
+function _backupWrap_(fn) {
+  try {
+    return fn();
+  } catch (error) {
+    const code = String((error && error.code) || '');
+    if (code.indexOf('BACKUP_') === 0 || ['BUSY', 'UNKNOWN_ACTION', 'PASSWORD_CHANGE_RATE_LIMITED'].includes(code)) throw error;
+    Logger.log('Backup error: ' + (error && error.message));
+    throw _apiError('BACKUP_FAILED', 'تعذر تنفيذ عملية النسخ الاحتياطي؛ راجع سجل العمليات', true);
+  }
+}
+
+function _backupWithLock_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw _apiError('BUSY', 'عملية نسخ أخرى قيد التنفيذ؛ حاول بعد قليل', true);
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _backupRootFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const storedId = props.getProperty('BACKUP_FOLDER_ID');
+  if (storedId) {
+    try {
+      const stored = DriveApp.getFolderById(storedId);
+      if (!stored.isTrashed()) return stored;
+    } catch (error) {
+      Logger.log('Stored backup folder unavailable; searching by name');
+    }
+  }
+  let folder = null;
+  const named = DriveApp.getFoldersByName(BACKUP_FOLDER_NAME_);
+  while (named.hasNext() && !folder) {
+    const candidate = named.next();
+    if (!candidate.isTrashed()) folder = candidate;
+  }
+  if (!folder) folder = DriveApp.createFolder(BACKUP_FOLDER_NAME_);
+  try {
+    folder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+  } catch (error) {
+    Logger.log('Could not restrict backup folder sharing');
+  }
+  props.setProperty('BACKUP_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+// يقبل فقط مجلدات نسخ مباشرة داخل Orca_Backups لمنع الوصول إلى أي مجلد آخر.
+function _backupFolderFor_(backupId) {
+  const id = String(backupId || '').trim();
+  const notFound = () => _apiError('BACKUP_NOT_FOUND', 'النسخة الاحتياطية غير موجودة', false);
+  if (!/^[A-Za-z0-9_-]{10,}$/.test(id)) throw notFound();
+  const root = _backupRootFolder_();
+  let folder = null;
+  try {
+    folder = DriveApp.getFolderById(id);
+  } catch (error) {
+    throw notFound();
+  }
+  const parents = folder.getParents();
+  let inRoot = false;
+  while (parents.hasNext()) {
+    if (parents.next().getId() === root.getId()) inRoot = true;
+  }
+  if (!inRoot || folder.isTrashed()) throw notFound();
+  return folder;
+}
+
+function _backupReadMeta_(folder) {
+  const files = folder.getFilesByName('metadata.json');
+  if (!files.hasNext()) return null;
+  try {
+    const meta = JSON.parse(files.next().getBlob().getDataAsString());
+    return meta && typeof meta === 'object' ? meta : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function _backupWriteMeta_(folder, meta) {
+  const content = JSON.stringify(meta, null, 2);
+  const files = folder.getFilesByName('metadata.json');
+  if (files.hasNext()) files.next().setContent(content);
+  else folder.createFile('metadata.json', content, 'application/json');
+}
+
+function _backupSpreadsheetFile_(folder) {
+  const files = folder.getFilesByType(MimeType.GOOGLE_SHEETS);
+  return files.hasNext() ? files.next() : null;
+}
+
+function _backupLoad_(backupId) {
+  const folder = _backupFolderFor_(backupId);
+  const meta = _backupReadMeta_(folder);
+  if (!meta) throw _apiError('BACKUP_NOT_FOUND', 'النسخة الاحتياطية غير موجودة', false);
+  return { folder: folder, meta: meta };
+}
+
+function _backupCountRows_(values) {
+  return (values || []).slice(1).filter(row => row.join('').trim() !== '').length;
+}
+
+function _backupReadGrids_(sheet) {
+  const rows = sheet.getLastRow();
+  const cols = sheet.getLastColumn();
+  if (!rows || !cols) return { values: [], formulas: [] };
+  const range = sheet.getRange(1, 1, rows, cols);
+  return { values: range.getValues(), formulas: range.getFormulas() };
+}
+
+function _backupHeadersOf_(sheet) {
+  if (!sheet || !sheet.getLastColumn()) return [];
+  return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+}
+
+function _backupSheetStats_(spreadsheet) {
+  const names = spreadsheet.getSheets().map(sheet => sheet.getName()).sort();
+  const rowCounts = {};
+  const digests = [];
+  let sizeBytes = 0;
+  names.forEach(name => {
+    const values = _backupReadGrids_(spreadsheet.getSheetByName(name)).values;
+    rowCounts[name] = _backupCountRows_(values);
+    const dump = JSON.stringify(values);
+    sizeBytes += Utilities.newBlob(dump).getBytes().length;
+    digests.push(name + ':' + _digest(dump));
+  });
+  return { row_counts: rowCounts, checksum: _digest(digests.join('\n')), size_bytes: sizeBytes };
+}
+
+function _backupCountsEqual_(a, b) {
+  const left = Object.keys(a || {}).sort();
+  const right = Object.keys(b || {}).sort();
+  return left.join('|') === right.join('|') &&
+    left.every(key => Number(a[key]) === Number(b[key]));
+}
+
+function _backupPublic_(meta) {
+  return {
+    backup_id: meta.backup_id,
+    name: meta.name || '',
+    type: meta.type || 'unknown',
+    created_at: meta.created_at || '',
+    created_by: meta.created_by || '',
+    size_bytes: Number(meta.size_bytes || 0),
+    row_counts: meta.row_counts || {},
+    app_version: meta.app_version || '',
+    checksum: meta.checksum || '',
+    verification_status: meta.verification_status || 'pending',
+    verified_at: meta.verified_at || '',
+    pinned: meta.pinned === true
+  };
+}
+
+// إنشاء نسخة داخل مجلد فرعي خاص؛ يجب استدعاؤها وقفل السكربت مأخوذ.
+function _backupCreateLocked_(type, actorId) {
+  const root = _backupRootFolder_();
+  const name = 'OrcaBackup_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd_HH-mm');
+  const folder = root.createFolder(name);
+  try {
+    const copy = DriveApp.getFileById(_ss().getId()).makeCopy(name, folder);
+    try {
+      copy.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+    } catch (error) {
+      Logger.log('Could not restrict backup copy sharing');
+    }
+    const copySs = SpreadsheetApp.openById(copy.getId());
+    const sessions = copySs.getSheetByName('Sessions');
+    if (sessions && sessions.getLastRow() > 1) sessions.deleteRows(2, sessions.getLastRow() - 1);
+    const stats = _backupSheetStats_(copySs);
+    _backupWriteMeta_(folder, {
+      backup_id: folder.getId(),
+      name: name,
+      type: type,
+      created_at: _now(),
+      created_by: actorId,
+      size_bytes: stats.size_bytes,
+      row_counts: stats.row_counts,
+      app_version: BACKUP_APP_VERSION_,
+      checksum: stats.checksum,
+      verification_status: 'pending',
+      verified_at: '',
+      pinned: false
+    });
+    const verified = _backupVerifyFolder_(folder);
+    if (!verified || verified.verification_status !== 'ok') {
+      throw _apiError('BACKUP_VERIFY_FAILED', 'فشل التحقق من النسخة الجديدة؛ تم تجاهلها', true);
+    }
+    return verified;
+  } catch (error) {
+    try {
+      folder.setTrashed(true);
+    } catch (cleanupError) {
+      Logger.log('Failed backup folder cleanup');
+    }
+    throw error;
+  }
+}
+
+function _backupVerifyFolder_(folder) {
+  const meta = _backupReadMeta_(folder);
+  if (!meta) return null;
+  const copy = _backupSpreadsheetFile_(folder);
+  let status = 'corrupt';
+  if (copy) {
+    try {
+      const stats = _backupSheetStats_(SpreadsheetApp.openById(copy.getId()));
+      if (stats.checksum === meta.checksum && _backupCountsEqual_(stats.row_counts, meta.row_counts)) {
+        status = 'ok';
+      }
+    } catch (error) {
+      Logger.log('Backup verification read failed');
+    }
+  }
+  meta.verification_status = status;
+  meta.verified_at = _now();
+  _backupWriteMeta_(folder, meta);
+  return meta;
+}
+
+function _backupCollect_() {
+  const root = _backupRootFolder_();
+  const items = [];
+  const folders = root.getFolders();
+  while (folders.hasNext()) {
+    const folder = folders.next();
+    let meta = _backupReadMeta_(folder);
+    if (!meta || meta.backup_id !== folder.getId()) {
+      meta = {
+        backup_id: folder.getId(),
+        name: folder.getName(),
+        type: 'unknown',
+        created_at: folder.getDateCreated().toISOString(),
+        verification_status: 'corrupt',
+        pinned: false,
+        row_counts: {},
+        size_bytes: 0
+      };
+    }
+    items.push({ folder: folder, meta: meta });
+  }
+  return items;
+}
+
+function _backupStorageInfo_() {
+  try {
+    const used = Number(DriveApp.getStorageUsed() || 0);
+    const limit = Number(DriveApp.getStorageLimit() || 0);
+    if (!(limit > 0)) return { used_bytes: used, limit_bytes: 0, warning: false };
+    return { used_bytes: used, limit_bytes: limit, warning: used / limit >= 0.9 };
+  } catch (error) {
+    return { used_bytes: 0, limit_bytes: 0, warning: false, unavailable: true };
+  }
+}
+
+function _backupParseJson_(text) {
+  if (!text) return null;
+  try {
+    const value = JSON.parse(String(text));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function _backupSaveSetting_(key, value, userId) {
+  _ensureFeatureSheets_();
+  const row = { key: key, value: JSON.stringify(value), updated_at: _now(), updated_by: userId };
+  if (!_updateByField('App_Settings', 'key', key, row)) _add('App_Settings', row);
+}
+
+function _backupStatus_() {
+  _ensureFeatureSheets_();
+  const row = _all('App_Settings').find(item => String(item.key) === 'backup_status');
+  return _backupParseJson_(row && row.value) || {};
+}
+
+function _backupWriteStatus_(patch) {
+  _backupSaveSetting_('backup_status', Object.assign({}, _backupStatus_(), patch), 'SYSTEM');
+}
+
+function _backupSettings_() {
+  _ensureFeatureSheets_();
+  const row = _all('App_Settings').find(item => String(item.key) === 'backup_settings');
+  return Object.assign({}, BACKUP_SETTINGS_DEFAULTS_, _backupParseJson_(row && row.value) || {});
+}
+
+function _backupNormalizeSettings_(input) {
+  const invalid = () => _apiError('BACKUP_SETTINGS_INVALID', 'إعدادات النسخ الاحتياطي غير صالحة', false);
+  const schedule = String(input.schedule || 'off');
+  if (!['off', 'daily', 'weekly'].includes(schedule)) throw invalid();
+  const hour = input.hour === undefined ? 2 : Number(input.hour);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw invalid();
+  const weekday = input.weekday === undefined ? 1 : Number(input.weekday);
+  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) throw invalid();
+  const email = String(input.notify_email || '').trim();
+  if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw invalid();
+  return {
+    schedule: schedule,
+    hour: hour,
+    weekday: weekday,
+    notify_email: email,
+    email_enabled: input.email_enabled === true && !!email
+  };
+}
+
+// إنشاء/حذف المشغّل الزمني؛ يُنشأ الجديد أولاً ثم تُحذف المشغّلات القديمة لهذه الدالة.
+function _backupApplyTrigger_(settings) {
+  const handler = 'runScheduledBackup';
+  let created = null;
+  if (settings.schedule !== 'off') {
+    const builder = ScriptApp.newTrigger(handler).timeBased();
+    created = settings.schedule === 'weekly'
+      ? builder
+        .onWeekDay(ScriptApp.WeekDay[BACKUP_WEEKDAY_NAMES_[settings.weekday - 1]])
+        .atHour(settings.hour)
+        .create()
+      : builder.everyDays(1).atHour(settings.hour).create();
+  }
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() !== handler) return;
+    if (created && trigger.getUniqueId() === created.getUniqueId()) return;
+    ScriptApp.deleteTrigger(trigger);
+  });
+  return created;
+}
+
+function _backupAudit_(userId, action, entityId, details) {
+  try {
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: userId,
+      action: action,
+      entity: 'Backup',
+      entity_id: String(entityId || ''),
+      details: JSON.stringify(details || {}),
+      created_at: _now()
+    });
+    return true;
+  } catch (error) {
+    Logger.log('Backup audit write failed: ' + action);
+    return false;
+  }
+}
+
+function _backupWeekKey_(ms) {
+  const d = new Date(ms);
+  const dayIndex = (d.getUTCDay() + 6) % 7;
+  const monday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dayIndex);
+  return new Date(monday).toISOString().slice(0, 10);
+}
+
+// يُرجع معرّفات النسخ المطلوب حذفها فقط؛ اليدوية والمثبّتة لا تُحذف تلقائيًا.
+function _backupSelectRetention_(items) {
+  const valid = (items || []).filter(item => Number.isFinite(Date.parse(item.created_at)));
+  const newestFirst = (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at);
+  const deletable = [];
+
+  const auto = valid.filter(item => item.type === 'auto' && !item.pinned).sort(newestFirst);
+  const keep = new Set(auto.slice(0, BACKUP_KEEP_DAILY_).map(item => item.backup_id));
+  const weeks = new Set();
+  auto.forEach(item => {
+    const key = _backupWeekKey_(Date.parse(item.created_at));
+    if (!weeks.has(key)) {
+      if (weeks.size < BACKUP_KEEP_WEEKLY_) keep.add(item.backup_id);
+      weeks.add(key);
+    }
+  });
+  auto.forEach(item => { if (!keep.has(item.backup_id)) deletable.push(item.backup_id); });
+
+  const safety = valid.filter(item => item.type === 'safety' && !item.pinned).sort(newestFirst);
+  safety.slice(BACKUP_KEEP_SAFETY_).forEach(item => deletable.push(item.backup_id));
+  return deletable;
+}
+
+function cleanupOldBackups() {
+  const items = _backupCollect_().map(entry => ({
+    folder: entry.folder,
+    backup_id: entry.meta.backup_id,
+    type: entry.meta.type,
+    created_at: entry.meta.created_at,
+    pinned: entry.meta.pinned === true
+  }));
+  const ids = _backupSelectRetention_(items);
+  let removed = 0;
+  items.filter(item => ids.includes(item.backup_id)).forEach(item => {
+    item.folder.setTrashed(true);
+    removed++;
+    _backupAudit_('SYSTEM', 'BACKUP_RETENTION', item.backup_id, { type: item.type, created_at: item.created_at });
+  });
+  return removed;
+}
+
+function _backupStorageWarningPatch_() {
+  const storage = _backupStorageInfo_();
+  return { storage_warning: storage.warning === true };
+}
+
+function _backupRecordFailure_(error, settings) {
+  const code = error && error.code ? String(error.code) : 'BACKUP_FAILED';
+  const message = error && error.code
+    ? error.message
+    : 'تعذر إنشاء النسخة الاحتياطية التلقائية؛ راجع سجل العمليات';
+  const at = _now();
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(30000)) {
+    try {
+      _backupWriteStatus_({ last_attempt_at: at, last_failure_at: at, last_error_code: code, last_error_message: message });
+      _backupAudit_('SYSTEM', 'BACKUP_FAILED', 'auto', { code: code, attempts: BACKUP_MAX_ATTEMPTS_ });
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  _all('Users')
+    .filter(u => _normalizeRole(u.role) === 'admin' && _isActiveStatus_(u.status))
+    .forEach(u => {
+      try {
+        _createNotificationRecord_(u.user_id, 'فشل النسخ الاحتياطي التلقائي',
+          'تعذر إنشاء النسخة الاحتياطية بعد ' + BACKUP_MAX_ATTEMPTS_ + ' محاولات. راجع شاشة النسخ الاحتياطي.',
+          { event_type: 'backup.failed', event_id: 'backup.failed:' + at + ':' + u.user_id, entity_type: 'backup', entity_id: 'auto' });
+      } catch (notifyError) {
+        Logger.log('Backup failure notification failed');
+      }
+    });
+  if (settings.email_enabled && settings.notify_email) {
+    try {
+      MailApp.sendEmail(settings.notify_email, 'فشل النسخ الاحتياطي - Orca', 'تعذر إنشاء النسخة الاحتياطية التلقائية بعد ' + BACKUP_MAX_ATTEMPTS_ + ' محاولات. راجع شاشة النسخ الاحتياطي في التطبيق.');
+    } catch (mailError) {
+      Logger.log('Backup failure email failed');
+    }
+  }
+}
+
+// نقطة دخول المشغّل الزمني (يجب أن تكون عامة بلا شرطة سفلية).
+function runScheduledBackup() {
+  const settings = _backupSettings_();
+  if (settings.schedule === 'off') return;
+  let meta = null;
+  let lastError = null;
+  for (let attempt = 1; attempt <= BACKUP_MAX_ATTEMPTS_ && !meta; attempt++) {
+    const lock = LockService.getScriptLock();
+    if (lock.tryLock(10000)) {
+      try {
+        meta = _backupCreateLocked_('auto', 'SYSTEM');
+        _backupAudit_('SYSTEM', 'BACKUP_CREATE', meta.backup_id, { type: 'auto', attempt: attempt });
+      } catch (error) {
+        lastError = error;
+        Logger.log('Scheduled backup attempt ' + attempt + ' failed');
+      } finally {
+        lock.releaseLock();
+      }
+    } else {
+      lastError = _apiError('BUSY', 'قفل النسخ مشغول', true);
+    }
+    if (!meta && attempt < BACKUP_MAX_ATTEMPTS_) Utilities.sleep(30000 * attempt);
+  }
+  if (meta) {
+    const lock = LockService.getScriptLock();
+    if (lock.tryLock(30000)) {
+      try {
+        _backupWriteStatus_(Object.assign({
+          last_attempt_at: _now(),
+          last_success_at: meta.created_at,
+          last_success_backup_id: meta.backup_id,
+          last_error_code: '',
+          last_error_message: ''
+        }, _backupStorageWarningPatch_()));
+      } finally {
+        lock.releaseLock();
+      }
+    }
+    try {
+      cleanupOldBackups();
+    } catch (error) {
+      Logger.log('Backup retention failed');
+    }
+  } else {
+    _backupRecordFailure_(lastError, settings);
+  }
+}
+
+function _backupMaintenanceActive_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('BACKUP_MAINTENANCE');
+  if (!raw) return false;
+  try {
+    const since = Date.parse(JSON.parse(raw).since);
+    return Number.isFinite(since) && Date.now() - since < BACKUP_MAINTENANCE_TTL_MS_;
+  } catch (error) {
+    return false;
+  }
+}
+
+function _backupSetMaintenance_(on, userId) {
+  const props = PropertiesService.getScriptProperties();
+  if (on) props.setProperty('BACKUP_MAINTENANCE', JSON.stringify({ since: _now(), by: userId }));
+  else props.deleteProperty('BACKUP_MAINTENANCE');
+}
+
+function _backupRestoreSheetNames_(backupSs, requested) {
+  const available = backupSs.getSheets().map(sheet => sheet.getName());
+  const wanted = Array.isArray(requested) && requested.length
+    ? [...new Set(requested.map(name => String(name)))]
+    : available.filter(name => !BACKUP_EXCLUDED_SHEETS_.includes(name));
+  wanted.forEach(name => {
+    if (BACKUP_EXCLUDED_SHEETS_.includes(name)) {
+      throw _apiError('BACKUP_SHEET_EXCLUDED', 'لا يمكن استعادة الورقة: ' + name, false);
+    }
+    if (!available.includes(name)) {
+      throw _apiError('BACKUP_SHEET_MISSING', 'الورقة غير موجودة في النسخة: ' + name, false);
+    }
+  });
+  return wanted;
+}
+
+// يطابق الأعمدة بالاسم؛ الأعمدة الحالية غير الموجودة في النسخة تُترك فارغة، والأعمدة المحذوفة تُذكر في المعاينة فقط.
+function _backupRestoreSheets_(sourceSs, names) {
+  const ss = _ss();
+  const counts = {};
+  names.forEach(name => {
+    const src = sourceSs.getSheetByName(name);
+    const dst = ss.getSheetByName(name);
+    if (!src || !dst) {
+      throw _apiError('BACKUP_SHEET_MISSING', 'ورقة غير موجودة في النسخة أو في الملف الحالي: ' + name, false);
+    }
+    const source = _backupReadGrids_(src);
+    const liveWidth = dst.getLastColumn();
+    if (!liveWidth) throw _apiError('BACKUP_SCHEMA_MISSING', 'رؤوس الورقة الحالية غير موجودة: ' + name, false);
+    const liveHeaders = dst.getRange(1, 1, 1, liveWidth).getValues()[0].map(h => String(h).trim());
+    const sourceHeaders = (source.values[0] || []).map(h => String(h).trim());
+    const map = liveHeaders.map(h => sourceHeaders.indexOf(h));
+    const matrix = [liveHeaders];
+    for (let r = 1; r < source.values.length; r++) {
+      matrix.push(map.map((si) => {
+        if (si < 0) return '';
+        const formula = source.formulas[r][si];
+        return formula ? formula : source.values[r][si];
+      }));
+    }
+    dst.clearContents();
+    const extraRows = matrix.length - dst.getMaxRows();
+    if (extraRows > 0) dst.insertRowsAfter(dst.getMaxRows(), extraRows);
+    for (let start = 0; start < matrix.length; start += 2000) {
+      const chunk = matrix.slice(start, start + 2000);
+      dst.getRange(start + 1, 1, chunk.length, liveWidth).setValues(chunk);
+    }
+    const expected = _backupCountRows_(source.values);
+    const actual = _backupCountRows_(_backupReadGrids_(dst).values);
+    if (actual !== expected) {
+      throw _apiError('BACKUP_RESTORE_VERIFY_FAILED', 'عدد السجلات بعد الاستعادة لا يطابق النسخة: ' + name, false);
+    }
+    counts[name] = expected;
+  });
+  return counts;
+}
+
+function _backupRestorePreview_(body) {
+  const loaded = _backupLoad_(body.backup_id);
+  const copy = _backupSpreadsheetFile_(loaded.folder);
+  if (!copy) throw _apiError('BACKUP_NOT_FOUND', 'النسخة الاحتياطية غير موجودة', false);
+  const backupSs = SpreadsheetApp.openById(copy.getId());
+  const names = _backupRestoreSheetNames_(backupSs, body.sheets);
+  const sheets = names.map(name => {
+    const src = backupSs.getSheetByName(name);
+    const dst = _ss().getSheetByName(name);
+    const srcHeaders = _backupHeadersOf_(src);
+    const dstHeaders = _backupHeadersOf_(dst);
+    return {
+      name: name,
+      backup_rows: Number((loaded.meta.row_counts || {})[name] || 0),
+      current_rows: dst ? _backupCountRows_(_backupReadGrids_(dst).values) : 0,
+      columns_blank: dstHeaders.filter(h => h && !srcHeaders.includes(h)),
+      columns_dropped: srcHeaders.filter(h => h && !dstHeaders.includes(h))
+    };
+  });
+  return {
+    backup: _backupPublic_(loaded.meta),
+    sheets: sheets,
+    excluded_sheets: BACKUP_EXCLUDED_SHEETS_
+  };
+}
+
+function _backupRestore_(body, user) {
+  if (String(body.confirm_text || '').trim() !== BACKUP_RESTORE_CONFIRM_) {
+    throw _apiError('BACKUP_CONFIRM_REQUIRED', 'اكتب كلمة "استعادة" للتأكيد', false);
+  }
+  const attemptKey = _passwordChangeAttemptKey_(user.user_id);
+  const passwordOk = _verifyPassword_(String(body.password || ''), user);
+  _recordPasswordChangeAttempt_(attemptKey, !passwordOk);
+  if (!passwordOk) throw _apiError('BACKUP_PASSWORD_INVALID', 'كلمة المرور غير صحيحة', false);
+
+  const folder = _backupFolderFor_(body.backup_id);
+  const backupId = folder.getId();
+  const copy = _backupSpreadsheetFile_(folder);
+  if (!copy) throw _apiError('BACKUP_NOT_FOUND', 'النسخة الاحتياطية غير موجودة', false);
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw _apiError('BUSY', 'عملية نسخ أخرى قيد التنفيذ؛ حاول بعد قليل', true);
+  let result = null;
+  _backupSetMaintenance_(true, user.user_id);
+  try {
+    const verified = _backupVerifyFolder_(folder);
+    if (!verified || verified.verification_status !== 'ok') {
+      throw _apiError('BACKUP_CORRUPT', 'النسخة تالفة أو غير مكتملة؛ لا يمكن استعادتها', false);
+    }
+    const backupSs = SpreadsheetApp.openById(copy.getId());
+    const names = _backupRestoreSheetNames_(backupSs, body.sheets);
+    const safety = _backupCreateLocked_('safety', user.user_id);
+    const safetySs = SpreadsheetApp.openById(_backupSpreadsheetFile_(_backupFolderFor_(safety.backup_id)).getId());
+    try {
+      const counts = _backupRestoreSheets_(backupSs, names);
+      result = { success: true, restored_sheets: names, row_counts: counts, safety_backup_id: safety.backup_id };
+      _backupAudit_(user.user_id, 'BACKUP_RESTORE', backupId, {
+        sheets: names, row_counts: counts, safety_backup_id: safety.backup_id
+      });
+    } catch (error) {
+      let rolledBack = true;
+      try {
+        _backupRestoreSheets_(safetySs, names);
+      } catch (rollbackError) {
+        rolledBack = false;
+        Logger.log('Backup rollback failed');
+      }
+      _backupAudit_(user.user_id, 'BACKUP_RESTORE_FAILED', backupId, {
+        sheets: names, rolled_back: rolledBack, safety_backup_id: safety.backup_id,
+        code: String(error && error.code || 'BACKUP_FAILED')
+      });
+      if (rolledBack) {
+        throw _apiError('BACKUP_RESTORE_ROLLED_BACK', 'فشلت الاستعادة وأُعيدت البيانات السابقة تلقائيًا', true);
+      }
+      throw _apiError('BACKUP_ROLLBACK_FAILED', 'فشلت الاستعادة وتعذر التراجع التلقائي؛ استعد نسخة الأمان يدويًا من قائمة النسخ', false);
+    }
+  } finally {
+    _backupSetMaintenance_(false, user.user_id);
+    lock.releaseLock();
+  }
+  return result;
+}
+
+function _backupSettingsUpdate_(body, user) {
+  const normalized = _backupNormalizeSettings_(body);
+  return _backupWithLock_(() => {
+    const old = _backupSettings_();
+    if (String(body.expected_version || '') !== String(old.version || '')) {
+      throw _apiError('BACKUP_CONFLICT', 'تغيّرت إعدادات النسخ؛ أعد تحميلها قبل الحفظ', false);
+    }
+    const next = Object.assign({}, normalized, {
+      version: Utilities.getUuid(),
+      updated_at: _now(),
+      updated_by: user.user_id
+    });
+    _backupApplyTrigger_(next);
+    try {
+      _backupSaveSetting_('backup_settings', next, user.user_id);
+      _add('Audit_Log', {
+        log_id: generateId('AUD', 1, true),
+        user_id: user.user_id,
+        action: 'BACKUP_SCHEDULE_UPDATE',
+        entity: 'Backup',
+        entity_id: 'backup_settings',
+        details: JSON.stringify({ before: old, after: next }),
+        created_at: _now()
+      });
+    } catch (error) {
+      try { _backupSaveSetting_('backup_settings', old, user.user_id); } catch (revertError) {
+        Logger.log('Backup settings revert failed');
+      }
+      try { _backupApplyTrigger_(old); } catch (triggerError) {
+        Logger.log('Backup trigger revert failed');
+      }
+      throw _apiError('BACKUP_SETTINGS_SAVE_FAILED', 'تعذر حفظ إعدادات النسخ؛ لم تتغير الجدولة', true);
+    }
+    return { settings: next };
+  });
+}
+
+function _handleBackupAction_(action, body, user) {
+  _needRole(user, action === 'backup_logs' ? ['admin', 'accountant'] : ['admin']);
+  return _backupWrap_(() => {
+    switch (action) {
+      case 'backup_create':
+        return _backupWithLock_(() => {
+          const meta = _backupCreateLocked_('manual', user.user_id);
+          _backupAudit_(user.user_id, 'BACKUP_CREATE', meta.backup_id, { type: 'manual', row_counts: meta.row_counts });
+          return { backup: _backupPublic_(meta) };
+        });
+      case 'backup_list': {
+        const backups = _backupCollect_()
+          .map(entry => _backupPublic_(entry.meta))
+          .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+        return { backups: backups, storage: _backupStorageInfo_() };
+      }
+      case 'backup_status':
+        return {
+          status: _backupStatus_(),
+          storage: _backupStorageInfo_(),
+          maintenance: _backupMaintenanceActive_(),
+          settings: _backupSettings_()
+        };
+      case 'backup_logs': {
+        const logs = _all('Audit_Log')
+          .filter(row => String(row.action || '').indexOf('BACKUP_') === 0)
+          .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+          .slice(0, 100)
+          .map(row => ({
+            log_id: String(row.log_id || ''),
+            action: String(row.action || ''),
+            user_id: String(row.user_id || ''),
+            entity_id: String(row.entity_id || ''),
+            details: _backupParseJson_(row.details) || {},
+            created_at: String(row.created_at || '')
+          }));
+        return { logs: logs };
+      }
+      case 'backup_settings_get':
+        return { settings: _backupSettings_() };
+      case 'backup_settings_update':
+        return _backupSettingsUpdate_(body, user);
+      case 'backup_restore_preview':
+        return _backupRestorePreview_(body);
+      case 'backup_restore':
+        return _backupRestore_(body, user);
+      case 'backup_pin':
+        return _backupWithLock_(() => {
+          const loaded = _backupLoad_(body.backup_id);
+          loaded.meta.pinned = body.pinned === true;
+          _backupWriteMeta_(loaded.folder, loaded.meta);
+          _backupAudit_(user.user_id, 'BACKUP_PIN', loaded.meta.backup_id, { pinned: loaded.meta.pinned });
+          return { backup: _backupPublic_(loaded.meta) };
+        });
+      case 'backup_verify':
+        return _backupWithLock_(() => {
+          const loaded = _backupLoad_(body.backup_id);
+          const meta = _backupVerifyFolder_(loaded.folder);
+          _backupAudit_(user.user_id, 'BACKUP_VERIFY', meta.backup_id, { status: meta.verification_status });
+          return { backup: _backupPublic_(meta) };
+        });
+      case 'backup_delete':
+        return _backupWithLock_(() => {
+          const loaded = _backupLoad_(body.backup_id);
+          if (loaded.meta.pinned === true) {
+            throw _apiError('BACKUP_PINNED', 'النسخة مثبّتة؛ ألغِ التثبيت أولًا ثم احذفها', false);
+          }
+          loaded.folder.setTrashed(true);
+          _backupAudit_(user.user_id, 'BACKUP_DELETE', loaded.meta.backup_id, { type: loaded.meta.type });
+          return { success: true };
+        });
+      default:
+        throw _apiError('UNKNOWN_ACTION', 'عملية نسخ غير معروفة', false);
+    }
+  });
+}
+
+function _shamCashSettings_() {
+  _ensureFeatureSheets_();
+  const row = _all('App_Settings').find(item => String(item.key) === 'sham_cash');
+  if (!row || !row.value) {
+    return { enabled: false, account_name: '', identifier: '', file_id: '', image_version: '', image_updated_at: '', version: '' };
+  }
+  try {
+    const value = JSON.parse(String(row.value));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    return value;
+  } catch (error) {
+    throw _apiError('SHAM_CASH_SETTINGS_INVALID', 'تعذر قراءة إعدادات شام كاش', false);
+  }
+}
+
+function _shamCashAuthorize_(user) {
+  if (!user || !user.role) {
+    throw _apiError('SHAM_CASH_FORBIDDEN', 'كشف الحساب غير متاح لهذا الحساب', false);
+  }
+  if (_normalizeRole(user.role) === 'customer' &&
+      (!user.customer_id || !_all('Customers').some(c =>
+        String(c.customer_id) === String(user.customer_id)))) {
+    throw _apiError('SHAM_CASH_FORBIDDEN', 'كشف الحساب غير متاح لهذا الحساب', false);
+  }
+}
+
+function _handleShamCashGet_(body, user) {
+  _shamCashAuthorize_(user);
+  const settings = _shamCashSettings_();
+  const admin = _normalizeRole(user.role) === 'admin';
+  if (!admin && !settings.enabled) return { available: false };
+  return {
+    available: !!settings.enabled,
+    settings: {
+      enabled: !!settings.enabled,
+      account_name: settings.account_name || '',
+      identifier: settings.identifier || '',
+      has_image: !!settings.file_id,
+      image_version: settings.image_version || '',
+      image_updated_at: settings.image_updated_at || '',
+      version: settings.version || ''
+    }
+  };
+}
+
+function _handleShamCashImage_(body, user) {
+  _shamCashAuthorize_(user);
+  const settings = _shamCashSettings_();
+  if ((!settings.enabled && _normalizeRole(user.role) !== 'admin') ||
+      !settings.file_id || String(body.image_version || '') !== settings.image_version) {
+    throw _apiError('SHAM_CASH_IMAGE_UNAVAILABLE', 'الصورة غير متاحة؛ حدّث البيانات وحاول مجددًا', false);
+  }
+  try {
+    const file = DriveApp.getFileById(settings.file_id);
+    if (file.getSharingAccess() !== DriveApp.Access.PRIVATE ||
+        file.getSize() > 512 * 1024 ||
+        !['image/png', 'image/jpeg'].includes(file.getMimeType())) {
+      throw _apiError('SHAM_CASH_IMAGE_INVALID', 'ملف الصورة غير صالح أو غير خاص؛ راجع إعدادات Drive', false);
+    }
+    const blob = file.getBlob();
+    return { image_base64: Utilities.base64Encode(blob.getBytes()), image_version: settings.image_version };
+  } catch (error) {
+    if (error.code === 'SHAM_CASH_IMAGE_INVALID') throw error;
+    throw _apiError('SHAM_CASH_IMAGE_ERROR', 'تعذر تحميل الصورة من Drive؛ حاول لاحقًا', true);
+  }
+}
+
+function _handleShamCashUpdate_(body, user) {
+  _needRole(user, ['admin']);
+  const name = String(body.account_name || '').trim();
+  const identifier = String(body.identifier || '').replace(/\s/g, '');
+  const enabled = body.enabled === true;
+  if (name.length > 120 || (identifier && !/^[A-Za-z0-9]{32}$/.test(identifier))) {
+    throw _apiError('SHAM_CASH_INVALID', 'المعرّف يجب أن يتكون من 32 حرفًا إنجليزيًا أو رقمًا، واسم الحساب لا يتجاوز 120 محرفًا', false);
+  }
+  const encoded = String(body.image_base64 || '');
+  if (encoded.length > 700000 || (encoded && !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))) {
+    throw _apiError('SHAM_CASH_IMAGE_INVALID', 'الصورة غير صالحة أو تتجاوز 512 كيلوبايت', false);
+  }
+  let bytes = null;
+  let mime = '';
+  if (encoded) {
+    try { bytes = Utilities.base64Decode(encoded); } catch (error) {
+      throw _apiError('SHAM_CASH_IMAGE_INVALID', 'تعذر قراءة الصورة', false);
+    }
+    const png = bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => (bytes[i] & 255) === v);
+    const jpeg = bytes.length >= 3 && (bytes[0] & 255) === 255 && (bytes[1] & 255) === 216 && (bytes[2] & 255) === 255;
+    if (bytes.length > 512 * 1024 || !(png || jpeg)) {
+      throw _apiError('SHAM_CASH_IMAGE_INVALID', 'استخدم صورة PNG أو JPG بحجم لا يتجاوز 512 كيلوبايت', false);
+    }
+    mime = png ? 'image/png' : 'image/jpeg';
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw _apiError('BUSY', 'الإعدادات قيد التحديث؛ حاول مجددًا', true);
+  let newFile = null;
+  let saved = false;
+  let old = null;
+  try {
+    old = _shamCashSettings_();
+    if (String(body.expected_version || '') !== String(old.version || '')) {
+      throw _apiError('SHAM_CASH_CONFLICT', 'تغيرت الإعدادات؛ أعد تحميلها قبل الحفظ', false);
+    }
+    if (enabled && (!name || !identifier || (!bytes && (body.remove_image === true || !old.file_id)))) {
+      throw _apiError('SHAM_CASH_INCOMPLETE', 'أدخل اسم الحساب والمعرّف وأضف صورة QR قبل التفعيل', false);
+    }
+    if (bytes) {
+      const folderId = PropertiesService.getScriptProperties().getProperty('SHAM_CASH_FOLDER_ID');
+      if (!folderId) throw _apiError('SHAM_CASH_FOLDER_MISSING', 'مجلد صور شام كاش غير مضبوط لدى مسؤول النظام', false);
+      try {
+        const folder = DriveApp.getFolderById(folderId);
+        if (folder.getSharingAccess() !== DriveApp.Access.PRIVATE) {
+          throw _apiError('SHAM_CASH_FOLDER_PUBLIC', 'مجلد صور شام كاش غير خاص؛ راجع إعدادات مشاركة Drive', false);
+        }
+        newFile = folder.createFile(
+          Utilities.newBlob(bytes, mime, 'sham-cash-' + Utilities.getUuid() + (mime === 'image/png' ? '.png' : '.jpg'))
+        );
+      } catch (error) {
+        if (error.code === 'SHAM_CASH_FOLDER_PUBLIC') throw error;
+        throw _apiError('SHAM_CASH_DRIVE_ERROR', 'تعذر رفع الصورة إلى Drive؛ تحقق من الصلاحيات والحصة وحاول لاحقًا', true);
+      }
+    }
+    const next = {
+      enabled: enabled, account_name: name, identifier: identifier,
+      file_id: newFile ? newFile.getId() : (body.remove_image === true ? '' : old.file_id || ''),
+      image_version: newFile ? Utilities.getUuid() : (body.remove_image === true ? '' : old.image_version || ''),
+      image_updated_at: newFile ? _now() : (body.remove_image === true ? '' : old.image_updated_at || ''),
+      version: Utilities.getUuid()
+    };
+    const update = { key: 'sham_cash', value: JSON.stringify(next), updated_at: _now(), updated_by: user.user_id };
+    if (!_updateByField('App_Settings', 'key', 'sham_cash', update)) _add('App_Settings', update);
+    saved = true;
+    try {
+      _add('Audit_Log', {
+        log_id: generateId('AUD', 1, true), user_id: user.user_id,
+        action: 'UPDATE_SHAM_CASH', entity: 'App_Settings', entity_id: 'sham_cash',
+        details: JSON.stringify({ before: old, after: next }), created_at: _now()
+      });
+    } catch (error) {
+      _updateByField('App_Settings', 'key', 'sham_cash', {
+        value: JSON.stringify(old), updated_at: _now(), updated_by: user.user_id
+      });
+      saved = false;
+      throw _apiError('SHAM_CASH_AUDIT_ERROR', 'تعذر حفظ سجل التدقيق؛ لم تُحفظ الإعدادات', true);
+    }
+    if (old.file_id && old.file_id !== next.file_id) {
+      try { DriveApp.getFileById(old.file_id).setTrashed(true); } catch (error) {
+        throw _apiError('SHAM_CASH_CLEANUP_ERROR', 'حُفظت الإعدادات لكن تعذر نقل الصورة السابقة إلى السلة؛ راجع Drive', false);
+      }
+    }
+    return { success: true };
+  } catch (error) {
+    if (error.code && (String(error.code).indexOf('SHAM_CASH_') === 0 || error.code === 'BUSY')) {
+      throw error;
+    }
+    throw _apiError('SHAM_CASH_SAVE_ERROR', 'تعذر حفظ إعدادات شام كاش؛ راجع الإعدادات وDrive قبل إعادة المحاولة', true);
+  } finally {
+    let cleanupFailed = false;
+    if (newFile && !saved) {
+      try {
+        if (String(_shamCashSettings_().file_id || '') !== String(newFile.getId())) {
+          newFile.setTrashed(true);
+        }
+      } catch (error) {
+        Logger.log('Sham Cash image cleanup failed');
+        cleanupFailed = true;
+      }
+    }
+    lock.releaseLock();
+    if (cleanupFailed) {
+      throw _apiError('SHAM_CASH_CLEANUP_ERROR', 'تعذر تنظيف الصورة المرفوعة؛ راجع مجلد Drive', false);
+    }
   }
 }
 
@@ -4340,6 +5330,32 @@ function _findIndexedProductImage_(product, imageMaps) {
   const fileId = String(product.image_file_id || '').trim();
   if (fileId && imageMaps.byId[fileId]) return imageMaps.byId[fileId];
   return imageMaps.byName[normalizeImageName_(product.image_name || product.code)] || null;
+}
+
+function _handleProductShareImage_(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant', 'warehouse', 'salesperson', 'customer']);
+  const code = String(body.code || '').trim();
+  const requestedUrl = String(body.image_url || '').trim();
+  if (!code || !requestedUrl) {
+    throw _apiError('PRODUCT_IMAGE_UNAVAILABLE', 'صورة المنتج غير متاحة', false);
+  }
+  const product = _all('Products').concat(_all('New_Products'))
+    .find(p => String(p.code || '').trim() === code);
+  const indexed = product && _findIndexedProductImage_(product, _buildImageIndexMaps_(_all('Product_Images')));
+  if (!indexed || String(indexed.image_url || '').trim() !== requestedUrl) {
+    throw _apiError('PRODUCT_IMAGE_UNAVAILABLE', 'صورة المنتج غير مفهرسة أو تغيرت؛ حدّث المنتجات', false);
+  }
+  try {
+    const file = DriveApp.getFileById(String(indexed.file_id));
+    if (file.isTrashed() || file.getSize() <= 0 || file.getSize() > 10 * 1024 * 1024 ||
+        !String(file.getMimeType()).startsWith('image/')) {
+      throw _apiError('PRODUCT_IMAGE_INVALID', 'ملف صورة المنتج غير صالح أو يتجاوز 10 ميغابايت', false);
+    }
+    return { image_base64: Utilities.base64Encode(file.getBlob().getBytes()) };
+  } catch (error) {
+    if (error.code === 'PRODUCT_IMAGE_INVALID') throw error;
+    throw _apiError('PRODUCT_IMAGE_ERROR', 'تعذر تحميل صورة المنتج من Drive', true);
+  }
 }
 
 /**

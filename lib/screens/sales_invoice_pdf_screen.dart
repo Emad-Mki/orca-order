@@ -9,6 +9,7 @@ import '../services/invoice_pdf_archive.dart';
 import '../services/invoice_product_images.dart';
 import '../services/sales_invoice_pdf.dart';
 import '../utils/permissions.dart';
+import '../utils/app_toast.dart';
 import 'invoice_pdf_archive_screen.dart';
 
 class SalesInvoicePdfScreen extends StatefulWidget {
@@ -40,8 +41,10 @@ class _SalesInvoicePdfScreenState extends State<SalesInvoicePdfScreen> {
       }
     } catch (error, stack) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(SalesInvoicePdf.friendlyError(error, stack))),
+        AppToast.show(
+          context,
+          SalesInvoicePdf.friendlyError(error, stack),
+          isError: true,
         );
       }
     } finally {

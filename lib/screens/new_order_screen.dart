@@ -8,6 +8,7 @@ import '../providers/products_provider.dart';
 import '../providers/orders_provider.dart';
 import '../providers/customer_provider.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/entity_ids.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
@@ -531,20 +532,17 @@ class _NewOrderScreenState extends State<NewOrderScreen>
 
   Future<void> _saveDraftManually() async {
     if (_cart.isEmpty && _orderNoteCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('أضف مادة أو ملاحظة قبل حفظ المسودة')),
-      );
+      AppToast.show(context, 'أضف مادة أو ملاحظة قبل حفظ المسودة');
       return;
     }
     final saved = await _saveToDraft(immediate: true);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(saved
-            ? 'تم حفظ المسودة على هذا الجهاز'
-            : context.read<DraftsProvider>().error ?? 'تعذر حفظ المسودة'),
-        backgroundColor: saved ? Colors.green : Colors.red,
-      ),
+    AppToast.show(
+      context,
+      saved
+          ? 'تم حفظ المسودة على هذا الجهاز'
+          : context.read<DraftsProvider>().error ?? 'تعذر حفظ المسودة',
+      isError: !saved,
     );
   }
 
@@ -600,9 +598,11 @@ class _NewOrderScreenState extends State<NewOrderScreen>
         await provider.deleteDraft(_draftId!);
         if (!mounted) return;
         if (provider.error != null) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('تعذر حذف المسودة: ${provider.error}'),
-          ));
+          AppToast.show(
+            context,
+            'تعذر حذف المسودة: ${provider.error}',
+            isError: true,
+          );
           return;
         }
       }
@@ -611,10 +611,11 @@ class _NewOrderScreenState extends State<NewOrderScreen>
       final saved = await _saveToDraft();
       if (!mounted) return;
       if (!saved) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content:
-              Text(context.read<DraftsProvider>().error ?? 'تعذر حفظ المسودة'),
-        ));
+        AppToast.show(
+          context,
+          context.read<DraftsProvider>().error ?? 'تعذر حفظ المسودة',
+          isError: true,
+        );
         return;
       }
     }
@@ -651,14 +652,11 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           if (!_refreshNoticeShown) {
             _refreshNoticeShown = true;
             final seconds = productsProvider.manualRefreshRemaining.inSeconds;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'يرجى الانتظار قليلًا قبل التحديث مجددًا'
-                  '${seconds > 0 ? ' (باقي $seconds ثانية)' : ''}',
-                ),
-                duration: const Duration(seconds: 2),
-              ),
+            AppToast.show(
+              context,
+              'يرجى الانتظار قليلًا قبل التحديث مجددًا'
+              '${seconds > 0 ? ' (باقي $seconds ثانية)' : ''}',
+              duration: const Duration(seconds: 2),
             );
           }
         } else {
@@ -667,22 +665,20 @@ class _NewOrderScreenState extends State<NewOrderScreen>
         if (!productsProvider.lastRefreshThrottled &&
             _allProducts.isEmpty &&
             productsProvider.errorMessage != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'تعذر تحميل المنتجات: ${productsProvider.errorMessage}',
-              ),
-            ),
+          AppToast.show(
+            context,
+            'تعذر تحميل المنتجات: ${productsProvider.errorMessage}',
+            isError: true,
           );
         }
       }
     } catch (e) {
       if (mounted) {
         setState(() => _loading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('خطأ في تحميل المنتجات: $e'),
-              backgroundColor: Colors.red),
+        AppToast.show(
+          context,
+          'خطأ في تحميل المنتجات: $e',
+          isError: true,
         );
       }
     }
@@ -733,10 +729,10 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     }
     if (_cart.any((item) =>
         item.currency.toUpperCase() != product.currency.toUpperCase())) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('لا يمكن جمع عملات مختلفة في الطلب نفسه'),
-        ),
+      AppToast.show(
+        context,
+        'لا يمكن جمع عملات مختلفة في الطلب نفسه',
+        isError: true,
       );
       return;
     }
@@ -747,12 +743,11 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     final noteCtrl = TextEditingController();
     final units = product.availableUnits;
     if (units.isEmpty || product.hasConflictingUnits) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(units.isEmpty
-              ? 'لا توجد وحدة معرفة لهذا المنتج'
-              : 'تعريف وحدات المنتج متعارض؛ يرجى مراجعة بياناته'),
-        ),
+      AppToast.show(
+        context,
+        units.isEmpty
+            ? 'لا توجد وحدة معرفة لهذا المنتج'
+            : 'تعريف وحدات المنتج متعارض؛ يرجى مراجعة بياناته',
       );
       qtyCtrl.dispose();
       noteCtrl.dispose();
@@ -768,8 +763,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             offer.minimum! <= 0 ||
             offer.price == null ||
             offer.price! <= 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('بيانات العرض غير مكتملة أو لا تطابق المنتج')));
+      AppToast.show(
+          context, 'بيانات العرض غير مكتملة أو لا تطابق المنتج');
       qtyCtrl.dispose();
       noteCtrl.dispose();
       return;
@@ -952,18 +947,16 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                             if (adding) return;
                             final qty = tryParseFormattedNumber(qtyCtrl.text);
                             if (qty == null || !qty.isFinite || qty <= 0) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content:
-                                        Text('أدخل كمية صحيحة أكبر من صفر')),
+                              AppToast.show(
+                                context,
+                                'أدخل كمية صحيحة أكبر من صفر',
                               );
                               return;
                             }
                             if (offer != null && qty < offer.minimum!) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                    content: Text(
-                                        'الحد الأدنى للعرض ${offer.minimum} ${offer.unit}')),
+                              AppToast.show(
+                                context,
+                                'الحد الأدنى للعرض ${offer.minimum} ${offer.unit}',
                               );
                               return;
                             }
@@ -1006,10 +999,9 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                             });
                             _saveToDraft(immediate: true);
                             Navigator.pop(context);
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              SnackBar(
-                                  content: Text(
-                                      'تمت إضافة ${product.name} إلى الطلب')),
+                            AppToast.show(
+                              this.context,
+                              'تمت إضافة ${product.name} إلى الطلب',
                             );
                           },
                     child: const Text('إضافة للطلب'),
@@ -1056,9 +1048,11 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           quantity <= 0 ||
           oldPrice == null ||
           offerPrice == null) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('تعذر تحميل بيانات أحد منتجات الحزمة'),
-        ));
+        AppToast.show(
+          context,
+          'تعذر تحميل بيانات أحد منتجات الحزمة',
+          isError: true,
+        );
         controller.dispose();
         return;
       }
@@ -1072,17 +1066,17 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     }
     if (components.length < 2) {
       controller.dispose();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('بيانات مكونات الحزمة غير مكتملة'),
-      ));
+      AppToast.show(context, 'بيانات مكونات الحزمة غير مكتملة');
       return;
     }
     if (_cart.any((item) =>
         item.currency.toUpperCase() != offer.currency.toUpperCase())) {
       controller.dispose();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('لا يمكن جمع عملات مختلفة في الطلب نفسه'),
-      ));
+      AppToast.show(
+        context,
+        'لا يمكن جمع عملات مختلفة في الطلب نفسه',
+        isError: true,
+      );
       return;
     }
     showDialog<void>(
@@ -1161,11 +1155,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                     !count.isFinite ||
                     count <= 0 ||
                     count != count.roundToDouble()) {
-                  ScaffoldMessenger.of(this.context).showSnackBar(
-                    const SnackBar(
-                      content: Text('أدخل عدداً صحيحاً من الحزم'),
-                    ),
-                  );
+                  AppToast.show(this.context, 'أدخل عدداً صحيحاً من الحزم');
                   return;
                 }
                 _resetClientRequestId();
@@ -1199,11 +1189,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                 });
                 _saveToDraft(immediate: true);
                 Navigator.pop(dialogContext);
-                ScaffoldMessenger.of(this.context).showSnackBar(
-                  SnackBar(
-                    content: Text('تمت إضافة $count حزمة كاملة إلى الطلب'),
-                  ),
-                );
+                AppToast.show(
+                    this.context, 'تمت إضافة $count حزمة كاملة إلى الطلب');
               },
               child: const Text('إضافة الحزمة للطلب'),
             ),
@@ -1460,14 +1447,12 @@ class _NewOrderScreenState extends State<NewOrderScreen>
   }) async {
     if (_cart.isEmpty || _isSubmitting) return;
     if ((_customerId ?? '').isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_isStaffOrder
+      AppToast.show(
+          context,
+          _isStaffOrder
               ? 'اختر الزبون صاحب الطلب أولاً'
-              : 'تعذر تحديد حساب الزبون'),
-          backgroundColor: Colors.orange,
-        ),
-      );
+              : 'تعذر تحديد حساب الزبون',
+          isError: !_isStaffOrder);
       return;
     }
 
@@ -1475,24 +1460,18 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     for (final item in _cart) {
       final quantity = item.quantity;
       if (quantity == null || !quantity.isFinite || quantity <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('الكمية للصنف ${item.name} يجب أن تكون أكبر من صفر'),
-            backgroundColor: Colors.orange));
+        AppToast.show(context,
+            'الكمية للصنف ${item.name} يجب أن تكون أكبر من صفر');
         return;
       }
       if (!item.hasConfiguredUnitPrice && item.offer == null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              'سعر الوحدة ${item.selectedUnit ?? item.unit} غير مضبوط للصنف ${item.name}'),
-          backgroundColor: Colors.orange,
-        ));
+        AppToast.show(context,
+            'سعر الوحدة ${item.selectedUnit ?? item.unit} غير مضبوط للصنف ${item.name}');
         return;
       }
       if (!item.hasConfiguredUnitConversion) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('معامل تحويل الوحدة غير مضبوط للصنف ${item.name}'),
-          backgroundColor: Colors.orange,
-        ));
+        AppToast.show(context,
+            'معامل تحويل الوحدة غير مضبوط للصنف ${item.name}');
         return;
       }
     }
@@ -1542,7 +1521,6 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     }
 
     setState(() => _isSubmitting = true);
-    final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final ordersProvider = context.read<OrdersProvider>();
     final draftsProvider = context.read<DraftsProvider>();
@@ -1610,9 +1588,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                 'تم إرسال الطلب، لكن تعذر حذف مسودته المحلية: ${draftsProvider.error}');
           }
         }
-        messenger.showSnackBar(const SnackBar(
-            content: Text('تم إرسال الطلب بنجاح'),
-            backgroundColor: Colors.green));
+        AppToast.show(context, 'تم إرسال الطلب بنجاح');
         if (mounted) {
           setState(() => _cart.clear());
           if (fromReviewDialog) {
@@ -1652,12 +1628,13 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           _clientRequestId = pendingId;
         }
       }
-      messenger.showSnackBar(SnackBar(
-          content: Text(e is ApiException &&
+      AppToast.show(
+          context,
+          e is ApiException &&
                   (e.code == 'OFFER_CHANGED' || e.code == 'PRICE_CHANGED')
               ? 'تغير ${e.code == 'OFFER_CHANGED' ? 'العرض' : 'السعر'} قبل الإرسال ولم يُحفظ الطلب. أعد المحاولة لمراجعة الأسعار الحالية.'
-              : 'فشل الإرسال: $e'),
-          backgroundColor: Colors.red));
+              : 'فشل الإرسال: $e',
+          isError: true);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -1817,22 +1794,15 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                             });
                             _saveToDraft(immediate: false);
                             if (item.offer?.isBundle == true && mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('تم حذف الحزمة بجميع مكوناتها'),
-                                ),
-                              );
+                              AppToast.show(
+                                  context, 'تم حذف الحزمة بجميع مكوناتها');
                             }
                           },
                           onUpdateItem: (item, quantity, unit) {
                             if (_pendingSubmission || _isSubmitting) return;
                             if (item.offer?.isBundle == true) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                      'مكونات الحزمة وكمياتها مرتبطة؛ احذف الحزمة كاملة وأضفها من جديد لتغيير العدد.'),
-                                ),
-                              );
+                              AppToast.show(context,
+                                  'مكونات الحزمة وكمياتها مرتبطة؛ احذف الحزمة كاملة وأضفها من جديد لتغيير العدد.');
                               return;
                             }
                             final product = item.product;
@@ -1842,11 +1812,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                                     product.factorForUnit(unit) == null ||
                                     !product.factorForUnit(unit)!.isFinite ||
                                     product.factorForUnit(unit)! <= 0)) {
-                              ScaffoldMessenger.of(context)
-                                  .showSnackBar(const SnackBar(
-                                content: Text(
-                                    'سعر الوحدة أو معامل تحويلها غير مضبوط'),
-                              ));
+                              AppToast.show(context,
+                                  'سعر الوحدة أو معامل تحويلها غير مضبوط');
                               return;
                             }
                             final index = _cart.indexOf(item);

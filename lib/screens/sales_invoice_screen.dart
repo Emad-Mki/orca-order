@@ -16,6 +16,7 @@ import '../widgets/guided_tour.dart';
 import '../services/guide_coordinator.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
+import '../utils/app_toast.dart';
 
 class SalesInvoiceScreen extends StatefulWidget {
   const SalesInvoiceScreen({super.key});
@@ -633,13 +634,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
           'credit_override_reason': creditOverrideReason,
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'تم حفظ الفاتورة ${result['invoice_number'] ?? result['invoice_id']} · '
-            'المتبقي ${formatMoneyShort(result['balance_due_usd'], currency: 'USD', decimalPlaces: _decimals('USD'))}',
-          ),
-        ),
+      AppToast.show(
+        context,
+        'تم حفظ الفاتورة ${result['invoice_number'] ?? result['invoice_id']} · '
+        'المتبقي ${formatMoneyShort(result['balance_due_usd'], currency: 'USD', decimalPlaces: _decimals('USD'))}',
       );
       popAfterGuard(context,
           allowPop: () => setState(() => _allowPop = true), result: true);

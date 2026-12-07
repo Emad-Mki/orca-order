@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/public_app_content.dart';
+import '../utils/app_toast.dart';
 
 class ContactScreen extends StatefulWidget {
   const ContactScreen({super.key});
@@ -62,10 +63,11 @@ class _ContactScreenState extends State<ContactScreen> {
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && mounted) {
-        _message('تعذر فتح $label. تحقق من تثبيت التطبيق أو صحة البيانات.');
+        _message('تعذر فتح $label. تحقق من تثبيت التطبيق أو صحة البيانات.',
+            isError: true);
       }
     } catch (error) {
-      if (mounted) _message('تعذر فتح $label: $error');
+      if (mounted) _message('تعذر فتح $label: $error', isError: true);
     }
   }
 
@@ -74,8 +76,8 @@ class _ContactScreenState extends State<ContactScreen> {
     if (mounted) _message('تم نسخ البيانات');
   }
 
-  void _message(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  void _message(String value, {bool isError = false}) {
+    AppToast.show(context, value, isError: isError);
   }
 
   @override

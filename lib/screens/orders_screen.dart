@@ -8,8 +8,10 @@ import 'sales_invoice_screen.dart';
 import '../utils/permissions.dart';
 import '../providers/orders_provider.dart';
 import '../widgets/order_skeleton.dart';
+import '../widgets/action_fab_label.dart';
 import '../utils/number_utils.dart';
 import '../widgets/app_motion.dart';
+import '../utils/app_toast.dart';
 
 class OrdersScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -124,9 +126,7 @@ class _OrdersScreenState extends State<OrdersScreen>
           now.difference(_lastRefreshNotice!) >=
               OrdersProvider.minimumManualRefreshInterval) {
         _lastRefreshNotice = now;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('يرجى الانتظار 15 ثانية بين التحديثات')),
-        );
+        AppToast.show(context, 'يرجى الانتظار 15 ثانية بين التحديثات');
       }
     }
   }
@@ -309,8 +309,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                         builder: (_) => const SalesInvoiceScreen(),
                       ),
                     ),
-                    icon: const Icon(Icons.point_of_sale),
-                    label: const Text('فاتورة جديدة'),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const ActionFabLabel('فاتورة جديدة'),
                   ),
                   if (canCreateOrder) const SizedBox(height: 12),
                 ],
@@ -331,7 +331,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                       });
                     },
                     icon: const Icon(Icons.add),
-                    label: const Text('طلب جديد'),
+                    label: const ActionFabLabel('طلب جديد'),
                   ),
               ],
             ),

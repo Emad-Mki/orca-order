@@ -3,6 +3,7 @@ import 'package:path/path.dart' as path;
 import 'package:printing/printing.dart';
 
 import '../services/invoice_pdf_archive.dart';
+import '../utils/app_toast.dart';
 
 class InvoicePdfArchiveScreen extends StatelessWidget {
   const InvoicePdfArchiveScreen({
@@ -58,9 +59,10 @@ class InvoicePdfArchiveScreen extends StatelessWidget {
                       );
                     } catch (error) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                              content: Text('تعذرت مشاركة النسخة: $error')),
+                        AppToast.show(
+                          context,
+                          'تعذرت مشاركة النسخة: $error',
+                          isError: true,
                         );
                       }
                     }

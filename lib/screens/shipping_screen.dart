@@ -11,6 +11,7 @@ import '../services/shipment_draft_store.dart';
 import '../utils/permissions.dart';
 import '../utils/shipment_summary.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 
 class ShippingScreen extends StatefulWidget {
   const ShippingScreen({super.key});
@@ -138,7 +139,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
   }) async {
     if (!_canUpdateStatus) return;
     if (_isLocked(shipment) && !_isAdmin) {
-      _showMessage('لا يمكن تعديل شحنة مسلّمة أو مقفلة');
+      _showMessage('لا يمكن تعديل شحنة مسلّمة أو مقفلة', isError: true);
       return;
     }
     try {
@@ -167,7 +168,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
         }
         return;
       }
-      if (mounted) _showMessage('تعذر تحديث الحالة: $error');
+      if (mounted) _showMessage('تعذر تحديث الحالة: $error', isError: true);
     }
   }
 
@@ -208,7 +209,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
           await _shipmentDraftStore.clear(draftScope);
         } catch (clearError) {
           if (mounted) {
-            _showMessage('تعذر حذف المسودة غير الصالحة: $clearError');
+            _showMessage('تعذر حذف المسودة غير الصالحة: $clearError',
+                isError: true);
           }
           return;
         }
@@ -240,7 +242,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
           try {
             await _shipmentDraftStore.clear(draftScope);
           } catch (error) {
-            _showMessage('تعذر حذف المسودة السابقة: $error');
+            _showMessage('تعذر حذف المسودة السابقة: $error', isError: true);
             return;
           }
         }
@@ -378,7 +380,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
         if (error != null && mounted && !_draftSaveWarningShown) {
           _draftSaveWarningShown = true;
           localDraftWarning = error;
-          _showMessage('تعذر حفظ المسودة على الجهاز: $error');
+          _showMessage('تعذر حفظ المسودة على الجهاز: $error', isError: true);
         }
       });
     }
@@ -717,6 +719,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
                                             _draftSaveWarningShown = true;
                                             _showMessage(
                                               'تعذر حفظ المسودة على الجهاز: $localDraftError',
+                                              isError: true,
                                             );
                                           }
                                         }
@@ -800,7 +803,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
       if (localDraftError != null && mounted && !_draftSaveWarningShown) {
         _draftSaveWarningShown = true;
         localDraftWarning = localDraftError;
-        _showMessage('تعذر حفظ المسودة على الجهاز: $localDraftError');
+        _showMessage('تعذر حفظ المسودة على الجهاز: $localDraftError',
+            isError: true);
       }
     }
     for (final controller in [
@@ -854,7 +858,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
     try {
       await SharePlus.instance.share(ShareParams(text: _shareText(shipment)));
     } catch (error) {
-      if (mounted) _showMessage('تعذرت مشاركة الشحنة: $error');
+      if (mounted) _showMessage('تعذرت مشاركة الشحنة: $error', isError: true);
     }
   }
 
@@ -1295,9 +1299,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
   String _status(Map<String, dynamic> shipment) =>
       shipment['status']?.toString().toLowerCase() ?? '';
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+  void _showMessage(String message, {bool isError = false}) {
+    AppToast.show(context, message, isError: isError);
   }
 
   static String _statusLabel(String status) {

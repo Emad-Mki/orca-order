@@ -3,6 +3,7 @@ import '../main.dart';
 import '../services/api_service.dart';
 import '../settings/setting_definitions.dart';
 import '../utils/guarded_navigation.dart';
+import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -66,9 +67,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
         (session[SettingDefinitions.accountName.key] ?? session['name'] ?? '')
             .toString();
     _phoneCtrl.text =
-        (session[SettingDefinitions.accountPhone.key] ?? '').toString();
+        _normalizePhone(session[SettingDefinitions.accountPhone.key]);
     _initialName = _nameCtrl.text;
     _initialPhone = _phoneCtrl.text;
+    _refreshPhone();
+  }
+
+  static String _normalizePhone(Object? value) {
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    const persian = '۰۱۲۳۴۵۶۷۸۹';
+    final buffer = StringBuffer();
+    for (final rune in (value ?? '').toString().trim().runes) {
+      final char = String.fromCharCode(rune);
+      final a = arabic.indexOf(char);
+      final p = persian.indexOf(char);
+      buffer.write(a >= 0 ? a : (p >= 0 ? p : char));
+    }
+    return buffer.toString();
+  }
+
+  // Refreshes the phone from the account row; the cached value stays if offline.
+  Future<void> _refreshPhone() async {
+    try {
+      final response = await ApiService().post({'action': 'validate_session'});
+      final user = response['user'];
+      if (user is! Map || !user.containsKey('phone')) return;
+      final phone = _normalizePhone(user['phone']);
+      final current = ApiService().currentUser;
+      if (current != null &&
+          ApiService().token != null &&
+          _normalizePhone(current['phone']) != phone) {
+        final updated = Map<String, dynamic>.from(current)..['phone'] = phone;
+        await ApiService().setSession(ApiService().token, updated);
+      }
+      if (!mounted || _phoneCtrl.text != _initialPhone) return;
+      setState(() {
+        _phoneCtrl.text = phone;
+        _initialPhone = phone;
+      });
+    } catch (_) {
+      // Offline or expired session: keep the locally cached phone.
+    }
   }
 
   @override
@@ -111,14 +150,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
     }
     setState(() => _loading = true);
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final response = await ApiService().post({
         'action': 'user_update',
         if (_canEditName && _nameCtrl.text.trim() != _initialName)
           SettingDefinitions.accountName.key: _nameCtrl.text.trim(),
         if (_phoneCtrl.text.trim() != _initialPhone.trim())
-          SettingDefinitions.accountPhone.key: _phoneCtrl.text.trim(),
+          SettingDefinitions.accountPhone.key: _normalizePhone(_phoneCtrl.text),
         if (changingPassword) ...{
           'old_password': _currentPasswordCtrl.text,
           'new_password': _passCtrl.text,
@@ -135,7 +173,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           updatedSession['name'] = _nameCtrl.text.trim();
         }
         if (_phoneCtrl.text.trim() != _initialPhone.trim()) {
-          updatedSession['phone'] = _phoneCtrl.text.trim();
+          updatedSession['phone'] = _normalizePhone(_phoneCtrl.text);
         }
         await ApiService().setSession(
           ApiService().token,
@@ -154,15 +192,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _passCtrl.clear();
           _confirmPasswordCtrl.clear();
         });
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(response['message'] ?? 'تم تحديث البيانات بنجاح'),
-          ),
+        AppToast.show(
+          context,
+          response['message'] ?? 'تم تحديث البيانات بنجاح',
         );
       }
     } catch (e) {
       if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('خطأ: $e')));
+        AppToast.show(context, 'خطأ: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -170,9 +207,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    AppToast.show(context, message);
   }
 
   Future<void> _back() async {
@@ -248,8 +283,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     TextField(
                       controller: _phoneCtrl,
                       keyboardType: TextInputType.phone,
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.right,
                       decoration: const InputDecoration(
                         labelText: 'رقم الهاتف',
+                        hintText: 'غير مُسجّل',
+                        hintTextDirection: TextDirection.rtl,
                         border: OutlineInputBorder(),
                       ),
                     ),

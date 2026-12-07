@@ -8,8 +8,12 @@ import '../services/api_service.dart';
 import '../services/invoice_print_format.dart';
 import '../services/sales_invoice_pdf.dart';
 import '../utils/entity_ids.dart';
+import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
+import 'sales_return_detail_screen.dart';
+
+String _text(dynamic value) => value == null ? '' : value.toString();
 
 class SalesReturnsScreen extends StatefulWidget {
   const SalesReturnsScreen({super.key});
@@ -23,11 +27,40 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
   String? _error;
   List<Map<String, dynamic>> _returns = const [];
   List<Map<String, dynamic>> _unappliedReceipts = const [];
+  String _search = '';
+  String _statusFilter = 'all';
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  List<Map<String, dynamic>> get _visibleReturns {
+    final query = _search.trim().toLowerCase();
+    return _returns.where((entry) {
+      final header = entry['header'] as Map? ?? const {};
+      if (_statusFilter != 'all' &&
+          _text(header['status']) != _statusFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      return [
+        header['return_id'],
+        header['customer_name'],
+        header['invoice_number'],
+        header['original_invoice_id'],
+        header['original_order_id'],
+      ].map(_text).join(' ').toLowerCase().contains(query);
+    }).toList();
+  }
+
+  void _openDetail(Map<String, dynamic> entry) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SalesReturnDetailScreen(entry: entry),
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -76,11 +109,8 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
           .toList();
       if (!mounted) return;
       if (invoices.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('لا توجد طلبات مرحلة أو فواتير مبيعات يمكن إرجاعها'),
-          ),
-        );
+        AppToast.show(
+            context, 'لا توجد طلبات مرحلة أو فواتير مبيعات يمكن إرجاعها');
         return;
       }
       final invoice = await showDialog<Map<String, dynamic>>(
@@ -93,9 +123,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
           .map((item) => Map<String, dynamic>.from(item))
           .toList();
       if (items.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('الفاتورة المحددة لا تحتوي على بنود')),
-        );
+        AppToast.show(context, 'الفاتورة المحددة لا تحتوي على بنود');
         return;
       }
       final created = await showDialog<bool>(
@@ -109,17 +137,12 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       if (created == true) {
         await _load();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تم إنشاء فاتورة المرتجع وإرسالها للاعتماد'),
-          ),
-        );
+        AppToast.show(context, 'تم إنشاء فاتورة المرتجع وإرسالها للاعتماد');
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر بدء إنشاء فاتورة المرتجع: $error')),
-      );
+      AppToast.show(context, 'تعذر بدء إنشاء فاتورة المرتجع: $error',
+          isError: true);
     }
   }
 
@@ -167,9 +190,8 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       await _load();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر اعتماد/تسوية المرتجع: $error')),
-      );
+      AppToast.show(context, 'تعذر اعتماد/تسوية المرتجع: $error',
+          isError: true);
     }
   }
 
@@ -312,11 +334,8 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                   if (rate == null ||
                       rate <= 0 ||
                       referenceController.text.trim().isEmpty) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      const SnackBar(
-                        content: Text('أدخل سعر صرف صالحًا ومرجعًا للعملية'),
-                      ),
-                    );
+                    AppToast.show(
+                        dialogContext, 'أدخل سعر صرف صالحًا ومرجعًا للعملية');
                     return;
                   }
                   Navigator.pop(dialogContext, {
@@ -374,9 +393,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       await _load();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر صرف المرتجع: $error')),
-      );
+      AppToast.show(context, 'تعذر صرف المرتجع: $error', isError: true);
     }
   }
 
@@ -412,9 +429,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       await _load();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر رفض المرتجع: $error')),
-      );
+      AppToast.show(context, 'تعذر رفض المرتجع: $error', isError: true);
     }
   }
 
@@ -446,9 +461,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
           .toList();
       if (!mounted) return;
       if (invoices.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('لا توجد فواتير مستحقة لهذا الزبون')),
-        );
+        AppToast.show(context, 'لا توجد فواتير مستحقة لهذا الزبون');
         return;
       }
       var selectedInvoiceId = (invoices.first['invoice_id'] ?? '').toString();
@@ -532,11 +545,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                       amount > available ||
                       amount > due ||
                       reasonController.text.trim().isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('تحقق من المبلغ وسبب التخصيص'),
-                      ),
-                    );
+                    AppToast.show(context, 'تحقق من المبلغ وسبب التخصيص');
                     return;
                   }
                   Navigator.pop(dialogContext, {
@@ -576,9 +585,8 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       await _load();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر تخصيص الرصيد الدائن: $error')),
-      );
+      AppToast.show(context, 'تعذر تخصيص الرصيد الدائن: $error',
+          isError: true);
     }
   }
 
@@ -594,6 +602,48 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
             icon: const Icon(Icons.refresh),
           ),
         ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(96),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Column(
+              children: [
+                TextField(
+                  onChanged: (value) => setState(() => _search = value),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'بحث: الزبون أو رقم المرتجع أو الفاتورة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final entry in const {
+                        'all': 'الكل',
+                        'pending_approval': 'بانتظار الاعتماد',
+                        'settled': 'معتمد ومسوّى',
+                        'rejected': 'مرفوض',
+                      }.entries)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 6),
+                          child: ChoiceChip(
+                            label: Text(entry.value),
+                            selected: _statusFilter == entry.key,
+                            onSelected: (_) =>
+                                setState(() => _statusFilter = entry.key),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
       floatingActionButton: _loading || _error != null
           ? null
@@ -654,10 +704,16 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                       onRefresh: _load,
                       child: ListView.separated(
                         padding: const EdgeInsets.all(12),
-                        itemCount: _unappliedReceipts.length + _returns.length,
+                        itemCount: (_statusFilter == 'all'
+                                ? _unappliedReceipts.length
+                                : 0) +
+                            _visibleReturns.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (context, index) {
-                          if (index < _unappliedReceipts.length) {
+                          final receiptCount = _statusFilter == 'all'
+                              ? _unappliedReceipts.length
+                              : 0;
+                          if (index < receiptCount) {
                             final receipt = _unappliedReceipts[index];
                             final needsReview =
                                 receipt['needs_manual_review'] == true;
@@ -689,7 +745,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                             );
                           }
                           final entry =
-                              _returns[index - _unappliedReceipts.length];
+                              _visibleReturns[index - receiptCount];
                           final header = Map<String, dynamic>.from(
                               entry['header'] as Map? ?? const {});
                           final items = entry['items'] as List? ?? const [];
@@ -699,6 +755,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                               child: Column(
                                 children: [
                                   ListTile(
+                                    onTap: () => _openDetail(entry),
                                     leading: const CircleAvatar(
                                       child: Icon(Icons.assignment_return),
                                     ),
@@ -974,9 +1031,8 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
       }
     } catch (error, stack) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(SalesInvoicePdf.friendlyError(error, stack))),
-        );
+        AppToast.show(context, SalesInvoicePdf.friendlyError(error, stack),
+            isError: true);
       }
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -1182,11 +1238,8 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
         final sold = double.tryParse('${item['quantity']}') ?? 0;
         final remaining = sold - (_returnedByItem[id] ?? 0);
         if (quantity - remaining > 0.000001) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(
-                    'كمية ${item['name_snapshot'] ?? id} تتجاوز المتبقي $remaining')),
-          );
+          AppToast.show(context,
+              'كمية ${item['name_snapshot'] ?? id} تتجاوز المتبقي $remaining');
           return;
         }
         selected.add({
@@ -1197,10 +1250,7 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
       }
     }
     if (reason.isEmpty || selected.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('أدخل سبب الإرجاع وكمية لبند واحد على الأقل')),
-      );
+      AppToast.show(context, 'أدخل سبب الإرجاع وكمية لبند واحد على الأقل');
       return;
     }
     setState(() => _saving = true);
@@ -1221,9 +1271,7 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر إنشاء المرتجع: $error')),
-      );
+      AppToast.show(context, 'تعذر إنشاء المرتجع: $error', isError: true);
     }
   }
 

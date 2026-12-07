@@ -18,6 +18,7 @@ import '../utils/permissions.dart';
 import '../utils/order_edit_policy.dart';
 import '../utils/shipment_summary.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 import 'widgets/order_items_list_view.dart';
 import 'widgets/order_actions_widget.dart';
 import 'widgets/order_shipping_widget.dart';
@@ -205,15 +206,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         'reason': reason,
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم فك حجز الطلب وتسجيل السبب')),
-      );
+      AppToast.show(context, 'تم فك حجز الطلب وتسجيل السبب');
       await _fetchDetails();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر فك الحجز: $error')),
-      );
+      AppToast.show(context, 'تعذر فك الحجز: $error', isError: true);
     }
   }
 
@@ -288,12 +285,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     if (success) {
       final orders = context.read<OrdersProvider>();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('تم تحديث حالة الطلب إلى: ${_getStatusText(newStatus)}'),
-            backgroundColor: Theme.of(context).colorScheme.primary),
-      );
+      AppToast.show(context, 'تم تحديث حالة الطلب إلى: ${_getStatusText(newStatus)}');
       await _fetchDetails();
       await orders.syncAfterMutation(
           orderId: widget.orderId, status: newStatus);
@@ -313,9 +305,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         }
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('فشل التحديث: ${_provider!.errorMessage}')),
-      );
+      AppToast.show(context, 'فشل التحديث: ${_provider!.errorMessage}',
+          isError: true);
     }
   }
 
@@ -779,9 +770,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         await persistDraft();
       } catch (error) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('تعذر حفظ المسودة المحلية: $error'),
-          ));
+          AppToast.show(context, 'تعذر حفظ المسودة المحلية: $error', isError: true);
         }
       }
     }
@@ -795,10 +784,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       controller.dispose();
     }
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('تم حفظ التعبئة ونقل الطلب إلى جاهز للشحن')),
-      );
+      AppToast.show(context, 'تم حفظ التعبئة ونقل الطلب إلى جاهز للشحن');
       await _fetchDetails();
     }
   }
@@ -894,9 +880,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     await Clipboard.setData(
                         ClipboardData(text: order.orderNumber));
                     if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('تم نسخ رقم الطلب')),
-                    );
+                    AppToast.show(context, 'تم نسخ رقم الطلب');
                   },
                 ),
                 IconButton(
@@ -1412,19 +1396,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         'reason': reason,
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(decision == 'approve'
-              ? 'تم اعتماد الحسم'
-              : 'تم رفض الحسم؛ أعد التسعير قبل اعتماد الفاتورة'),
-        ),
+      AppToast.show(
+        context,
+        decision == 'approve'
+            ? 'تم اعتماد الحسم'
+            : 'تم رفض الحسم؛ أعد التسعير قبل اعتماد الفاتورة',
       );
       await _fetchDetails();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر حفظ قرار الحسم: $error')),
-      );
+      AppToast.show(context, 'تعذر حفظ قرار الحسم: $error', isError: true);
     }
   }
 
@@ -1468,9 +1449,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: number));
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Text('تم نسخ رقم الفاتورة'),
-                ));
+                AppToast.show(context, 'تم نسخ رقم الفاتورة');
               }
             },
           ),
@@ -1531,16 +1510,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         await context.read<OrdersProvider>().syncAfterMutation();
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('تم حفظ رقم الفاتورة المحاسبي'),
-        ));
+        AppToast.show(context, 'تم حفظ رقم الفاتورة المحاسبي');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('تعذر حفظ رقم الفاتورة: $error'),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ));
+        AppToast.show(context, 'تعذر حفظ رقم الفاتورة: $error', isError: true);
       }
     }
   }
@@ -1640,12 +1614,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     if (success) {
       Navigator.pop(context, true);
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('تعذر إلغاء الطلب: ${provider.errorMessage}'),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ),
-      );
+      AppToast.show(context, 'تعذر إلغاء الطلب: ${provider.errorMessage}',
+          isError: true);
     }
   }
 
@@ -1749,8 +1719,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final order = provider.currentOrder;
     if (order == null || order.items == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('تعذر التصدير: بنود الطلب المحفوظة غير متوفرة')));
+        AppToast.show(context, 'تعذر التصدير: بنود الطلب المحفوظة غير متوفرة',
+            isError: true);
       }
       return;
     }

@@ -5,6 +5,7 @@ import '../services/api_service.dart';
 import '../settings/setting_definitions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/number_utils.dart';
+import '../utils/app_toast.dart';
 
 class SalesSettingsScreen extends StatefulWidget {
   const SalesSettingsScreen({
@@ -172,9 +173,7 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
         'expected_settings': _loadedSettings,
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم حفظ إعدادات البيع')),
-      );
+      AppToast.show(context, 'تم حفظ إعدادات البيع');
       await _load();
     } catch (error) {
       if (mounted) {

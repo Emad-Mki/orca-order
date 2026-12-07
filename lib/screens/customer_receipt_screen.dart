@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/entity_ids.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/number_utils.dart';
@@ -243,13 +244,10 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
         'confirm_customer_credit': _confirmCredit,
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'تم إصدار سند ${response['receipt_id']} '
-            'بمكافئ ${response['total_usd']} USD',
-          ),
-        ),
+      AppToast.show(
+        context,
+        'تم إصدار سند ${response['receipt_id']} '
+        'بمكافئ ${response['total_usd']} USD',
       );
       popAfterGuard(context,
           allowPop: () => setState(() => _allowPop = true), result: true);

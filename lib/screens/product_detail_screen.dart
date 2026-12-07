@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../utils/utils.dart';
+import '../utils/app_toast.dart';
 import '../widgets/product_availability_badge.dart';
 import '../widgets/product_image_widget.dart';
 import '../services/api_service.dart';
+import '../services/product_favorites_store.dart';
+import '../services/product_share_service.dart';
 import 'new_order_screen.dart';
 
 String _formatProductQuantity(double value) => value == value.roundToDouble()
@@ -30,6 +33,14 @@ class ProductDetailScreen extends StatefulWidget {
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   late Product _product;
+  late final ProductFavoritesStore _favorites =
+      ProductFavoritesStore(widget.session);
+  bool _isFavorite = false;
+  bool _favoriteLoading = true;
+  bool _sharing = false;
+  final ScrollController _scrollController = ScrollController();
+  double _lastScrollOffset = 0;
+  bool _showQuickActions = true;
 
   Product get product => _product;
 
@@ -37,6 +48,113 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   void initState() {
     super.initState();
     _product = widget.product;
+    _scrollController.addListener(_onScroll);
+    ProductFavoritesStore.changes.addListener(_loadFavorite);
+    _loadFavorite();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    ProductFavoritesStore.changes.removeListener(_loadFavorite);
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final offset = _scrollController.offset;
+    final show = offset <= 0 || offset < _lastScrollOffset;
+    _lastScrollOffset = offset;
+    if (show != _showQuickActions) setState(() => _showQuickActions = show);
+  }
+
+  Future<void> _loadFavorite() async {
+    if (!_favorites.available || product.code.trim().isEmpty) {
+      if (mounted) setState(() => _favoriteLoading = false);
+      return;
+    }
+    try {
+      final codes = await _favorites.load();
+      if (mounted) {
+        setState(() {
+          _isFavorite = codes.contains(product.code.trim());
+          _favoriteLoading = false;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _favoriteLoading = false);
+        AppToast.show(
+          context,
+          'تعذر تحميل المفضلة: $error',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (_favoriteLoading) return;
+    setState(() => _favoriteLoading = true);
+    try {
+      await _favorites.setFavorite(product.code, !_isFavorite);
+      await _loadFavorite();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _favoriteLoading = false);
+        AppToast.show(
+          context,
+          'تعذر تحديث المفضلة: $error',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _shareProduct() async {
+    if (_sharing) return;
+    final renderBox = context.findRenderObject();
+    final origin = renderBox is RenderBox
+        ? renderBox.localToGlobal(Offset.zero) & renderBox.size
+        : null;
+    setState(() => _sharing = true);
+    try {
+      final service = ProductShareService();
+      final withImage = await service.share(product, origin: origin);
+      if (mounted && !withImage) {
+        final shareText = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('تعذر تجهيز صورة المنتج'),
+            content: const Text(
+                'لم نتمكن من تحميل الصورة أو تجهيزها. يمكنك مشاركة رمز المنتج واسمه فقط.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('إلغاء'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('مشاركة النص فقط'),
+              ),
+            ],
+          ),
+        );
+        if (shareText == true && mounted) {
+          await service.shareText(product, origin: origin);
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          'تعذرت المشاركة: $error',
+          isError: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
   @override
@@ -76,6 +194,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
       body: CustomScrollView(
+        controller: _scrollController,
         slivers: [
           _buildImageAppBar(context, canEditPrices: canEditPrices),
           SliverToBoxAdapter(
@@ -93,7 +212,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       canViewQuantityPrice:
                           role == AppRole.admin || role == AppRole.accountant,
                     ),
-                  ],
+                  ] else
+                    ..._secondaryUnitWidgets(context),
                   if (canSeeStock && product.stockQuantity != null) ...[
                     const SizedBox(height: 12),
                     _buildStockSummary(context),
@@ -377,9 +497,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     quantityPrice.dispose();
     quantityThreshold.dispose();
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم تحديث أسعار المنتج')),
-      );
+      AppToast.show(context, 'تم تحديث أسعار المنتج');
     }
   }
 
@@ -401,12 +519,53 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       pinned: true,
       backgroundColor: colors.surface,
       surfaceTintColor: colors.surface,
+      foregroundColor: colors.onSurface,
+      titleTextStyle: Theme.of(context)
+          .textTheme
+          .titleLarge
+          ?.copyWith(color: colors.onSurface),
       title: Text(
         product.name.trim().isEmpty ? 'تفاصيل المنتج' : product.name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       actions: [
+        ExcludeSemantics(
+          excluding: !_showQuickActions,
+          child: IgnorePointer(
+            ignoring: !_showQuickActions,
+            child: AnimatedOpacity(
+              opacity: _showQuickActions ? 1 : 0,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: 'مشاركة المنتج',
+                  onPressed: _sharing ? null : _shareProduct,
+                  icon: _sharing
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.share_outlined),
+                ),
+                IconButton(
+                  tooltip:
+                      _isFavorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة',
+                  onPressed: !_favorites.available ||
+                          product.code.trim().isEmpty ||
+                          _favoriteLoading
+                      ? null
+                      : _toggleFavorite,
+                  icon: Icon(
+                      _isFavorite ? Icons.favorite : Icons.favorite_border,
+                      color: _isFavorite ? colors.error : null),
+                ),
+              ]),
+            ),
+          ),
+        ),
         if (canEditPrices)
           IconButton(
             tooltip: 'تعديل أسعار المنتج',
@@ -576,19 +735,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   ),
               ],
             ),
-          for (final unit in product.availableUnits.where(
-            (unit) => unit != product.unit,
-          ))
-            if (product.priceForUnit(unit) case final unitPrice?)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'السعر ($unit): ${formatMoneyShort(unitPrice, currency: product.currency)}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
+          ..._secondaryUnitWidgets(context),
           if (canViewWholesale && product.wholesalePrice != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -600,18 +747,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            for (final unit in product.availableUnits.where(
-              (unit) => unit != product.unit,
-            ))
-              if (product.wholesalePriceForUnit(unit) case final unitPrice?)
-                Text(
-                  'الجملة ($unit): ${formatMoneyShort(unitPrice, currency: product.currency)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.brightness == Brightness.dark
-                        ? Colors.green.shade300
-                        : Colors.green.shade800,
-                  ),
-                ),
           ],
           if (canViewQuantityPrice &&
               product.quantityPrice != null &&
@@ -631,6 +766,22 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       ),
     );
   }
+
+  List<Widget> _secondaryUnitWidgets(BuildContext context) => [
+        for (final unit
+            in product.availableUnits.where((unit) => unit != product.unit))
+          if (product.factorForUnit(unit) case final factor?
+              when factor.isFinite && factor > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '$unit: ${_formatProductQuantity(factor)} ${product.unit}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ),
+      ];
 
   Widget _buildStockSummary(BuildContext context) {
     final quantity = product.stockQuantity ?? product.stock.toDouble();
@@ -895,9 +1046,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   ) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('تم نسخ $label')),
-    );
+    AppToast.show(context, 'تم نسخ $label');
   }
 
   void _showFullScreenImage(BuildContext context) {

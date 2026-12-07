@@ -3,6 +3,7 @@ import '../services/api_service.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
 import 'customer_statement_pdf_screen.dart';
+import '../widgets/sham_cash_entry.dart';
 
 /// شاشة كشف حساب العميل
 class CustomerStatementScreen extends StatefulWidget {
@@ -129,6 +130,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     if (_error != null) {
       return Scaffold(
         appBar: AppBar(title: const Text('كشف الحساب')),
+        floatingActionButton: const ShamCashEntry(floating: true),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -149,7 +151,14 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     if (_data == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('كشف حساب الزبائن')),
-        body: _customerSelector(),
+        floatingActionButton: const ShamCashEntry(floating: true),
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _customerSelector(),
+          ],
+        ),
       );
     }
 
@@ -181,6 +190,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
           ),
         ],
       ),
+      floatingActionButton: const ShamCashEntry(floating: true),
       body: Column(
         children: [
           if (_canSelectCustomer) _customerSelector(),

@@ -9,6 +9,7 @@ import '../services/api_service.dart';
 import '../services/fcm_service.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
+import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 import '../widgets/app_update_settings_tile.dart';
 import '../widgets/guided_tour.dart';
@@ -55,9 +56,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _leaveForGuide(Object result) {
     if (_hasPendingConfig) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('احفظ إعدادات النظام أو امسح التغييرات قبل المغادرة.'),
-      ));
+      AppToast.show(
+        context,
+        'احفظ إعدادات النظام أو امسح التغييرات قبل المغادرة.',
+      );
       return;
     }
     popAfterGuard(context,
@@ -73,14 +75,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         throw StateError('تعذر إعادة تهيئة الشرح');
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(message),
-        ));
+        AppToast.show(context, message);
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر إعادة عرض الشرح: $error')),
+        AppToast.show(
+          context,
+          'تعذر إعادة عرض الشرح: $error',
+          isError: true,
         );
       }
     }
@@ -155,8 +157,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _updateImageIndexPolling();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر قراءة حالة فهرس الصور: $error')),
+        AppToast.show(
+          context,
+          'تعذر قراءة حالة فهرس الصور: $error',
+          isError: true,
         );
       }
     } finally {
@@ -204,14 +208,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await repository.clearProductCache();
       await ApiService().auth.clearLocalCache();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم مسح ذاكرة المنتجات والصور المحلية')),
-        );
+        AppToast.show(context, 'تم مسح ذاكرة المنتجات والصور المحلية');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر مسح الذاكرة بالكامل: $error')),
+        AppToast.show(
+          context,
+          'تعذر مسح الذاكرة بالكامل: $error',
+          isError: true,
         );
       }
     } finally {
@@ -225,9 +229,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         idWidthText.isEmpty ? null : tryParseFormattedInteger(idWidthText);
     if (idWidthText.isNotEmpty &&
         (idWidth == null || idWidth < 6 || idWidth > 12)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('عرض تسلسل المعرّفات يجب أن يكون بين 6 و12 خانة.'),
-      ));
+      AppToast.show(
+        context,
+        'عرض تسلسل المعرّفات يجب أن يكون بين 6 و12 خانة.',
+      );
       return;
     }
     setState(() => _loading = true);
@@ -240,13 +245,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         _csvIdCtrl.clear();
         _initialIdSequenceWidth = _idSequenceWidthCtrl.text.trim();
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('تم حفظ الإعدادات')));
+        AppToast.show(context, 'تم حفظ الإعدادات');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تعذر حفظ الإعدادات: $error')));
+        AppToast.show(
+          context,
+          'تعذر حفظ الإعدادات: $error',
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -266,9 +273,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       });
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('تعذر تحميل إعداد ترقيم المعرّفات: $error'),
-        ));
+        AppToast.show(
+          context,
+          'تعذر تحميل إعداد ترقيم المعرّفات: $error',
+          isError: true,
+        );
       }
     }
   }
@@ -329,15 +338,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           );
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(response['message'] ?? 'تمت المزامنة')),
-          );
+          AppToast.show(context, response['message'] ?? 'تمت المزامنة');
         }
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('تعذرت المزامنة: $error')));
+        AppToast.show(
+          context,
+          'تعذرت المزامنة: $error',
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -380,16 +390,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _imageIndexScheduledUpdate = response['scheduled_update'] == true;
         });
         _updateImageIndexPolling();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(response['message'] ?? 'بدأت مهمة فهرس الصور'),
-          ),
-        );
+        AppToast.show(context, response['message'] ?? 'بدأت مهمة فهرس الصور');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر تحديث فهرس الصور: $error')),
+        AppToast.show(
+          context,
+          'تعذر تحديث فهرس الصور: $error',
+          isError: true,
         );
       }
     }
@@ -405,17 +413,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       setState(() =>
           _imageIndexScheduledUpdate = response['scheduled_update'] == true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(enabled
-              ? 'تم تفعيل التحديث الدوري كل 6 ساعات'
-              : 'تم إيقاف التحديث الدوري'),
-        ),
+      AppToast.show(
+        context,
+        enabled
+            ? 'تم تفعيل التحديث الدوري كل 6 ساعات'
+            : 'تم إيقاف التحديث الدوري',
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر تغيير التحديث الدوري: $error')),
+        AppToast.show(
+          context,
+          'تعذر تغيير التحديث الدوري: $error',
+          isError: true,
         );
       }
     }
@@ -431,8 +440,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _updateImageIndexPolling();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر استئناف فهرس الصور: $error')),
+        AppToast.show(
+          context,
+          'تعذر استئناف فهرس الصور: $error',
+          isError: true,
         );
       }
     }
@@ -468,8 +479,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _updateImageIndexPolling();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر إلغاء مهمة فهرس الصور: $error')),
+        AppToast.show(
+          context,
+          'تعذر إلغاء مهمة فهرس الصور: $error',
+          isError: true,
         );
       }
     }
@@ -483,8 +496,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await appState.setThemeMode(mode);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر حفظ تفضيل المظهر: $error')),
+        AppToast.show(
+          context,
+          'تعذر حفظ تفضيل المظهر: $error',
+          isError: true,
         );
       }
     } finally {
@@ -564,9 +579,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     }
     if (mounted && errorMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(errorMessage)),
-      );
+      AppToast.show(context, errorMessage, isError: true);
     }
   }
 
@@ -767,10 +780,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? null
                           : () {
                               if (_hasPendingConfig) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text(
-                                          'احفظ معرف المزامنة أو امسحه قبل عرض الشرح.')),
+                                AppToast.show(
+                                  context,
+                                  'احفظ معرف المزامنة أو امسحه قبل عرض الشرح.',
                                 );
                                 return;
                               }

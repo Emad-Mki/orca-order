@@ -12,6 +12,7 @@ import '../services/sales_invoice_store.dart';
 import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
+import '../utils/app_toast.dart';
 import '../widgets/product_image_widget.dart';
 import 'sales_invoice_screen.dart';
 import 'sales_invoice_pdf_screen.dart';
@@ -586,9 +587,9 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                 if (created == true) {
                   await _load();
                   if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text('تم إرسال المرتجع بانتظار الاعتماد')),
+                  AppToast.show(
+                    context,
+                    'تم إرسال المرتجع بانتظار الاعتماد',
                   );
                 }
               },
@@ -968,25 +969,20 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
       final customerCredit =
           double.tryParse('${response['customer_credit_usd'] ?? 0}') ?? 0;
       if (mounted && customerCredit > 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تم حفظ الزيادة ${customerCredit.toStringAsFixed(2)} USD '
-              'كرصيد دائن في السند ${response['credit_receipt_id'] ?? ''} '
-              'لتخصيصها لاحقًا بقرار موثق.',
-            ),
-          ),
+        AppToast.show(
+          context,
+          'تم حفظ الزيادة ${customerCredit.toStringAsFixed(2)} USD '
+          'كرصيد دائن في السند ${response['credit_receipt_id'] ?? ''} '
+          'لتخصيصها لاحقًا بقرار موثق.',
         );
       }
       return true;
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تعذر تأكيد التحصيل. أعد المحاولة بالبيانات نفسها لتجنب التكرار: $error',
-            ),
-          ),
+        AppToast.show(
+          context,
+          'تعذر تأكيد التحصيل. أعد المحاولة بالبيانات نفسها لتجنب التكرار: $error',
+          isError: true,
         );
       }
       return false;
@@ -1046,14 +1042,14 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
           );
       if (!mounted) return;
       Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم إلغاء الفاتورة وعكس آثارها')),
-      );
+      AppToast.show(context, 'تم إلغاء الفاتورة وعكس آثارها');
       await _load();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر إلغاء الفاتورة: $error')),
+      AppToast.show(
+        context,
+        'تعذر إلغاء الفاتورة: $error',
+        isError: true,
       );
     }
   }
@@ -1130,7 +1126,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                 );
                 if (created == true) _load();
               },
-              icon: const Icon(Icons.add),
+              icon: const Icon(Icons.receipt_long),
               label: const Text('فاتورة جديدة'),
             )
           : null,

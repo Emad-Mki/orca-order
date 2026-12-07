@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 
 class AdminNotificationCreateScreen extends StatefulWidget {
@@ -148,9 +149,7 @@ class _AdminNotificationCreateScreenState
       });
       if (!mounted) return;
       final count = response['recipient_count'] ?? response['queued'] ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم إرسال الإشعار إلى $count مستلم')),
-      );
+      AppToast.show(context, 'تم إرسال الإشعار إلى $count مستلم');
       Navigator.pop(context);
     } catch (error) {
       if (!mounted) return;

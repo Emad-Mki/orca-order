@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../utils/app_toast.dart';
 
 class SalesCustomerRequest {
   final String name;
@@ -56,10 +57,7 @@ Future<Map<String, String>?> showSalesCustomerForm(BuildContext context) async {
           FilledButton(
             onPressed: () {
               if (name.text.trim().length < 2) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                      content: Text('أدخل اسمًا من حرفين على الأقل')),
-                );
+                AppToast.show(context, 'أدخل اسمًا من حرفين على الأقل');
                 return;
               }
               Navigator.pop(context, {
