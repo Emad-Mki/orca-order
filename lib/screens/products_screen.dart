@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:animations/animations.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
 import '../providers/products_provider.dart';
@@ -16,6 +17,7 @@ import '../widgets/product_skeleton_widget.dart';
 import '../widgets/app_motion.dart';
 import '../widgets/guided_tour.dart';
 import '../services/guide_coordinator.dart';
+import '../services/product_image_cache.dart';
 import 'homepage_screen.dart';
 import 'product_detail_screen.dart';
 
@@ -52,6 +54,28 @@ class _ProductsScreenState extends State<ProductsScreen>
     duration: AppMotion.duration + AppMotion.staggerInterval * 3,
   );
   bool _entranceScheduled = false;
+  final Set<String> _prefetchingImages = {};
+
+  void _prefetchNext(List<Product> products, int index, int count) {
+    if (kIsWeb) return;
+    for (var i = index + 1; i < products.length && i <= index + count; i++) {
+      final product = products[i];
+      if (product.isActive == false) continue;
+      final candidates =
+          ProductImageWidget.imageCandidates(product.imageUrl, 300);
+      if (candidates.isEmpty || !_prefetchingImages.add(candidates.first)) {
+        continue;
+      }
+      final url = candidates.first;
+      unawaited(ProductImageCacheManager.instance.getSingleFile(url).then<void>(
+        (_) => _prefetchingImages.remove(url),
+        onError: (Object error, StackTrace stack) {
+          _prefetchingImages.remove(url);
+          debugPrint('Product image prefetch failed: $error');
+        },
+      ));
+    }
+  }
 
   bool get _canViewWholesalePrices {
     final session = widget.session ?? const <String, dynamic>{};
@@ -802,6 +826,7 @@ class _ProductsScreenState extends State<ProductsScreen>
             itemCount: provider.products.length,
             itemBuilder: (context, index) {
               final product = provider.products[index];
+              _prefetchNext(provider.products, index, columns);
               return InitialListEntrance(
                 animation: _entrance,
                 index: index,
@@ -838,6 +863,7 @@ class _ProductsScreenState extends State<ProductsScreen>
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         final product = provider.products[index];
+        _prefetchNext(provider.products, index, 1);
         return InitialListEntrance(
           animation: _entrance,
           index: index,
@@ -920,6 +946,7 @@ class _ProductsScreenState extends State<ProductsScreen>
                   color: colors.surfaceContainerHighest.withValues(alpha: 0.4),
                   child: ProductImageWidget(
                     imageUrl: product.imageUrl,
+                    productName: product.name,
                     width: 84,
                     height: 84,
                     fit: BoxFit.contain,

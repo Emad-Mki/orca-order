@@ -434,62 +434,66 @@ class OrcaAppState extends State<OrcaApp>
               previous ?? DraftsProvider(localRepo),
         ),
       ],
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            key: _appBoundaryKey,
-            child: MaterialApp(
-              navigatorKey: DeepLinkService.navigatorKey,
-              title: 'Orca Order',
-              debugShowCheckedModeBanner: false,
-              builder: (context, child) {
-                final theme = Theme.of(context);
-                final statusBarColor = theme.appBarTheme.backgroundColor ??
-                    theme.colorScheme.primary;
-                final isDark = theme.brightness == Brightness.dark;
-                return AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: SystemUiOverlayStyle(
-                    statusBarColor: statusBarColor,
-                    statusBarIconBrightness: Brightness.light,
-                    statusBarBrightness:
-                        isDark ? Brightness.dark : Brightness.light,
-                    systemNavigationBarColor: theme.colorScheme.surface,
-                    systemNavigationBarIconBrightness:
-                        isDark ? Brightness.light : Brightness.dark,
-                  ),
-                  child: SafeArea(
-                    bottom: true,
-                    child: child ?? const SizedBox.shrink(),
-                  ),
-                );
-              },
-              theme: AppTheme.lightTheme,
-              darkTheme: AppTheme.darkTheme,
-              themeMode: _themeMode,
-              localizationsDelegates: const [
-                GlobalMaterialLocalizations.delegate,
-                GlobalWidgetsLocalizations.delegate,
-                GlobalCupertinoLocalizations.delegate,
-              ],
-              supportedLocales: const [
-                Locale('ar'),
-                Locale('en'),
-              ],
-              locale: const Locale('ar'),
-              home: _session == null
-                  ? LoginPage(onLoginSuccess: _saveSession)
-                  : _mustChangePassword(_session!)
-                      ? ForcePasswordChangeScreen(onComplete: _logout)
-                      : HomePage(
-                          session: _session!,
-                          onLogout: _logout,
-                          tutorialGate: _updateCheckSettled.future,
-                        ),
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              key: _appBoundaryKey,
+              child: MaterialApp(
+                navigatorKey: DeepLinkService.navigatorKey,
+                title: 'Orca Order',
+                debugShowCheckedModeBanner: false,
+                builder: (context, child) {
+                  final theme = Theme.of(context);
+                  final statusBarColor = theme.appBarTheme.backgroundColor ??
+                      theme.colorScheme.primary;
+                  final isDark = theme.brightness == Brightness.dark;
+                  return AnnotatedRegion<SystemUiOverlayStyle>(
+                    value: SystemUiOverlayStyle(
+                      statusBarColor: statusBarColor,
+                      statusBarIconBrightness: Brightness.light,
+                      statusBarBrightness:
+                          isDark ? Brightness.dark : Brightness.light,
+                      systemNavigationBarColor: theme.colorScheme.surface,
+                      systemNavigationBarIconBrightness:
+                          isDark ? Brightness.light : Brightness.dark,
+                    ),
+                    child: SafeArea(
+                      bottom: true,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  );
+                },
+                theme: AppTheme.lightTheme,
+                darkTheme: AppTheme.darkTheme,
+                themeMode: _themeMode,
+                localizationsDelegates: const [
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                supportedLocales: const [
+                  Locale('ar'),
+                  Locale('en'),
+                ],
+                locale: const Locale('ar'),
+                home: _session == null
+                    ? LoginPage(onLoginSuccess: _saveSession)
+                    : _mustChangePassword(_session!)
+                        ? ForcePasswordChangeScreen(onComplete: _logout)
+                        : HomePage(
+                            session: _session!,
+                            onLogout: _logout,
+                            tutorialGate: _updateCheckSettled.future,
+                          ),
+              ),
             ),
-          ),
-          if (_themeSnapshot != null) _buildThemeRevealOverlay(_themeSnapshot!),
-        ],
+            if (_themeSnapshot != null)
+              _buildThemeRevealOverlay(_themeSnapshot!),
+          ],
+        ),
       ),
     );
   }

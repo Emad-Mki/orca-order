@@ -248,9 +248,27 @@ function _all(name) {
     : sheet.getDataRange().getValues();
   if (values.length === 0) return [];
   const headers = values.shift();
-  return values
-    .filter((r) => r.join('').trim() !== '')
-    .map((row) => Object.fromEntries(headers.map((h, i) => [String(h).trim(), row[i]])));
+  let displayCodes = null;
+  let codeColumn = -1;
+  if ((name === 'Products' || name === 'New_Products') &&
+      typeof sheet.getDataRange().getDisplayValues === 'function') {
+    codeColumn = headers.findIndex(h => String(h).trim() === 'code');
+    if (codeColumn >= 0 && values.length) {
+      displayCodes = sheet.getRange(2, codeColumn + 1, values.length, 1).getDisplayValues();
+    }
+  }
+  return values.map((row, index) => {
+    if (row.join('').trim() === '') return null;
+    const item = Object.fromEntries(headers.map((h, i) => [String(h).trim(), row[i]]));
+    if (displayCodes) {
+      let code = String(displayCodes[index][0] || '').trim();
+      if (typeof row[codeColumn] === 'number' && Number.isInteger(row[codeColumn])) {
+        code = code.replace(/^(\d+)\.0+$/, '$1');
+      }
+      Object.defineProperty(item, '_image_lookup_code', { value: code });
+    }
+    return item;
+  }).filter(Boolean);
 }
 
 // Read the displayed phone text so numeric Sheets cells retain their formatting.
@@ -859,7 +877,7 @@ function _orderItemFactorForUnit_(item, product, unit) {
 }
 
 function _serializeProductForRole(
-    product, role, imageUrl, defaultProductCurrency, canViewWholesale) {
+    product, role, imageUrl, defaultProductCurrency, canViewWholesale, indexedImage) {
   const userRole = _normalizeRole(role);
   const canSeeWholesale = userRole === 'admin' ||
     userRole === 'accountant' || canViewWholesale === true;
@@ -875,7 +893,10 @@ function _serializeProductForRole(
     origin: product.origin || '',
     oem: product.oem || product.OEM || '',
     availability_status: product.availability_status || '',
-    image_url: imageUrl || product.image_url || '',
+    image_url: imageUrl || '',
+    image_name: product.image_name || '',
+    image_file_id: indexedImage ? indexedImage.file_id : '',
+    image_modified_time: indexedImage ? indexedImage.modified_time || '' : '',
     unit: product.unit_1 || product.unit || '',
     unit_1: product.unit_1 || product.unit || '',
     unit_2: product.unit_2 || '',
@@ -1653,6 +1674,10 @@ function doPost(e) {
       case 'rebuildImageIndex':
         _needRole(user, ['admin']);
         result = rebuildImageIndex(body);
+        break;
+      case 'diagnoseImages':
+        _needRole(user, ['admin']);
+        result = diagnoseImages(body);
         break;
       case 'image_index_status':
         _needRole(user, ['admin']);
@@ -4663,14 +4688,7 @@ function _handleProducts(body, user) {
   const imageMaps = _buildImageIndexMaps_(imageIndex);
 
   // دمج المنتجات من Sheet الأساسية والجديدة
-  let allList = [...products];
-  const knownProductCodes = new Set(products.map(product => product.code));
-  newProducts.forEach(np => {
-    if (!knownProductCodes.has(np.code)) {
-      knownProductCodes.add(np.code);
-      allList.push(np);
-    }
-  });
+  const allList = _mergeProductCatalog_(products, newProducts);
 
   return {
     products: allList
@@ -4689,7 +4707,8 @@ function _handleProducts(body, user) {
           user.role,
           imgData ? imgData.image_url : '',
           defaultProductCurrency,
-          _canViewWholesalePrices_(user)
+          _canViewWholesalePrices_(user),
+          imgData
         );
         _applyInventorySummaryForRole_(item, p, user.role, inventorySummary);
         const newProduct = newProductMap[String(p.code)];
@@ -4702,6 +4721,19 @@ function _handleProducts(body, user) {
         return item;
       })
   };
+}
+
+function _mergeProductCatalog_(products, newProducts) {
+  const allList = [...products];
+  const knownProductCodes = new Set(products.map(product => product.code));
+  newProducts.forEach(np => {
+    if (!knownProductCodes.has(np.code)) {
+      knownProductCodes.add(np.code);
+      allList.push(np);
+    }
+  });
+
+  return allList;
 }
 
 function _handleNewProducts(body, user) {
@@ -4725,17 +4757,18 @@ function _handleNewProducts(body, user) {
     products: newProducts.map(p => {
       const baseProduct = catalogProducts[String(p.code)] || {};
       const mergedProduct = Object.assign({}, baseProduct, p);
+      Object.defineProperty(mergedProduct, '_image_lookup_code', {
+        value: p._image_lookup_code === undefined ? baseProduct._image_lookup_code : p._image_lookup_code,
+      });
       const indexedImage = _findIndexedProductImage_(mergedProduct, imageMaps);
-      const imageUrl = p.image_url ||
-        (indexedImage && indexedImage.image_url) ||
-        baseProduct.image_url ||
-        '';
+      const imageUrl = (indexedImage && indexedImage.image_url) || '';
       const product = _serializeProductForRole(
         mergedProduct,
         user.role,
         imageUrl,
         defaultProductCurrency,
-        _canViewWholesalePrices_(user)
+        _canViewWholesalePrices_(user),
+        indexedImage
       );
       _applyInventorySummaryForRole_(
         product, mergedProduct, user.role, inventorySummary
@@ -4803,9 +4836,10 @@ function _handleBestSellers(body, user) {
       const safeProduct = _serializeProductForRole(
         product,
         userRole,
-        image ? image.image_url : product.image_url || '',
+        image ? image.image_url : '',
         defaultProductCurrency,
-        _canViewWholesalePrices_(user)
+        _canViewWholesalePrices_(user),
+        image
       );
       safeProduct.order_units = salesMap[code];
       return safeProduct;
@@ -4855,7 +4889,8 @@ function _handleSearchProducts(body, user) {
         user.role,
         imgData ? imgData.image_url : '',
         defaultProductCurrency,
-        _canViewWholesalePrices_(user)
+        _canViewWholesalePrices_(user),
+        imgData
       );
       _applyInventorySummaryForRole_(product, p, user.role, inventorySummary);
       product.image_name = p.image_name || p.code;
@@ -5297,9 +5332,13 @@ function _setProductStockQuantity_(code, quantity) {
 // 7. صور المنتجات (Product Images - Indexing)
 // ============================================================
 function normalizeImageName_(value) {
-  if (!value) return '';
-  // توحيد اسم الصورة: إزالة الامتداد، تحويل للأحرف الصغيرة، إزالة المسافات الزائدة
-  return String(value).trim().toLowerCase().replace(/\.[^/.]+$/, "");
+  if (value == null) return '';
+  return String(value).normalize('NFKC').toLowerCase()
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '')
+    .trim().replace(/\.(jpe?g|png|webp)$/i, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+    .replace(/[\s_\-‐‑‒–—―]+/g, ' ').trim();
 }
 
 function _buildImageIndexMaps_(imageIndex) {
@@ -5309,7 +5348,7 @@ function _buildImageIndexMaps_(imageIndex) {
   imageIndex.forEach(image => {
     if (image.status !== 'active') return;
     const fileId = String(image.file_id || '').trim();
-    const normalizedName = String(image.normalized_name || '').trim();
+    const normalizedName = normalizeImageName_(image.image_name || image.normalized_name);
     if (fileId) byId[fileId] = image;
     if (normalizedName) {
       if (conflicts[normalizedName]) return;
@@ -5323,13 +5362,87 @@ function _buildImageIndexMaps_(imageIndex) {
       }
     }
   });
-  return { byId: byId, byName: byName };
+  return { byId: byId, byName: byName, conflicts: conflicts };
 }
 
 function _findIndexedProductImage_(product, imageMaps) {
-  const fileId = String(product.image_file_id || '').trim();
-  if (fileId && imageMaps.byId[fileId]) return imageMaps.byId[fileId];
-  return imageMaps.byName[normalizeImageName_(product.image_name || product.code)] || null;
+  return imageMaps.byName[normalizeImageName_(_productImageLookupName_(product))] || null;
+}
+
+function _productImageLookupName_(product) {
+  return [product.image_name,
+    product._image_lookup_code === undefined ? product.code : product._image_lookup_code,
+    product.name]
+    .map(value => value == null ? '' :
+      String(value).replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').trim())
+    .find(value => value !== '') || '';
+}
+
+function diagnoseImages(options) {
+  const opts = options || {};
+  const products = _mergeProductCatalog_(_all('Products'), _all('New_Products'));
+  const index = _all('Product_Images');
+  const maps = _buildImageIndexMaps_(index);
+  const active = index.filter(image => image.status === 'active');
+  const namesByPrefix = Object.create(null);
+  active.forEach(image => {
+    const key = normalizeImageName_(image.image_name);
+    if (!key) return;
+    const prefix = key.slice(0, 2);
+    if (!namesByPrefix[prefix]) namesByPrefix[prefix] = [];
+    namesByPrefix[prefix].push(image);
+  });
+  const offset = Math.max(0, Math.floor(Number(opts.offset) || 0));
+  const limit = Math.max(1, Math.min(20, Math.floor(Number(opts.limit) || 20)));
+  const missing = [];
+  let withImage = 0;
+  products.forEach((product, position) => {
+    const image = _findIndexedProductImage_(product, maps);
+    if (image) withImage++;
+    if (position < offset || position >= offset + limit) return;
+    const requested = _productImageLookupName_(product);
+    if (image) {
+      try {
+        const access = DriveApp.getFileById(String(image.file_id)).getSharingAccess();
+        if (access === DriveApp.Access.ANYONE || access === DriveApp.Access.ANYONE_WITH_LINK) return;
+        missing.push({
+          code: String(product.code || ''), name: String(product.name || ''),
+          requested_name: requested, reason: 'الصورة ليست متاحة برابط عام',
+          suggestions: [],
+        });
+      } catch (error) {
+        Logger.log('Image permission check failed: ' + _imageIndexSafeError_(error));
+        missing.push({
+          code: String(product.code || ''), name: String(product.name || ''),
+          requested_name: requested, reason: 'تعذر التحقق من الملف أو صلاحياته',
+          suggestions: [],
+        });
+      }
+      return;
+    }
+    const key = normalizeImageName_(requested);
+    const suggestions = key ? (namesByPrefix[key.slice(0, 2)] || []).filter(candidate => {
+      const other = normalizeImageName_(candidate.image_name);
+      return other && (other.indexOf(key) >= 0 || key.indexOf(other) >= 0);
+    }).slice(0, 3).map(candidate => candidate.image_name) : [];
+    missing.push({
+      code: String(product.code || ''),
+      name: String(product.name || ''),
+      requested_name: requested,
+      reason: maps.conflicts[key] ? 'يوجد أكثر من ملف مطابق للاسم' :
+        (suggestions.length ? 'اسم غير مطابق' : 'لا يوجد ملف مطابق في الفهرس'),
+      suggestions: suggestions,
+    });
+  });
+  return {
+    total: products.length,
+    with_image: withImage,
+    without_indexed_image: products.length - withImage,
+    offset: offset,
+    next_offset: offset + limit < products.length ? offset + limit : null,
+    missing: missing,
+    message: 'الأعداد حسب الفهرس؛ تُفحص صلاحيات الملفات في الصفحة الحالية فقط.',
+  };
 }
 
 function _handleProductShareImage_(body, user) {
@@ -6052,8 +6165,6 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
 
       if (imgData) {
         imageUrl = imgData.image_url;
-      } else if (p.image_file_id) {
-        imageUrl = 'https://drive.google.com/thumbnail?id=' + p.image_file_id + '&sz=w400';
       }
     }
 

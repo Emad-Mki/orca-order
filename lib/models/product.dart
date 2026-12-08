@@ -33,6 +33,7 @@ class Product {
   final String? imageUrl;
   final String? imageFileId;
   final String? imageName;
+  final String? imageModifiedTime;
   final String? notes;
   final String currency;
   final int stock;
@@ -80,6 +81,7 @@ class Product {
     this.imageUrl,
     this.imageFileId,
     this.imageName,
+    this.imageModifiedTime,
     this.notes,
     this.currency = 'USD',
     this.stock = 0,
@@ -191,12 +193,15 @@ class Product {
           : double.tryParse(
               json['min_order_quantity']?.toString().trim() ?? ''),
       brand: json['brand']?.toString(),
-      isActive: json['is_active'] == true ||
-          json['is_active'] == 1 ||
-          json['is_active'] == '1',
+      isActive: json['is_active'] == null
+          ? null
+          : json['is_active'] == true ||
+              json['is_active'] == 1 ||
+              json['is_active'] == '1',
       imageUrl: json['image_url'],
       imageFileId: json['image_file_id'],
       imageName: json['image_name'],
+      imageModifiedTime: json['image_modified_time'],
       notes: json['notes'],
       currency: json['currency'] ?? 'USD',
       stock: stockValue is num
@@ -357,6 +362,7 @@ class Product {
         'image_url': imageUrl,
         'image_file_id': imageFileId,
         'image_name': imageName,
+        'image_modified_time': imageModifiedTime,
         'notes': notes,
         'currency': currency,
         'stock': stock,

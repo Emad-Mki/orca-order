@@ -32,6 +32,17 @@ void main() {
     await tester.pumpWidget(const OrcaApp());
     await tester.pumpAndSettle();
 
+    final rootStack = tester.widget<Stack>(
+      find
+          .ancestor(
+            of: find.byType(MaterialApp),
+            matching: find.byType(Stack),
+          )
+          .first,
+    );
+    final rootStackContext = tester.element(find.byWidget(rootStack));
+    expect(Directionality.of(rootStackContext), TextDirection.rtl);
+    expect(tester.takeException(), isNull);
     expect(find.text('أوركا أوردر'), findsOneWidget);
     expect(find.text('اسم المستخدم'), findsOneWidget);
     expect(find.text('دخول'), findsOneWidget);

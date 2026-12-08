@@ -586,6 +586,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   padding: const EdgeInsets.only(top: 56),
                   child: ProductImageWidget(
                     imageUrl: product.imageUrl,
+                    productName: product.name,
+                    imageWidth: 1200,
                     fit: BoxFit.contain,
                     heroTag: _heroTag,
                   ),
@@ -1095,6 +1097,7 @@ class _ProductImageViewer extends StatelessWidget {
           child: SizedBox.expand(
             child: ProductImageWidget(
               imageUrl: imageUrl,
+              imageWidth: 1200,
               fit: BoxFit.contain,
               heroTag: heroTag,
             ),

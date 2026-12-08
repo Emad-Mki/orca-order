@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
+import '../widgets/action_fab_label.dart';
 import 'package:provider/provider.dart';
 
 import '../app_config.dart';
@@ -1127,7 +1129,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                 if (created == true) _load();
               },
               icon: const Icon(Icons.receipt_long),
-              label: const Text('فاتورة جديدة'),
+              label: const ActionFabLabel('فاتورة جديدة'),
             )
           : null,
       body: CustomScrollView(

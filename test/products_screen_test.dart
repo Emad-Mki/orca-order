@@ -10,6 +10,7 @@ import 'package:orca_order/screens/products_screen.dart';
 import 'package:orca_order/screens/product_detail_screen.dart';
 import 'package:orca_order/services/database_service.dart';
 import 'package:orca_order/services/guide_coordinator.dart';
+import 'package:orca_order/widgets/product_image_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,6 +45,38 @@ void main() {
   tearDown(() async {
     GuideCoordinator.ready = false;
     await database.close();
+  });
+
+  testWidgets('large catalog builds only a bounded set of image widgets',
+      (tester) async {
+    await LocalRepository(database).saveProducts(
+      List.generate(
+        2000,
+        (index) => Product(
+          code: 'L-$index',
+          name: 'منتج $index',
+          category: 'الفئة',
+          origin: '',
+          unit: 'قطعة',
+          price: 10,
+        ),
+      ),
+    );
+    final largeProvider = ProductsProvider(ProductRepository(database));
+    await largeProvider.fetchProducts();
+    expect(largeProvider.products.length, 2000);
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: largeProvider,
+      child: const MaterialApp(
+        home: ProductsScreen(session: {'role': 'customer'}),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductImageWidget).evaluate().length, lessThan(50));
+    await tester.drag(find.byType(GridView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductImageWidget).evaluate().length, lessThan(50));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('phone catalog starts in two-column grid and switches to rows',

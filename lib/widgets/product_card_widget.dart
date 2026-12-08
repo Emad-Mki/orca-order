@@ -59,6 +59,7 @@ class ProductCardWidget extends StatelessWidget {
                     aspectRatio: 1.3,
                     child: ProductImageWidget(
                       imageUrl: product.imageUrl,
+                      productName: product.name,
                       fit: BoxFit.contain,
                       heroTag: heroTag,
                     ),

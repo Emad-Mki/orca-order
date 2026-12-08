@@ -6,6 +6,7 @@ import '../main.dart';
 import '../repositories/local_repository.dart';
 import '../settings/setting_definitions.dart';
 import '../services/api_service.dart';
+import '../services/product_image_cache.dart';
 import '../services/fcm_service.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
@@ -207,6 +208,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await repository.clearProductCache();
       await ApiService().auth.clearLocalCache();
+      await ProductImageCacheManager.instance.emptyCache();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
       if (mounted) {
         AppToast.show(context, 'تم مسح ذاكرة المنتجات والصور المحلية');
       }

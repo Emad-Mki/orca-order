@@ -21,6 +21,7 @@ import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 import 'screens.dart';
 import 'product_favorites_screen.dart';
+import 'image_diagnostics_screen.dart';
 
 class HomePage extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -650,6 +651,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     if (userRole == AppRole.admin) {
       options.addAll([
+        _buildMenuOption(Icons.image_search, 'فحص الصور',
+            () => _navigate(const ImageDiagnosticsScreen())),
         _buildMenuOption(Icons.people, 'العملاء',
             () => _navigate(CustomersScreen(session: widget.session))),
         _buildMenuOption(Icons.inventory, 'المخزون',
@@ -726,9 +729,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(ReportsScreen(session: widget.session))),
         _buildMenuOption(Icons.manage_accounts, 'إدارة الحسابات',
             () => _navigate(UserManagementScreen(session: widget.session))),
-        _buildMenuOption(Icons.backup_table, 'سجل النسخ الاحتياطي',
-            () => _navigate(BackupSettingsScreen(
-                session: widget.session, logsOnly: true))),
+        _buildMenuOption(
+            Icons.backup_table,
+            'سجل النسخ الاحتياطي',
+            () => _navigate(
+                BackupSettingsScreen(session: widget.session, logsOnly: true))),
       ]);
     } else if (userRole == AppRole.warehouse) {
       options.addAll([
@@ -955,7 +960,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: PageView.builder(
                   controller: _pageController,
                   itemCount: _navItems.length - 1,
-                  onPageChanged: (index) => setState(() => selectedIndex = index),
+                  onPageChanged: (index) =>
+                      setState(() => selectedIndex = index),
                   itemBuilder: (context, index) => _KeepAlivePage(
                     child: _navItems[index].builder!(widget.session),
                   ),
