@@ -47,6 +47,12 @@ class Product {
   final double? factor3;
   final String? unit3;
 
+  /// رقم إصدار المادة على الخادم (لكشف التعارض عند التعديل الجماعي).
+  final int version;
+
+  /// حد إعادة الطلب (0 = غير محدد، فيُستخدم الحد الافتراضي).
+  final double minimumStock;
+
   Product({
     this.id,
     required this.code,
@@ -93,6 +99,8 @@ class Product {
     this.unit2,
     this.factor3,
     this.unit3,
+    this.version = 0,
+    this.minimumStock = 0,
   }) : group = group ?? category;
 
   factory Product.fromJson(Map<String, dynamic> json) {
@@ -215,6 +223,8 @@ class Product {
       unit2: cleanUnit(json['unit_2']),
       factor3: _parseOptionalNumber(json['factor_3']),
       unit3: cleanUnit(json['unit_3']),
+      version: int.tryParse(json['version']?.toString() ?? '') ?? 0,
+      minimumStock: _parseOptionalNumber(json['minimum_stock'])?.toDouble() ?? 0,
     );
   }
 
@@ -374,5 +384,7 @@ class Product {
         'unit_2': unit2,
         'factor_3': factor3,
         'unit_3': unit3,
+        'version': version,
+        'minimum_stock': minimumStock,
       };
 }

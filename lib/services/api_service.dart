@@ -20,6 +20,7 @@ class ApiException implements Exception {
   final bool retryable;
   final String? requestId;
   final bool transportFailure;
+  final Map<String, dynamic>? details;
 
   const ApiException({
     required this.code,
@@ -27,6 +28,7 @@ class ApiException implements Exception {
     this.retryable = false,
     this.requestId,
     this.transportFailure = false,
+    this.details,
   });
 
   @override
@@ -551,14 +553,247 @@ class AdminApiService {
 
   AdminApiService(this._apiService);
 
-  /// جلب سجل التدقيق
-  Future<Map<String, dynamic>> getAuditLogs() async {
-    return _apiService.post({'action': 'getAuditLogs'});
+  /// جلب سجل التدقيق مع الفلاتر والصفحات
+  Future<Map<String, dynamic>> getAuditLogs({
+    int page = 1,
+    int pageSize = 30,
+    String? dateFrom,
+    String? dateTo,
+    String? userId,
+    String? role,
+    String? module,
+    String? actionType,
+    String? status,
+    String? search,
+    bool sensitiveOnly = false,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'getAuditLogs',
+        'page': page,
+        'page_size': pageSize,
+        if (dateFrom != null) 'date_from': dateFrom,
+        if (dateTo != null) 'date_to': dateTo,
+        if (userId != null) 'user_id': userId,
+        if (role != null) 'role': role,
+        if (module != null) 'module': module,
+        if (actionType != null) 'action_type': actionType,
+        if (status != null) 'status': status,
+        if (search != null && search.isNotEmpty) 'search': search,
+        if (sensitiveOnly) 'sensitive_only': true,
+      },
+      useCache: false,
+    );
+  }
+
+  /// تصدير السجل المفلتر (حتى الحد الأقصى من الخادم) دون صفحات
+  Future<Map<String, dynamic>> exportAuditLogs({
+    String? dateFrom,
+    String? dateTo,
+    String? userId,
+    String? role,
+    String? module,
+    String? actionType,
+    String? status,
+    String? search,
+    bool sensitiveOnly = false,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'exportAuditLogs',
+        if (dateFrom != null) 'date_from': dateFrom,
+        if (dateTo != null) 'date_to': dateTo,
+        if (userId != null) 'user_id': userId,
+        if (role != null) 'role': role,
+        if (module != null) 'module': module,
+        if (actionType != null) 'action_type': actionType,
+        if (status != null) 'status': status,
+        if (search != null && search.isNotEmpty) 'search': search,
+        if (sensitiveOnly) 'sensitive_only': true,
+      },
+      useCache: false,
+    );
+  }
+
+  /// سجل التغييرات لكيان واحد (طلب، فاتورة، ...)
+  Future<Map<String, dynamic>> getEntityAuditHistory({
+    required String entity,
+    required String entityId,
+  }) async {
+    return _apiService.post(
+      {'action': 'getEntityAuditHistory', 'entity': entity, 'entity_id': entityId},
+      useCache: false,
+    );
+  }
+
+  /// التحقق من سلامة سلسلة السجل (المدير العام فقط)
+  Future<Map<String, dynamic>> verifyAuditIntegrity() async {
+    return _apiService.post({'action': 'verifyAuditIntegrity'}, useCache: false);
   }
 
   /// تنفيذ نسخة احتياطية
   Future<Map<String, dynamic>> backupData() async {
     return _apiService.post({'action': 'backupData'});
+  }
+
+  /// صفحة المخزون (50 مادة لكل صفحة) مع البحث والفلاتر والترتيب
+  Future<Map<String, dynamic>> getStockPage({
+    int page = 1,
+    int pageSize = 50,
+    String filter = 'all',
+    String sort = 'name',
+    String? query,
+    String? group,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'getStockPage',
+        'page': page,
+        'page_size': pageSize,
+        'filter': filter,
+        'sort': sort,
+        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+        if (group != null && group.trim().isNotEmpty) 'group': group.trim(),
+      },
+      useCache: false,
+    );
+  }
+
+  /// فحص تكرار مادة مرشحة (رمز/اسم) قبل الإضافة
+  Future<Map<String, dynamic>> checkStockDuplicateCandidate({
+    String? code,
+    String? name,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'checkStockDuplicates',
+        'mode': 'candidate',
+        if (code != null) 'code': code,
+        if (name != null) 'name': name,
+      },
+      useCache: false,
+    );
+  }
+
+  /// فحص شامل للتكرارات الحالية (للمدير فقط)
+  Future<Map<String, dynamic>> scanStockDuplicates() async {
+    return _apiService.post(
+      {'action': 'checkStockDuplicates', 'mode': 'scan'},
+      useCache: false,
+    );
+  }
+
+  /// تعديل حد إعادة الطلب لمادة (للمدير فقط)
+  Future<Map<String, dynamic>> updateProductMinimum({
+    required String code,
+    required double minimumStock,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'product_minimum_update',
+        'code': code,
+        'minimum_stock': minimumStock,
+      },
+      useCache: false,
+    );
+  }
+
+  /// إرسال دفعة تعديل مخزون واحدة (ذرّية على الخادم)
+  Future<Map<String, dynamic>> updateStockBatch({
+    required String requestId,
+    required List<Map<String, dynamic>> items,
+    String conflictPolicy = 'abort',
+    String note = '',
+    bool allowNegative = false,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'updateStockBatch',
+        'request_id': requestId,
+        'items': items,
+        'conflict_policy': conflictPolicy,
+        'note': note,
+        if (allowNegative) 'allow_negative': true,
+      },
+      useCache: false,
+    );
+  }
+
+  /// قائمة دفعات المخزون (المدير يرى الكل، غيره دفعاته فقط)
+  Future<Map<String, dynamic>> getStockBatches({
+    String status = 'all',
+    int page = 1,
+    int pageSize = 30,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'getStockBatches',
+        'status': status,
+        'page': page,
+        'page_size': pageSize,
+      },
+      useCache: false,
+    );
+  }
+
+  /// اعتماد دفعة معلّقة (المدير فقط)
+  Future<Map<String, dynamic>> approveStockBatch({
+    required String batchId,
+    String decisionNote = '',
+    bool allowNegative = false,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'approveStockBatch',
+        'batch_id': batchId,
+        'decision_note': decisionNote,
+        if (allowNegative) 'allow_negative': true,
+      },
+      useCache: false,
+    );
+  }
+
+  /// رفض دفعة معلّقة (المدير فقط)
+  Future<Map<String, dynamic>> rejectStockBatch({
+    required String batchId,
+    String decisionNote = '',
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'rejectStockBatch',
+        'batch_id': batchId,
+        'decision_note': decisionNote,
+      },
+      useCache: false,
+    );
+  }
+
+  /// التراجع عن آخر دفعة مطبّقة (المدير فقط، ضمن مهلة قصيرة)
+  Future<Map<String, dynamic>> undoStockBatch({required String batchId}) async {
+    return _apiService.post(
+      {
+        'action': 'undoStockBatch',
+        'batch_id': batchId,
+      },
+      useCache: false,
+    );
+  }
+
+  /// سجل حركات مادة واحدة مع القيم السابقة والجديدة عند توفرها
+  Future<Map<String, dynamic>> getStockHistory({
+    required String code,
+    int page = 1,
+    int pageSize = 30,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'getStockHistory',
+        'code': code,
+        'page': page,
+        'page_size': pageSize,
+      },
+      useCache: false,
+    );
   }
 }
 
@@ -622,6 +857,38 @@ class SalesApiService {
     Map<String, dynamic> voucher,
   ) =>
       _apiService.post({'action': 'payment_voucher_create', ...voucher});
+
+  /// قائمة السندات الموحدة (قبض ودفع) مع فلاتر وصفحات وملخص
+  Future<Map<String, dynamic>> getVouchers({
+    int page = 1,
+    int pageSize = 30,
+    Map<String, dynamic> filters = const {},
+  }) =>
+      _apiService.post({
+        'action': 'voucher_list',
+        'page': page,
+        'page_size': pageSize,
+        ...filters,
+      });
+
+  /// ملخص السندات للفلاتر المحددة (بدون صفحات)
+  Future<Map<String, dynamic>> getVoucherSummary({
+    Map<String, dynamic> filters = const {},
+  }) =>
+      _apiService.post({'action': 'voucher_summary', ...filters});
+
+  /// إلغاء سند (عكس الحركة) — المدير والمحاسب فقط، والخادم يتحقق من الصلاحية
+  Future<Map<String, dynamic>> reversePayment({
+    required String paymentId,
+    required String reason,
+    required String clientRequestId,
+  }) =>
+      _apiService.post({
+        'action': 'payment_reverse',
+        'payment_id': paymentId,
+        'reason': reason,
+        'client_request_id': clientRequestId,
+      });
 
   Future<Map<String, dynamic>> collectInvoicePayment(
     Map<String, dynamic> collection,
@@ -886,6 +1153,7 @@ class ApiService {
   static const Duration _loginRequestTimeout = Duration(seconds: 90);
 
   static const Duration _backupRequestTimeout = Duration(minutes: 5);
+  static const Duration _imageScanRequestTimeout = Duration(minutes: 2);
   static const Set<String> _longBackupActions = {
     'backup_create',
     'backup_restore',
@@ -894,6 +1162,7 @@ class ApiService {
 
   Duration _timeoutForAction(String action) {
     if (action == 'login') return _loginRequestTimeout;
+    if (action == 'diagnoseImages') return _imageScanRequestTimeout;
     if (_longBackupActions.contains(action)) return _backupRequestTimeout;
     return _requestTimeout;
   }
@@ -1456,6 +1725,9 @@ class ApiService {
         message: message,
         retryable: error['retryable'] == true,
         requestId: requestId,
+        details: error['details'] is Map
+            ? Map<String, dynamic>.from(error['details'] as Map)
+            : null,
       );
     }
 

@@ -15,6 +15,7 @@ import '../services/database_service.dart';
 import '../services/invoice_product_images.dart';
 import '../services/warehouse_preparation_draft_store.dart';
 import '../utils/permissions.dart';
+import '../widgets/entity_audit_button.dart';
 import '../utils/order_edit_policy.dart';
 import '../utils/shipment_summary.dart';
 import '../utils/number_utils.dart';
@@ -892,6 +893,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   icon: const Icon(Icons.refresh),
                   onPressed: _fetchDetails,
                   tooltip: 'تحديث',
+                ),
+                EntityAuditButton(
+                  entity: 'Orders',
+                  entityId: widget.orderId,
+                  title: 'سجل الطلب #${order.orderNumber}',
+                  session: widget.session,
                 ),
                 if (canPrice && !provider.isStale && !provider.isLoading)
                   PopupMenuButton<String>(

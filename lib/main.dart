@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'providers/image_scan_provider.dart';
 import 'providers/notification_provider.dart';
 import 'repositories/repositories.dart';
 import 'screens/screens.dart';
@@ -152,6 +153,7 @@ class OrcaAppState extends State<OrcaApp>
   late ThemeMode _themeMode;
   late final AppDatabase _database;
   late final AppUpdateService _appUpdateService;
+  late final ImageScanProvider _imageScan;
   Timer? _autoUpdateCheckTimer;
   final Completer<void> _updateCheckSettled = Completer<void>();
 
@@ -279,6 +281,8 @@ class OrcaAppState extends State<OrcaApp>
     super.initState();
     _database = AppDatabase();
     _appUpdateService = AppUpdateService();
+    _imageScan = ImageScanProvider();
+    unawaited(_imageScan.ensureLoaded());
     _themeMode = widget.initialThemeMode;
     _themeRevealController = AnimationController(
       vsync: this,
@@ -329,6 +333,7 @@ class OrcaAppState extends State<OrcaApp>
     _autoUpdateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _appUpdateService.dispose();
+    _imageScan.dispose();
     _themeRevealController.dispose();
     _themeSnapshot?.dispose();
     super.dispose();
@@ -336,6 +341,7 @@ class OrcaAppState extends State<OrcaApp>
 
   void _handleSessionExpired() {
     FcmService.instance.clearUserSession();
+    unawaited(_imageScan.clearAll());
     if (!mounted || _session == null) return;
     DeepLinkService.clearSession();
     DeepLinkService.navigatorKey.currentState
@@ -362,6 +368,7 @@ class OrcaAppState extends State<OrcaApp>
   }
 
   Future<void> _saveSession(Map<String, dynamic> session) async {
+    unawaited(_imageScan.clearAll());
     if (mounted) {
       DeepLinkService.resetNavigator();
       setState(() {
@@ -378,6 +385,7 @@ class OrcaAppState extends State<OrcaApp>
   }
 
   Future<void> _logout() async {
+    unawaited(_imageScan.clearAll());
     if (mounted) {
       DeepLinkService.clearSession();
       DeepLinkService.navigatorKey.currentState
@@ -427,6 +435,9 @@ class OrcaAppState extends State<OrcaApp>
         ),
         ChangeNotifierProvider<AppUpdateService>.value(
           value: _appUpdateService,
+        ),
+        ChangeNotifierProvider<ImageScanProvider>.value(
+          value: _imageScan,
         ),
         ChangeNotifierProxyProvider<LocalRepository, DraftsProvider>(
           create: (context) => DraftsProvider(context.read<LocalRepository>()),

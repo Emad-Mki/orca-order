@@ -84,6 +84,7 @@ class PermissionHelper {
       AppPermission.viewInventory,
       AppPermission.viewSettings,
       AppPermission.createCashSale,
+      AppPermission.viewAuditLog,
     },
     AppRole.accountant: {
       AppPermission.viewOrders,
@@ -107,6 +108,7 @@ class PermissionHelper {
       AppPermission.viewSettings,
       AppPermission.manageUsers,
       AppPermission.createCashSale,
+      AppPermission.viewAuditLog,
     },
     AppRole.warehouse: {
       AppPermission.viewOrders,

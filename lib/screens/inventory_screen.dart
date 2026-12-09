@@ -2,14 +2,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../models/product.dart';
-import '../widgets/product_image_widget.dart';
 import '../widgets/product_skeleton_widget.dart';
-import 'inventory_movements_screen.dart';
+import '../widgets/stock_item_card.dart';
+import 'stock_history_screen.dart';
 import 'homepage_screen.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
 import '../utils/number_utils.dart';
 import '../utils/app_toast.dart';
+import '../models/stock_models.dart';
+import '../providers/stock_provider.dart';
+import 'stock_batch_screens.dart';
+import 'stock_duplicates_screen.dart';
+import 'stock_paste_import.dart';
+import 'stocktake_screen.dart';
+import '../services/csv_export.dart';
 
 class InventoryScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -27,15 +34,278 @@ class _InventoryScreenState extends State<InventoryScreen> {
   bool _isLoading = true;
   String? _error;
   final _search = TextEditingController();
-  String _stockFilter = 'all';
+  String _statusFilter = 'all';
+  String _sortBy = 'name';
   String? _group;
   String? _subGroup;
   Future<void>? _fetchRequest;
+  final StockProvider _stock = StockProvider();
 
   @override
   void initState() {
     super.initState();
+    _stock.addListener(_onStockChanged);
+    _stock.restoreDraft();
     _fetchInventory();
+  }
+
+  void _onStockChanged() {
+    if (mounted) setState(() {});
+  }
+
+  StockStatus _stockStatusFor(num quantity, {double minimum = 0}) {
+    if (quantity <= 0) return StockStatus.out;
+    if (isLowStock(quantity.toDouble(), minimum)) return StockStatus.low;
+    return StockStatus.ok;
+  }
+
+  String _statusLabel(StockStatus status) => switch (status) {
+        StockStatus.out => 'نافد',
+        StockStatus.low => 'منخفض',
+        StockStatus.ok => 'متوفر',
+      };
+
+  Color _statusColor(BuildContext context, StockStatus status) {
+    final scheme = Theme.of(context).colorScheme;
+    return switch (status) {
+      StockStatus.out => scheme.error,
+      StockStatus.low => Colors.orange.shade800,
+      StockStatus.ok => Colors.green.shade700,
+    };
+  }
+
+  bool _matchesStatusFilter(Product p) {
+    final quantity = p.stockQuantity ?? p.quantity;
+    return switch (_statusFilter) {
+      'low' => _stockStatusFor(quantity, minimum: p.minimumStock) == StockStatus.low,
+      'out' => _stockStatusFor(quantity) == StockStatus.out,
+      'reserved' => p.reservedQuantity > 0,
+      'negative' => quantity < 0,
+      _ => true,
+    };
+  }
+
+  int _compareProducts(Product a, Product b) {
+    switch (_sortBy) {
+      case 'code':
+        return a.code.compareTo(b.code);
+      case 'quantity':
+        return (b.stockQuantity ?? b.quantity)
+            .compareTo(a.stockQuantity ?? a.quantity);
+      default:
+        return a.name.compareTo(b.name);
+    }
+  }
+
+  String _formatQty(num value) => value == value.roundToDouble()
+      ? value.toInt().toString()
+      : value.toStringAsFixed(2);
+
+  Map<String, double> _inventoryValueByCurrency(List<Product> products) {
+    final totals = <String, double>{};
+    for (final p in products) {
+      final quantity = p.stockQuantity ?? p.quantity;
+      if (quantity <= 0 || !p.priceConfigured) continue;
+      totals.update(
+        p.currency,
+        (value) => value + p.price * quantity,
+        ifAbsent: () => p.price * quantity,
+      );
+    }
+    return totals;
+  }
+
+  Widget _summaryTile(
+      ThemeData theme, String label, String value, Color color) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: theme.textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold, color: color),
+          ),
+          Text(label, style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummary(ThemeData theme, {required bool showPrices}) {
+    var outCount = 0;
+    var lowCount = 0;
+    for (final p in _products) {
+      switch (_stockStatusFor(p.stockQuantity ?? p.quantity, minimum: p.minimumStock)) {
+        case StockStatus.out:
+          outCount++;
+        case StockStatus.low:
+          lowCount++;
+        case StockStatus.ok:
+          break;
+      }
+    }
+    final values = showPrices
+        ? _inventoryValueByCurrency(_products)
+        : const <String, double>{};
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                _summaryTile(theme, 'المواد',
+                    formatGroupedNumber(_products.length),
+                    theme.colorScheme.primary),
+                _summaryTile(theme, 'منخفض', formatGroupedNumber(lowCount),
+                    Colors.orange.shade800),
+                _summaryTile(theme, 'نافد', formatGroupedNumber(outCount),
+                    theme.colorScheme.error),
+              ],
+            ),
+            if (values.isNotEmpty) ...[
+              const Divider(height: 16),
+              Text(
+                'قيمة المخزون (بسعر البيع): ${values.entries.map((e) => formatMoneyGrouped(e.value, currency: e.key)).join(' • ')}',
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusChips() {
+    const filters = [
+      ('all', 'الكل'),
+      ('low', 'منخفض'),
+      ('out', 'نافد'),
+      ('reserved', 'محجوز'),
+      ('negative', 'سالب'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          for (final (value, label) in filters)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 8),
+              child: ChoiceChip(
+                label: Text(label),
+                selected: _statusFilter == value,
+                onSelected: (_) => setState(() => _statusFilter = value),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportCsv(List<Product> products,
+      {required bool showPrices}) async {
+    if (products.isEmpty) {
+      AppToast.show(context, 'لا توجد مواد للتصدير');
+      return;
+    }
+    final headers = [
+      'الكود',
+      'الاسم',
+      'الوحدة',
+      'المجموعة',
+      'المجموعة الفرعية',
+      'الكمية',
+      'المحجوز',
+      'المتاح',
+      'الحالة',
+      if (showPrices) ...['السعر', 'العملة'],
+    ];
+    final rows = products.map((p) {
+      final quantity = p.stockQuantity ?? p.quantity;
+      return <String>[
+        p.code,
+        p.name,
+        p.unit,
+        p.group,
+        p.subGroup,
+        _formatQty(quantity),
+        _formatQty(p.reservedQuantity),
+        _formatQty(p.availableForSale),
+        _statusLabel(_stockStatusFor(quantity, minimum: p.minimumStock)),
+        if (showPrices) ...[p.price.toStringAsFixed(2), p.currency],
+      ];
+    });
+    try {
+      await shareCsvFile(
+        buildCsv(headers, rows),
+        fileName: 'inventory_${DateTime.now().millisecondsSinceEpoch}.csv',
+      );
+    } catch (e) {
+      if (mounted) AppToast.show(context, 'تعذر تصدير المخزون: $e', isError: true);
+    }
+  }
+
+  Future<void> _openDuplicateScan() async {
+    final code = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const StockDuplicatesScreen()),
+    );
+    if (code == null || code.isEmpty || !mounted) return;
+    _search.text = code;
+    setState(() => _query = code);
+  }
+
+  Future<void> _openPasteImport(bool isAdmin) async {
+    final added = await showStockPasteImportDialog(
+      context,
+      provider: _stock,
+      products: _products,
+    );
+    if (added != null && added > 0 && mounted) {
+      await _openReview(isAdmin);
+    }
+  }
+
+  Future<void> _openStocktake(List<Product> products, bool isAdmin) async {
+    final added = await Navigator.push<int>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StocktakeScreen(provider: _stock, products: products),
+      ),
+    );
+    if (added != null && added > 0 && mounted) {
+      await _openReview(isAdmin);
+    }
+  }
+
+  Future<void> _openReview(bool isAdmin) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StockReviewScreen(provider: _stock, isAdmin: isAdmin),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _fetchInventory();
+    }
+  }
+
+  void _openBatches() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StockBatchesScreen(
+          provider: _stock,
+          canUndo: PermissionHelper.fromString(
+                widget.session['role']?.toString() ?? 'user',
+              ) ==
+              AppRole.admin,
+        ),
+      ),
+    );
   }
 
   Future<void> _fetchInventory() {
@@ -92,6 +362,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _search.dispose();
+    _stock.removeListener(_onStockChanged);
+    _stock.dispose();
     super.dispose();
   }
 
@@ -404,6 +676,60 @@ class _InventoryScreenState extends State<InventoryScreen> {
     }
   }
 
+  /// تعديل حد إعادة الطلب (للمدير فقط، الصلاحية تُتحقق في Code.gs أيضاً)
+  void _showMinimumDialog(Product p) {
+    final ctrl = TextEditingController(
+        text: p.minimumStock > 0 ? p.minimumStock.toStringAsFixed(0) : '');
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('حد إعادة الطلب: ${p.name}'),
+        content: TextField(
+          controller: ctrl,
+          inputFormatters: const [
+            ThousandsSeparatorInputFormatter(),
+          ],
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'الحد الأدنى للكمية (0 لإلغائه)',
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () async {
+              final parsed = tryParseFormattedNumber(ctrl.text);
+              if (parsed == null || parsed < 0) {
+                AppToast.show(context, 'أدخل رقماً صحيحاً غير سالب');
+                return;
+              }
+              final navigator = Navigator.of(context);
+              final pageContext = this.context;
+              try {
+                await ApiService().admin.updateProductMinimum(
+                      code: p.code,
+                      minimumStock: parsed.toDouble(),
+                    );
+                if (!mounted) return;
+                navigator.pop();
+                AppToast.show(pageContext, 'تم تحديث حد إعادة الطلب');
+                await _fetchInventory();
+              } catch (e) {
+                if (!mounted) return;
+                AppToast.show(pageContext, 'تعذر تحديث الحد: $e',
+                    isError: true);
+              }
+            },
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showLowStockRequestDialog(Product p) {
     final qtyCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
@@ -493,30 +819,68 @@ class _InventoryScreenState extends State<InventoryScreen> {
         .toSet()
         .toList()
       ..sort();
+    final showPrices = role == AppRole.admin || role == AppRole.accountant;
     final filtered = _searchIndex.search(_query).where((p) {
-      final quantity = p.stockQuantity ?? p.quantity;
-      final matchesStock = _stockFilter == 'all' ||
-          (_stockFilter == 'positive' && quantity > 0) ||
-          (_stockFilter == 'zero' && quantity == 0) ||
-          (_stockFilter == 'negative' && quantity < 0);
-      return matchesStock &&
+      return _matchesStatusFilter(p) &&
           (_group == null || p.group == _group) &&
           (_subGroup == null || p.subGroup == _subGroup);
     }).toList();
+    if (_query.trim().isEmpty) filtered.sort(_compareProducts);
     return Scaffold(
       appBar: AppBar(
         title: const Text('المخزون'),
         actions: [
+          if (canManageStockStatus && role == AppRole.admin)
+            IconButton(
+              tooltip: 'طلبات التعديل',
+              onPressed: _openBatches,
+              icon: const Icon(Icons.fact_check_outlined),
+            ),
           if (role == AppRole.admin || role == AppRole.manager)
             IconButton(
               tooltip: 'سياسة مدة الحجز',
               onPressed: _showReservationPolicyDialog,
               icon: const Icon(Icons.timer_outlined),
             ),
+          PopupMenuButton<String>(
+            tooltip: 'خيارات',
+            onSelected: (value) {
+              if (value == 'export') {
+                _exportCsv(filtered, showPrices: showPrices);
+              } else if (value == 'stocktake') {
+                _openStocktake(filtered, role == AppRole.admin);
+              } else if (value == 'duplicates') {
+                _openDuplicateScan();
+              } else if (value == 'paste_import') {
+                _openPasteImport(role == AppRole.admin);
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                  value: 'export', child: Text('تصدير CSV (المفلتر)')),
+              if (canManageStockStatus)
+                const PopupMenuItem(
+                    value: 'stocktake', child: Text('جرد المواد المعروضة')),
+              if (canManageStockStatus)
+                const PopupMenuItem(
+                    value: 'paste_import', child: Text('استيراد من CSV (لصق)')),
+              if (role == AppRole.admin)
+                const PopupMenuItem(
+                    value: 'duplicates', child: Text('كشف التكرارات')),
+            ],
+          ),
         ],
       ),
+      bottomNavigationBar: canManageStockStatus && _stock.hasDraft
+          ? StockDraftBar(
+              provider: _stock,
+              onReview: () => _openReview(role == AppRole.admin),
+            )
+          : null,
       body: Column(
         children: [
+          if (_products.isNotEmpty)
+            _buildSummary(theme, showPrices: showPrices),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Row(
@@ -540,23 +904,24 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     },
                   ),
                 ),
-                const SizedBox(width: 8),
-                DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _stockFilter,
-                    items: const [
-                      DropdownMenuItem(value: 'all', child: Text('الكل')),
-                      DropdownMenuItem(value: 'positive', child: Text('موجب')),
-                      DropdownMenuItem(value: 'zero', child: Text('صفر')),
-                      DropdownMenuItem(value: 'negative', child: Text('سالب')),
-                    ],
-                    onChanged: (value) =>
-                        setState(() => _stockFilter = value ?? 'all'),
-                  ),
+                const SizedBox(width: 4),
+                PopupMenuButton<String>(
+                  tooltip: 'ترتيب',
+                  icon: const Icon(Icons.sort),
+                  initialValue: _sortBy,
+                  onSelected: (value) => setState(() => _sortBy = value),
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'name', child: Text('ترتيب بالاسم')),
+                    PopupMenuItem(value: 'code', child: Text('ترتيب بالرمز')),
+                    PopupMenuItem(
+                        value: 'quantity', child: Text('ترتيب بالكمية')),
+                  ],
                 ),
               ],
             ),
           ),
+          _buildStatusChips(),
+          const SizedBox(height: 4),
           Wrap(
             spacing: 12,
             children: [
@@ -622,130 +987,87 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     : RefreshIndicator(
                         onRefresh: _fetchInventory,
                         child: filtered.isEmpty
-                            ? const Center(child: Text('لا توجد مواد مطابقة'))
+                            ? Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.inventory_2_outlined,
+                                        size: 56,
+                                        color: theme
+                                            .colorScheme.onSurfaceVariant),
+                                    const SizedBox(height: 8),
+                                    const Text('لا توجد مواد مطابقة'),
+                                    Text(
+                                      'جرّب تغيير الفلتر أو البحث',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              )
                             : ListView.builder(
                                 itemCount: filtered.length,
                                 itemBuilder: (context, index) {
                                   final p = filtered[index];
                                   final quantity =
                                       p.stockQuantity ?? p.quantity;
-                                  final isLow = quantity < 10;
-                                  final inventorySummary = [
-                                    'فعلي: ${p.stockQuantity ?? p.quantity}',
-                                    if (p.reservedQuantity > 0)
-                                      'محجوز: ${p.reservedQuantity}',
-                                    if (p.isolatedQuantity > 0)
-                                      'معزول: ${p.isolatedQuantity}',
-                                    if (p.damagedQuantity > 0)
-                                      'تالف: ${p.damagedQuantity}',
-                                    'متاح للبيع: ${p.availableForSale}',
-                                    if (p.expectedInboundQuantity > 0)
-                                      'وارد متوقع: ${p.expectedInboundQuantity}',
-                                    if (p.reservationShortageQuantity > 0)
-                                      'عجز الحجوزات: ${p.reservationShortageQuantity}',
-                                  ].join(' • ');
-                                  return Card(
-                                    margin: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 6),
-                                    child: ListTile(
-                                      leading: ProductImageWidget(
-                                        imageUrl: p.imageUrl,
-                                        width: 48,
-                                        height: 48,
-                                      ),
-                                      onTap: () => Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) =>
-                                              InventoryMovementsScreen(
-                                                  productCode: p.code),
+                                  final status = _stockStatusFor(quantity,
+                                      minimum: p.minimumStock);
+                                  final statusColor =
+                                      _statusColor(context, status);
+                                  return StockItemCard(
+                                    product: p,
+                                    quantity: quantity.toDouble(),
+                                    statusLabel: _statusLabel(status),
+                                    statusColor: statusColor,
+                                    hasDraftLine: _stock.hasLine(p.code),
+                                    showPrices: role == AppRole.admin ||
+                                        role == AppRole.accountant,
+                                    onLongPress: role == AppRole.admin
+                                        ? () => _showMinimumDialog(p)
+                                        : null,
+                                    onTap: () {
+                                      if (canManageStockStatus) {
+                                        showStockLineSheet(
+                                          context,
+                                          provider: _stock,
+                                          item: StockItem(
+                                            product: p,
+                                            status: status,
+                                          ),
+                                        );
+                                      } else {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => StockHistoryScreen(
+                                              productCode: p.code,
+                                              productName: p.name,
+                                              session: widget.session,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    onHistory: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => StockHistoryScreen(
+                                          productCode: p.code,
+                                          productName: p.name,
+                                          session: widget.session,
                                         ),
                                       ),
-                                      title: Text(
-                                        p.name,
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.bold),
-                                      ),
-                                      subtitle: Text(
-                                        'الكود: ${p.code} | الوحدة: ${p.unit}\n'
-                                        '$inventorySummary',
-                                      ),
-                                      trailing: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 4),
-                                            decoration: BoxDecoration(
-                                              color: (isLow
-                                                      ? theme.colorScheme.error
-                                                      : theme
-                                                          .colorScheme.primary)
-                                                  .withValues(alpha: 0.14),
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                            ),
-                                            child: Text(
-                                              quantity.toString(),
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 16,
-                                                color: isLow
-                                                    ? theme.colorScheme.error
-                                                    : theme.colorScheme.primary,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          IconButton(
-                                            tooltip: 'سجل الحركات',
-                                            icon: Icon(
-                                              Icons.history,
-                                              color: theme
-                                                  .colorScheme.onSurfaceVariant,
-                                            ),
-                                            onPressed: () => Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) =>
-                                                    InventoryMovementsScreen(
-                                                        productCode: p.code),
-                                              ),
-                                            ),
-                                          ),
-                                          if (role == AppRole.admin ||
-                                              role == AppRole.warehouse)
-                                            IconButton(
-                                              tooltip: 'طلب نواقص',
-                                              icon: const Icon(
-                                                  Icons
-                                                      .assignment_late_outlined,
-                                                  color: Colors.orange),
-                                              onPressed: () =>
-                                                  _showLowStockRequestDialog(p),
-                                            ),
-                                          if (canAdjust)
-                                            IconButton(
-                                              tooltip: 'تسوية مخزون موثقة',
-                                              icon: const Icon(Icons.edit_note,
-                                                  color: Colors.blue),
-                                              onPressed: () =>
-                                                  _showAdjustDialog(p),
-                                            ),
-                                          if (canManageStockStatus)
-                                            IconButton(
-                                              tooltip:
-                                                  'تحديث العزل والتلف والوارد',
-                                              icon: const Icon(
-                                                Icons.inventory_2_outlined,
-                                                color: Colors.deepOrange,
-                                              ),
-                                              onPressed: () =>
-                                                  _showStockStatusDialog(p),
-                                            ),
-                                        ],
-                                      ),
                                     ),
+                                    onLowRequest: (role == AppRole.admin ||
+                                            role == AppRole.warehouse)
+                                        ? () => _showLowStockRequestDialog(p)
+                                        : null,
+                                    onAdjust: canAdjust
+                                        ? () => _showAdjustDialog(p)
+                                        : null,
+                                    onStatus: canManageStockStatus
+                                        ? () => _showStockStatusDialog(p)
+                                        : null,
                                   );
                                 },
                               ),

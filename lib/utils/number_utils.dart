@@ -165,6 +165,31 @@ String formatMoneyShort(
   return '${amount.toStringAsFixed(decimalPlaces)} $currency';
 }
 
+/// تنسيق رقم بفواصل الآلاف (مثل 13,500 أو 1,234.50)
+String formatGroupedNumber(num value, {int decimals = 0}) {
+  final fixed = value.abs().toStringAsFixed(decimals);
+  final isZero = double.parse(fixed) == 0;
+  final negative = value < 0 && !isZero;
+  final parts = fixed.split('.');
+  final digits = parts[0];
+  final buffer = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
+    buffer.write(digits[i]);
+  }
+  final integerPart = buffer.toString();
+  final body = parts.length > 1 ? '$integerPart.${parts[1]}' : integerPart;
+  return negative ? '-$body' : body;
+}
+
+/// تنسيق مبلغ بفواصل الآلاف مع رمز العملة
+String formatMoneyGrouped(
+  num amount, {
+  String currency = 'USD',
+  int decimalPlaces = 2,
+}) =>
+    '${formatGroupedNumber(amount, decimals: decimalPlaces)} $currency';
+
 /// التحقق مما إذا كان السعر موجوداً وصالحاً (> 0)
 bool hasValidPrice(dynamic value) {
   if (value == null) return false;

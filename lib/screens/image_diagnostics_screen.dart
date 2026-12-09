@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' hide TextDirection;
+import 'package:provider/provider.dart';
 
+import '../providers/image_scan_provider.dart';
 import '../services/api_service.dart';
+import '../services/csv_export.dart';
 import '../services/product_image_cache.dart';
 import '../utils/app_toast.dart';
+import '../utils/number_utils.dart';
 
 class ImageDiagnosticsScreen extends StatefulWidget {
   const ImageDiagnosticsScreen({super.key});
@@ -12,30 +17,24 @@ class ImageDiagnosticsScreen extends StatefulWidget {
 }
 
 class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
-  Map<String, dynamic>? _report;
+  final TextEditingController _searchController = TextEditingController();
+  late final ImageScanProvider _scan;
+  String _query = '';
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    _diagnose();
+    // الفحص لا يبدأ عند الدخول، بل بالضغط على زر «فحص الصور» فقط
+    _scan = context.read<ImageScanProvider>();
+    _scan.setScreenVisible(true);
   }
 
-  Future<void> _diagnose([int offset = 0]) async {
-    setState(() => _busy = true);
-    try {
-      final result = await ApiService()
-          .post({'action': 'diagnoseImages', 'offset': offset});
-      if (mounted) setState(() => _report = result);
-    } catch (error, stack) {
-      debugPrint('Image diagnostics failed: $error\n$stack');
-      if (mounted) {
-        AppToast.show(context, 'تعذر فحص الصور، يرجى المحاولة لاحقاً',
-            isError: true);
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  @override
+  void dispose() {
+    _scan.setScreenVisible(false);
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _rebuild() async {
@@ -90,73 +89,423 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final missing = (_report?['missing'] as List?) ?? const [];
-    return Scaffold(
-      appBar: AppBar(title: const Text('فحص الصور')),
-      body: Column(
-        children: [
-          if (_busy) const LinearProgressIndicator(),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton(
-                    onPressed: _busy ? null : () => _diagnose(),
-                    child: const Text('فحص الصور')),
-                OutlinedButton(
-                    onPressed: _busy ? null : _rebuild,
-                    child: const Text('إعادة بناء فهرس الصور')),
-                OutlinedButton(
-                    onPressed: _busy ? null : _clearCache,
-                    child: const Text('مسح كاش الصور')),
-              ],
-            ),
+  /// تصدير CSV من النتيجة المكتملة المحفوظة محلياً (لا طلبات إضافية للخادم)
+  Future<void> _exportCsv() async {
+    final missing = _scan.lastComplete?.missing ?? const <ImageMissingItem>[];
+    if (missing.isEmpty) {
+      AppToast.show(context, 'لا توجد مواد بلا صور لتصديرها');
+      return;
+    }
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box != null ? box.localToGlobal(Offset.zero) & box.size : null;
+    setState(() => _busy = true);
+    try {
+      final rows = missing
+          .map((item) => [
+                item.code,
+                item.name,
+                item.group,
+                item.subGroup,
+                item.origin,
+                item.oem,
+                item.unit,
+                item.requestedName,
+                item.reason,
+                item.suggestions.join('، '),
+              ])
+          .toList(growable: false);
+      final stamp = DateFormat('yyyy-MM-dd_HHmm').format(DateTime.now());
+      await shareCsvFile(
+        buildCsv(
+          const [
+            'رمز المادة',
+            'اسم المادة',
+            'المجموعة',
+            'المجموعة الفرعية',
+            'المنشأ',
+            'OEM',
+            'الوحدة',
+            'الاسم المطلوب',
+            'السبب',
+            'أسماء مقترحة',
+          ],
+          rows,
+          textColumns: const {0, 5},
+        ),
+        fileName: 'image_missing_$stamp.csv',
+        origin: origin,
+      );
+    } catch (error, stack) {
+      debugPrint('Image missing CSV export failed: $error\n$stack');
+      if (mounted) {
+        AppToast.show(context, 'تعذر تصدير الملف، يرجى المحاولة مرة أخرى',
+            isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  bool _matchesQuery(ImageMissingItem item, String query) =>
+      item.name.toLowerCase().contains(query) ||
+      item.code.toLowerCase().contains(query) ||
+      item.requestedName.toLowerCase().contains(query);
+
+  Widget _buildStatusCard(ImageScanProvider scan, ThemeData theme) {
+    final partial = scan.partial;
+    final last = scan.lastComplete;
+    final expected = scan.expectedTotal;
+    final String title;
+    if (scan.isRunning) {
+      title = scan.isStopping ? 'جارٍ إيقاف الفحص…' : 'جارٍ فحص الصور…';
+    } else if (scan.canResume) {
+      title = 'الفحص متوقف عند ${formatGroupedNumber(partial?.total ?? 0)} مادة';
+    } else if (last != null) {
+      title = 'نتيجة آخر فحص مكتمل';
+    } else {
+      title = 'لم يُجرَ فحص بعد';
+    }
+    double? progress;
+    if (scan.isRunning && expected != null && expected > 0) {
+      final processed = partial?.total ?? 0;
+      progress = (processed / expected).clamp(0.0, 1.0).toDouble();
+    }
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.bold)),
+            if (last != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'تاريخ آخر فحص مكتمل: ${DateFormat('yyyy-MM-dd HH:mm').format(last.scannedAt)}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+            if (scan.isRunning) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: progress),
+              const SizedBox(height: 6),
+              Text(
+                progress == null
+                    ? 'جارٍ تجهيز الصفحة الأولى…'
+                    : 'تمت معالجة ${formatGroupedNumber(partial?.total ?? 0)} من ${formatGroupedNumber(expected ?? 0)} مادة',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActions(
+      ImageScanProvider scan, bool busy, ImageScanSnapshot? result) {
+    final canExport =
+        result != null && result.missing.isNotEmpty && !busy;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        FilledButton.icon(
+          onPressed: scan.isRunning ? null : () => scan.start(),
+          icon: scan.isRunning
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.image_search),
+          label: Text(scan.isRunning ? 'جارٍ الفحص…' : 'فحص الصور'),
+        ),
+        if (scan.isRunning)
+          OutlinedButton.icon(
+            onPressed: scan.isStopping ? null : scan.requestStop,
+            icon: const Icon(Icons.stop),
+            label: Text(scan.isStopping ? 'جارٍ الإيقاف…' : 'إيقاف'),
           ),
-          if (_report != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+        if (scan.canResume)
+          OutlinedButton.icon(
+            onPressed: () => scan.start(resume: true),
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('متابعة الفحص السابق'),
+          ),
+        OutlinedButton.icon(
+          onPressed: canExport ? _exportCsv : null,
+          icon: const Icon(Icons.table_chart_outlined),
+          label: const Text('تصدير CSV'),
+        ),
+        OutlinedButton(
+            onPressed: busy ? null : _rebuild,
+            child: const Text('إعادة بناء فهرس الصور')),
+        OutlinedButton(
+            onPressed: _busy ? null : _clearCache,
+            child: const Text('مسح كاش الصور')),
+      ],
+    );
+  }
+
+  Widget _buildStats(ImageScanSnapshot result, ThemeData theme) {
+    final errorColor = theme.colorScheme.error;
+    final okColor = Colors.green.shade700;
+    return Row(
+      children: [
+        Expanded(
+          child: _statCard('إجمالي المواد', formatGroupedNumber(result.total),
+              Icons.inventory_2_outlined, theme.colorScheme.primary, theme),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _statCard('لها صور', formatGroupedNumber(result.withImage),
+              Icons.photo_library_outlined, okColor, theme),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _statCard(
+              'بلا صور',
+              formatGroupedNumber(result.missing.length),
+              Icons.image_not_supported_outlined,
+              errorColor,
+              theme),
+        ),
+      ],
+    );
+  }
+
+  Widget _statCard(String label, String value, IconData icon, Color color,
+      ThemeData theme) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        child: Column(
+          children: [
+            Icon(icon, color: color),
+            const SizedBox(height: 6),
+            FittedBox(
+              fit: BoxFit.scaleDown,
               child: Text(
-                  'المنتجات: ${_report!['total']} · لها صورة مفهرسة: ${_report!['with_image']} · بلا صورة مفهرسة: ${_report!['without_indexed_image']}\n${_report!['message']}'),
+                value,
+                style: theme.textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold, color: color),
+              ),
             ),
-          if (_report != null)
-            Wrap(
-              spacing: 8,
-              children: [
-                TextButton(
-                  onPressed: _busy || (_report!['offset'] as int) == 0
-                      ? null
-                      : () => _diagnose(
-                          ((_report!['offset'] as int) - 20).clamp(0, 1 << 30)),
-                  child: const Text('الصفحة السابقة'),
-                ),
-                TextButton(
-                  onPressed: _busy || _report!['next_offset'] == null
-                      ? null
-                      : () => _diagnose(_report!['next_offset'] as int),
-                  child: const Text('الصفحة التالية'),
-                ),
-              ],
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
             ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: missing.length,
-              itemBuilder: (context, index) {
-                final item = missing[index] as Map;
-                final suggestions = (item['suggestions'] as List).join('، ');
-                return ListTile(
-                  title: Text('${item['name']} (${item['code']})'),
-                  subtitle: Text(
-                      '${item['reason']} — ${item['requested_name']}${suggestions.isEmpty ? '' : '\nأسماء مقترحة: $suggestions'}'),
-                );
-              },
-            ),
-          ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _notice(String text, {required bool isError, required ThemeData theme}) {
+    final color = isError ? theme.colorScheme.error : Colors.orange.shade700;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(isError ? Icons.error_outline : Icons.info_outline, color: color),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: TextStyle(color: color))),
         ],
       ),
     );
   }
+
+  Widget _emptyText(String text, ThemeData theme) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Text(text,
+            textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+      );
+
+  Widget _buildMissingTile(ImageMissingItem item, ThemeData theme) {
+    final title = item.name.isEmpty ? item.requestedName : item.name;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: theme.colorScheme.error.withValues(alpha: 0.12),
+          child: Icon(Icons.image_not_supported_outlined,
+              color: theme.colorScheme.error),
+        ),
+        title: Text(title.isEmpty ? '—' : title,
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(item.code.isEmpty ? '—' : item.code,
+                  style: theme.textTheme.bodySmall),
+            ),
+            if (item.reason.isNotEmpty)
+              Text(item.reason,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall),
+          ],
+        ),
+        onTap: () => _showDetails(item),
+      ),
+    );
+  }
+
+  void _showDetails(ImageMissingItem item) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(item.name.isEmpty ? item.requestedName : item.name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _detailRow('رمز المادة', item.code),
+              _detailRow('المجموعة', item.group),
+              _detailRow('المجموعة الفرعية', item.subGroup),
+              _detailRow('المنشأ', item.origin),
+              _detailRow('OEM', item.oem),
+              _detailRow('الوحدة', item.unit),
+              _detailRow('الاسم المطلوب', item.requestedName),
+              _detailRow('السبب', item.reason),
+              _detailRow('أسماء مقترحة', item.suggestions.join('، ')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إغلاق')),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) {
+    if (value.trim().isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          Text(value),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scan = context.watch<ImageScanProvider>();
+    final theme = Theme.of(context);
+    final result = scan.lastComplete;
+    final missing = result?.missing ?? const <ImageMissingItem>[];
+    final query = _query.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? missing
+        : missing
+            .where((item) => _matchesQuery(item, query))
+            .toList(growable: false);
+    final busy = _busy || scan.isRunning;
+    final hasList = result != null && missing.isNotEmpty;
+    final countLabel = query.isEmpty
+        ? formatGroupedNumber(missing.length)
+        : '${formatGroupedNumber(filtered.length)} من أصل ${formatGroupedNumber(missing.length)}';
+
+    final children = <Widget>[
+      _buildStatusCard(scan, theme),
+      const SizedBox(height: 12),
+      _buildActions(scan, busy, result),
+      const SizedBox(height: 12),
+      if (scan.lastError != null)
+        _notice(scan.lastError!, isError: true, theme: theme),
+      if (result != null && scan.isStale && !scan.isRunning)
+        _notice('النتيجة المحفوظة أقدم من 24 ساعة، يُنصح بإعادة الفحص.',
+            isError: false, theme: theme),
+      if (result != null) ...[
+        _buildStats(result, theme),
+        const SizedBox(height: 12),
+      ],
+      if (result == null && !scan.isRunning && scan.partial == null)
+        _emptyText(
+            'لا توجد نتيجة محفوظة بعد. اضغط «فحص الصور» لبدء الفحص.', theme),
+      if (result != null && missing.isEmpty)
+        _emptyText('جميع المواد لها صور ✓', theme),
+      if (hasList) ...[
+        TextField(
+          controller: _searchController,
+          onChanged: (value) => setState(() => _query = value),
+          decoration: InputDecoration(
+            hintText: 'ابحث بالاسم أو الرمز',
+            prefixIcon: const Icon(Icons.search),
+            isDense: true,
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12)),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text('المواد بلا صور ($countLabel)',
+            style: theme.textTheme.titleSmall),
+        const SizedBox(height: 8),
+      ],
+    ];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('فحص الصور')),
+      body: !scan.isLoaded
+          ? const Center(child: CircularProgressIndicator())
+          : CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate(children),
+                  ),
+                ),
+                if (hasList)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                    sliver: filtered.isEmpty
+                        ? SliverToBoxAdapter(
+                            child: _emptyText(
+                                'لا توجد نتائج مطابقة للبحث', theme))
+                        : SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) =>
+                                  _buildMissingTile(filtered[index], theme),
+                              childCount: filtered.length,
+                            ),
+                          ),
+                  ),
+              ],
+            ),
+    );
+  }
 }
+

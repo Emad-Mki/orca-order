@@ -10,7 +10,7 @@
 const H = {
   Users: ['user_id','username','password_hash','salt','full_name','phone','role','customer_id','status','must_change_password','created_at','last_login','city','address','email','customer_type','internal_notes','sales_stock_id','cash_box_id','updated_at','updated_by','can_view_wholesale_price','wholesale_price_permission_updated_by','wholesale_price_permission_updated_at'],
   Customers: ['customer_id','full_name','company_name','phone','address','province','notes','opening_usd','opening_syp','status','created_at','is_system_record','creation_request_id','credit_limit_usd','payment_term_days'],
-  Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit','isolated_quantity','damaged_quantity','expected_inbound_quantity'],
+  Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit',  'isolated_quantity','damaged_quantity','expected_inbound_quantity','version'],
   Offers: ['offer_id','product_code','title','unit','old_price','offer_price','currency','min_quantity','starts_at','ends_at','note','enabled','sort_order','revision','created_at','created_by','updated_at','updated_by','archived_at','archived_by','bundle_items'],
   Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'discount_status', 'discount_approved_by', 'discount_approved_at', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id','financial_posting_status','financial_posting_id','financial_posted_at','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at','reservation_status','reserved_at','reservation_expires_at','reservation_released_at','reservation_released_by','reservation_release_reason','preorder_accepted'],
   Order_Items: ['item_id', 'order_id', 'order_number', 'code', 'name_snapshot', 'unit', 'unit_factor', 'base_price_snapshot', 'unit_price_snapshot', 'unit_1', 'unit_2', 'factor_2', 'unit_3', 'factor_3', 'quantity_requested', 'quantity_approved', 'quantity_prepared', 'display_price_snapshot', 'final_price', 'currency', 'status', 'customer_note', 'accountant_note', 'warehouse_note', 'warehouse_package_numbers', 'warehouse_package_type', 'warehouse_custom_package_type', 'total_price', 'offer_id', 'offer_revision', 'offer_old_price', 'offer_min_quantity', 'offer_starts_at', 'offer_ends_at'],
@@ -38,6 +38,7 @@ const H = {
   Sales_Discounts: ['discount_entry_id','account_code','account_name','source_type','source_id','invoice_id','customer_id','customer_name','discount_type','discount_input','amount','currency','subtotal','net_total','reason','entry_type','reversal_of','created_by','created_at','exchange_rate','exchange_reference'],
   App_Settings: ['key','value','updated_at','updated_by'],
   Support_Tickets: ['ticket_id','user_id','username','created_at','type','description','diagnostics_json','attachment_base64','status','response','updated_at','updated_by','client_request_id'],
+  Stock_Batches: ['batch_id','request_id','status','requested_by','requested_by_name','requested_role','note','item_count','items_json','result_json','created_at','decided_by','decided_at','decision_note'],
   Counters: ['prefix','series','year','last_number','updated_at'],
 }
 const ID_PREFIXES = {
@@ -325,7 +326,7 @@ function _requireColumns_(sheetName, requiredColumns) {
 
 function _ensureFeatureSheets_() {
   const ss = _ss();
-  ['App_Settings', 'Support_Tickets'].forEach(name => {
+  ['App_Settings', 'Support_Tickets', 'Stock_Batches'].forEach(name => {
     let sheet = ss.getSheetByName(name);
     if (!sheet) sheet = ss.insertSheet(name);
     const expected = H[name];
@@ -345,6 +346,15 @@ function _ensureFeatureSheets_() {
  * هذه الدالة تقرأ العناوين الفعلية من الورقة ثم تكتب القيم في الأعمدة الصحيحة
  */
 function _add(name, obj) {
+  try {
+    return _addRow_(name, obj);
+  } finally {
+    if (name === 'Payments') _bumpPaymentsRevision_();
+  }
+}
+
+function _addRow_(name, obj) {
+  if (name === 'Audit_Log') return _auditAppendLegacy_(obj);
   const sheet = _ss().getSheetByName(name);
   if (!sheet) throw new Error('الجدول غير موجود: ' + name);
 
@@ -480,6 +490,7 @@ function _apiResponse(data, error = null, requestId = null) {
       message: message,
       retryable: error.retryable === true
     };
+    if (error.details) res.error.details = error.details;
     res.message = message;
   } else {
     res.data = data;
@@ -497,10 +508,11 @@ function _apiResponse(data, error = null, requestId = null) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function _apiError(code, message, retryable) {
+function _apiError(code, message, retryable, details) {
   const error = new Error(message);
   error.code = code;
   error.retryable = retryable === true;
+  if (details) error.details = details;
   return error;
 }
 
@@ -743,8 +755,759 @@ function _handleLogout(token, deviceId, user) {
     const sheet = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID')).getSheetByName('Sessions');
     sheet.deleteRow(index + 2); // +2 لأن الـ headers في صف 1 و findIndex تبدأ بـ 0
   }
+  writeAudit({
+    action: 'LOGOUT',
+    entity: 'Sessions',
+    entity_id: user ? String(user.user_id || '') : '',
+    entity_label: user ? String(user.username || '') : '',
+    status: 'success',
+  }, user || null);
   return { success: true, message: 'تم تسجيل الخروج بنجاح' };
 }
+
+// ============================================================
+// سجل العمليات (Audit Log)
+// ============================================================
+// أعمدة إضافية تُضاف إلى ورقة Audit_Log عند الحاجة (إضافة فقط، دون حذف)
+const AUDIT_EXTRA_COLUMNS_ = [
+  'user_name', 'role', 'module', 'entity_label', 'old_value', 'new_value',
+  'status', 'app_version', 'notes', 'timestamp_display', 'prev_hash', 'hash',
+];
+// الحقول الداخلة في التجزئة (يجب أن تبقى ثابتة لأن التحقق يعتمد عليها)
+const AUDIT_HASH_FIELDS_ = [
+  'log_id', 'created_at', 'user_id', 'role', 'action', 'module',
+  'entity', 'entity_id', 'old_value', 'new_value', 'status',
+];
+const AUDIT_SENSITIVE_KEY_RE_ = /password|passwd|token|salt|secret|session|otp|cookie|api_?key|^pin$/i;
+const AUDIT_SENSITIVE_ACTION_RE_ = /DELETE|RESTORE|PERMISSION|ROLE|DISABLE|PASSWORD|PRICE_(EDIT|UPDATE|OVERRIDE)|PAYMENT_(UPDATE|EDIT|DELETE)|UPDATE_PAYMENT/i;
+const AUDIT_VALUE_MAX_ = 4000;
+const AUDIT_PAGE_SIZE_DEFAULT_ = 30;
+const AUDIT_PAGE_SIZE_MAX_ = 100;
+const AUDIT_TZ_ = 'Asia/Damascus';
+const AUDIT_MODULE_BY_ENTITY_ = {
+  Orders: 'orders',
+  Offers: 'pricing',
+  Sales_Invoices: 'invoices',
+  Sales_Invoice_Audit: 'invoices',
+  Sales_Invoice_Allocations: 'invoices',
+  Payments: 'payments',
+  Boxes_Balance: 'payments',
+  Products: 'inventory',
+  Shipping: 'shipping',
+  Users: 'accounts',
+  Customers: 'accounts',
+  Sessions: 'auth',
+  Backup: 'system',
+  App_Settings: 'system',
+  Settings: 'system',
+  ScriptProperties: 'system',
+  Support_Tickets: 'system',
+};
+const AUDIT_ENTITY_LABELS_ = {
+  Orders: 'الطلب',
+  Offers: 'عرض السعر',
+  Sales_Invoices: 'الفاتورة',
+  Sales_Invoice_Audit: 'الفاتورة',
+  Payments: 'الدفعة',
+  Boxes_Balance: 'الصندوق',
+  Products: 'المنتج',
+  Users: 'المستخدم',
+  Customers: 'العميل',
+  Sessions: 'الجلسة',
+  Backup: 'النسخة الاحتياطية',
+  App_Settings: 'الإعدادات',
+  Settings: 'الإعدادات',
+  Support_Tickets: 'التذكرة',
+};
+// وحدات مسموحة لكل دور (المدير العام يرى الكل)
+const AUDIT_ROLE_MODULES_ = {
+  accountant: ['orders', 'pricing', 'invoices', 'payments'],
+  warehouse: ['inventory', 'shipping'],
+};
+
+const AUDIT_LOG_SHEET_ = 'Audit_Log';
+const AUDIT_ARCHIVE_SHEET_ = 'Audit_Archive';
+const AUDIT_ARCHIVE_AGE_DAYS_ = 365;
+const AUDIT_ARCHIVE_BATCH_ = 2000;
+const AUDIT_ANCHOR_PROPERTY_ = 'AUDIT_ARCHIVE_ANCHOR';
+const AUDIT_ALERT_EMAIL_PROPERTY_ = 'ADMIN_ALERT_EMAIL';
+const AUDIT_EXPORT_MAX_ = 2000;
+const AUDIT_LOGIN_FAIL_LIMIT_ = 5;
+const AUDIT_LOGIN_FAIL_WINDOW_MS_ = 15 * 60 * 1000;
+const AUDIT_ALERT_TAIL_ROWS_ = 300;
+
+function _auditModuleFor_(entity, explicitModule) {
+  const explicit = String(explicitModule || '').trim();
+  if (explicit) return explicit;
+  return AUDIT_MODULE_BY_ENTITY_[String(entity || '')] || 'system';
+}
+
+function _auditSanitize_(value, depth) {
+  if (value === null || value === undefined) return value;
+  if (depth > 5) return '[عميق]';
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map(item => _auditSanitize_(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    Object.keys(value).forEach(key => {
+      out[key] = AUDIT_SENSITIVE_KEY_RE_.test(key)
+        ? '[مخفي]'
+        : _auditSanitize_(value[key], depth + 1);
+    });
+    return out;
+  }
+  if (typeof value === 'string') return value.length > 500 ? value.slice(0, 500) : value;
+  return value;
+}
+
+/**
+ * تحويل القيمة إلى نص مختصر وآمن: الكائنات تُنقّى من الحقول الحساسة،
+ * والنصوص التي تبدو كـ JSON تُنقّى أيضاً.
+ */
+function _auditStringify_(value) {
+  if (value === undefined || value === null || value === '') return '';
+  let text;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    text = value;
+    if (/^[\[{]/.test(trimmed)) {
+      try {
+        text = JSON.stringify(_auditSanitize_(JSON.parse(trimmed), 0));
+      } catch (_) {
+        text = value;
+      }
+    }
+  } else {
+    text = JSON.stringify(_auditSanitize_(value, 0));
+  }
+  return text.length > AUDIT_VALUE_MAX_ ? text.slice(0, AUDIT_VALUE_MAX_) : text;
+}
+
+function _auditTimeText_(value) {
+  if (value instanceof Date) return isNaN(value.getTime()) ? '' : value.toISOString();
+  return String(value || '');
+}
+
+function _auditStatusOf_(row) {
+  const status = String(row.status || '').trim().toLowerCase();
+  return status === 'failed' || status === 'فشل' ? 'failed' : 'success';
+}
+
+function _auditStatusFilter_(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'success' || v === 'نجاح') return 'success';
+  if (v === 'failed' || v === 'فشل') return 'failed';
+  return '';
+}
+
+function _auditComputeHash_(row, prevHash) {
+  const payload = [prevHash || ''].concat(
+    AUDIT_HASH_FIELDS_.map(field => String(row[field] === undefined || row[field] === null ? '' : row[field]))
+  ).join('\u001f');
+  return _digest(payload);
+}
+
+/**
+ * آخر تجزئة مسجلة في الورقة (تتجاهل الصفوف القديمة غير المجزأة)
+ */
+function _auditLastHash_() {
+  const sheet = _ss().getSheetByName('Audit_Log');
+  if (!sheet || sheet.getLastRow() < 2) return _auditAnchorHash_();
+  const hashIndex = _getHeaders('Audit_Log').indexOf('hash');
+  if (hashIndex < 0) return _auditAnchorHash_();
+  const values = sheet.getRange(2, hashIndex + 1, sheet.getLastRow() - 1, 1).getValues();
+  for (let i = values.length - 1; i >= 0; i--) {
+    const hash = String(values[i][0] || '').trim();
+    if (hash) return hash;
+  }
+  return _auditAnchorHash_();
+}
+
+/**
+ * تجزئة آخر صف أُرشف من ورقة Audit_Log؛ تبقى سلسلة التحقق متصلة بعد الأرشفة
+ */
+function _auditAnchorHash_() {
+  return String(PropertiesService.getScriptProperties().getProperty(AUDIT_ANCHOR_PROPERTY_) || '');
+}
+
+function _auditAppendRow_(row) {
+  const sheet = _ss().getSheetByName('Audit_Log');
+  const headers = _getHeaders('Audit_Log');
+  const values = headers.map(header =>
+    row[header] === undefined || row[header] === null ? '' : String(row[header])
+  );
+  const rowNumber = sheet.getLastRow() + 1;
+  const range = sheet.getRange(rowNumber, 1, 1, headers.length);
+  range.setNumberFormat('@');
+  range.setValues([values]);
+}
+
+/**
+ * المسار القديم لـ _add('Audit_Log', ...) يكتب بنفس صيغة writeAudit وبسلسلة التجزئة.
+ * معظم الاستدعاءات تأتي داخل قفل السكربت أصلاً، لذلك لا يُؤخذ قفل إضافي هنا.
+ */
+function _auditAppendLegacy_(src) {
+  const obj = src || {};
+  _ensureAuditSchema_();
+  const now = new Date();
+  const createdText = obj.created_at ? _auditTimeText_(obj.created_at) : now.toISOString();
+  const createdDate = new Date(createdText);
+  const displayDate = isNaN(createdDate.getTime()) ? now : createdDate;
+  const row = {
+    log_id: String(obj.log_id || generateId('AUD', 1, true)),
+    created_at: createdText,
+    timestamp_display: Utilities.formatDate(displayDate, AUDIT_TZ_, 'yyyy-MM-dd HH:mm:ss'),
+    user_id: String(obj.user_id || ''),
+    user_name: String(obj.user_name || ''),
+    role: String(obj.role || ''),
+    action: String(obj.action || '').trim(),
+    module: _auditModuleFor_(obj.entity, obj.module),
+    entity: String(obj.entity || ''),
+    entity_id: String(obj.entity_id || ''),
+    entity_label: String(obj.entity_label || '').slice(0, 200),
+    old_value: _auditStringify_(obj.old_value),
+    new_value: _auditStringify_(obj.new_value !== undefined ? obj.new_value : obj.details),
+    status: _auditStatusOf_({ status: obj.status }),
+    app_version: String(obj.app_version || '').slice(0, 50),
+    notes: String(obj.notes || '').slice(0, 300),
+  };
+  row.prev_hash = _auditLastHash_();
+  row.hash = _auditComputeHash_(row, row.prev_hash);
+  _auditAppendRow_(row);
+  _auditAlertSafe_(row);
+}
+
+/**
+ * بدل حذف سجل عند التراجع (ممنوع في سجل إضافة فقط) نسجّل صفاً فاشلاً يوضح التراجع.
+ */
+function _auditRecordRollback_(refId) {
+  try {
+    _auditAppendLegacy_({
+      action: 'ROLLBACK',
+      entity: 'Audit_Log',
+      entity_id: String(refId || ''),
+      status: 'failed',
+      notes: 'تم التراجع عن عملية بعد فشل جزئي',
+    });
+  } catch (error) {
+    Logger.log('Audit rollback record failed: ' + (error && error.message));
+  }
+}
+
+/**
+ * يُستدعى بعد تحرير القفل لأن writeAudit يطلب القفل بنفسه (أقفال Apps Script غير قابلة لإعادة الدخول).
+ * لا يرمي أخطاء: فشل التسجيل لا يُفشل الإجراء الأصلي.
+ */
+function _writeAuditAfterUnlock_(entry, user) {
+  if (!entry) return;
+  try {
+    writeAudit(entry, user);
+  } catch (error) {
+    Logger.log('Deferred audit failed: ' + (error && error.message));
+  }
+}
+
+function _ensureAuditSchema_() {
+  const sheet = _ss().getSheetByName('Audit_Log');
+  if (!sheet) {
+    throw _apiError('SCHEMA_NOT_READY', 'ورقة Audit_Log غير موجودة؛ شغّل setupSystem أولاً', false);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(H.Audit_Log.concat(AUDIT_EXTRA_COLUMNS_));
+    return;
+  }
+  const headers = _getHeaders('Audit_Log');
+  const missing = AUDIT_EXTRA_COLUMNS_.filter(column => headers.indexOf(column) < 0);
+  if (missing.length) {
+    sheet.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
+  }
+}
+
+/**
+ * كتابة سجل عملية (إضافة فقط). لا تُرمى الأخطاء للمستدعي:
+ * فشل التسجيل لا يُفشل الإجراء الأصلي.
+ * entry: {action, module, entity, entity_id, entity_label, old_value, new_value, status, notes, app_version, user_id, user_name, role}
+ * old_value/new_value يجب أن تحتوي الحقول المتغيرة فقط.
+ * user: كائن المستخدم من _auth، أو null لمحاولات الدخول الفاشلة.
+ */
+function writeAudit(entry, user) {
+  let lock = null;
+  let savedRow = null;
+  try {
+    const e = entry || {};
+    _ensureAuditSchema_();
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(10000)) {
+      lock = null;
+      return false;
+    }
+    const now = new Date();
+    const row = {
+      log_id: generateId('AUD', 1, true),
+      created_at: now.toISOString(),
+      timestamp_display: Utilities.formatDate(now, AUDIT_TZ_, 'yyyy-MM-dd HH:mm:ss'),
+      user_id: String(user ? user.user_id || '' : e.user_id || ''),
+      user_name: String(user ? (user.full_name || user.username || '') : (e.user_name || '')),
+      role: String(user ? (_normalizeRole(user.role) || user.role || '') : (e.role || '')),
+      action: String(e.action || '').trim(),
+      module: _auditModuleFor_(e.entity, e.module),
+      entity: String(e.entity || ''),
+      entity_id: String(e.entity_id || ''),
+      entity_label: String(e.entity_label || '').slice(0, 200),
+      old_value: _auditStringify_(e.old_value),
+      new_value: _auditStringify_(e.new_value),
+      status: e.status === 'failed' ? 'failed' : 'success',
+      app_version: String(e.app_version || '').slice(0, 50),
+      notes: String(e.notes || '').slice(0, 300),
+    };
+    row.prev_hash = _auditLastHash_();
+    row.hash = _auditComputeHash_(row, row.prev_hash);
+    _auditAppendRow_(row);
+    savedRow = row;
+    return true;
+  } catch (error) {
+    Logger.log('writeAudit failed: ' + (error && error.message));
+    return false;
+  } finally {
+    if (lock) lock.releaseLock();
+    if (savedRow) _auditAlertSafe_(savedRow);
+  }
+}
+
+function _auditTailRows_(count) {
+  const sheet = _ss().getSheetByName('Audit_Log');
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const headers = _getHeaders('Audit_Log');
+  const last = sheet.getLastRow();
+  const start = Math.max(2, last - count + 1);
+  return sheet.getRange(start, 1, last - start + 1, headers.length).getValues().map(values => {
+    const obj = {};
+    headers.forEach((header, index) => { obj[header] = values[index]; });
+    return obj;
+  });
+}
+
+/**
+ * تنبيهات المدير بالبريد: عمليات حساسة، ومحاولات دخول فاشلة متكررة.
+ * تُستدعى بعد تحرير القفل، ولا ترمي أخطاء.
+ */
+function _auditAlertSafe_(row) {
+  try {
+    _auditAlertIfNeeded_(row);
+  } catch (error) {
+    Logger.log('audit alert failed: ' + (error && error.message));
+  }
+}
+
+function _auditAlertIfNeeded_(row) {
+  const email = String(PropertiesService.getScriptProperties().getProperty(AUDIT_ALERT_EMAIL_PROPERTY_) || '').trim();
+  if (!email) return;
+  const action = String(row.action || '').trim();
+  const detail = [
+    'العملية: ' + action,
+    'الوحدة: ' + String(row.entity || ''),
+    'الكيان: ' + String(row.entity_label || row.entity_id || ''),
+    'المستخدم: ' + String(row.user_name || row.user_id || ''),
+    'الدور: ' + String(row.role || ''),
+    'الوقت: ' + String(row.timestamp_display || _auditTimeText_(row.created_at)),
+    'الحالة: ' + String(row.status || ''),
+  ].join('\n');
+
+  if (action === 'LOGIN_FAILED') {
+    const who = String(row.entity_label || row.user_name || '');
+    const since = Date.now() - AUDIT_LOGIN_FAIL_WINDOW_MS_;
+    const failures = _auditTailRows_(AUDIT_ALERT_TAIL_ROWS_).filter(item =>
+      String(item.action || '').trim() === 'LOGIN_FAILED' &&
+      String(item.entity_label || '') === who &&
+      Date.parse(_auditTimeText_(item.created_at)) >= since
+    ).length;
+    if (failures < AUDIT_LOGIN_FAIL_LIMIT_) return;
+    const cache = CacheService.getScriptCache();
+    const key = 'audit_alert_login_' + _digest(who);
+    if (cache.get(key)) return;
+    cache.put(key, '1', 900);
+    MailApp.sendEmail(email, 'تنبيه: محاولات دخول فاشلة متكررة - Orca',
+      'عدد محاولات الدخول الفاشلة خلال 15 دقيقة: ' + failures + '\n' + detail);
+    return;
+  }
+
+  if (AUDIT_SENSITIVE_ACTION_RE_.test(action)) {
+    MailApp.sendEmail(email, 'تنبيه: عملية حساسة - Orca', detail);
+  }
+}
+
+function _auditLoginFailed_(username, userRow, reason) {
+  writeAudit({
+    action: 'LOGIN_FAILED',
+    entity: 'Sessions',
+    entity_id: userRow ? String(userRow.user_id || '') : '',
+    entity_label: String(username || '').slice(0, 100),
+    user_id: userRow ? String(userRow.user_id || '') : '',
+    user_name: String(username || '').slice(0, 100),
+    status: 'failed',
+    notes: reason,
+  }, null);
+}
+
+function _auditMeta_(row) {
+  const action = String(row.action || '').trim();
+  const userId = String(row.user_id || '').trim();
+  const entity = String(row.entity || '');
+  return {
+    row: row,
+    module: _auditModuleFor_(entity, row.module),
+    status: _auditStatusOf_(row),
+    created_at: _auditTimeText_(row.created_at),
+    user_id: userId,
+    user_label: String(row.user_name || userId || '').trim(),
+    role: _normalizeRole(row.role) || String(row.role || '').trim(),
+    action: action,
+    sensitive: AUDIT_SENSITIVE_ACTION_RE_.test(action),
+    search_text: [row.log_id, row.user_name, userId, action, entity, row.entity_id, row.entity_label, row.notes]
+      .map(value => String(value || '')).join(' ').toLowerCase(),
+  };
+}
+
+function _auditVisibility_(user) {
+  const role = _normalizeRole(user && user.role);
+  if (role === 'admin' || role === 'manager') return { modules: null, ownOnly: false };
+  if (role === 'accountant') return { modules: AUDIT_ROLE_MODULES_.accountant, ownOnly: false };
+  if (role === 'warehouse') return { modules: AUDIT_ROLE_MODULES_.warehouse, ownOnly: true };
+  throw _apiError('PERMISSION_DENIED', 'ليست لديك صلاحية عرض سجل العمليات', false);
+}
+
+function _auditIsVisible_(meta, vis, user) {
+  if (vis.modules && vis.modules.indexOf(meta.module) < 0) return false;
+  if (vis.ownOnly && meta.user_id !== String(user.user_id)) return false;
+  return true;
+}
+
+function _auditMatches_(meta, f, fromMs, toMs) {
+  if (f.module && meta.module !== f.module) return false;
+  if (f.action && meta.action !== f.action) return false;
+  if (f.user_id && meta.user_id !== f.user_id) return false;
+  if (f.role && meta.role !== f.role) return false;
+  if (f.status && meta.status !== f.status) return false;
+  if (f.sensitive_only && !meta.sensitive) return false;
+  if (f.search && meta.search_text.indexOf(f.search) < 0) return false;
+  if (fromMs !== -Infinity || toMs !== Infinity) {
+    const ts = Date.parse(meta.created_at);
+    if (!Number.isFinite(ts) || ts < fromMs || ts > toMs) return false;
+  }
+  return true;
+}
+
+function _auditDayKey_(text) {
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? Utilities.formatDate(new Date(ms), AUDIT_TZ_, 'yyyy-MM-dd') : '';
+}
+
+function _auditDescribe_(row) {
+  const entity = String(row.entity || '');
+  const label = AUDIT_ENTITY_LABELS_[entity] || entity;
+  const target = String(row.entity_label || row.entity_id || '').trim();
+  return [String(row.action || '').trim(), label, target].filter(Boolean).join(' - ');
+}
+
+function _auditNormalizeRow_(row) {
+  const meta = _auditMeta_(row);
+  return {
+    log_id: String(row.log_id || ''),
+    timestamp: meta.created_at,
+    timestamp_display: String(row.timestamp_display || ''),
+    user_id: meta.user_id,
+    user: meta.user_label,
+    user_name: String(row.user_name || ''),
+    role: meta.role,
+    action: meta.action,
+    module: meta.module,
+    entity: String(row.entity || ''),
+    entity_id: String(row.entity_id || ''),
+    entity_label: String(row.entity_label || ''),
+    description: _auditDescribe_(row),
+    old_value: _auditStringify_(row.old_value),
+    new_value: _auditStringify_(row.new_value || row.details),
+    status: meta.status,
+    notes: String(row.notes || ''),
+    app_version: String(row.app_version || ''),
+    is_sensitive: meta.sensitive,
+  };
+}
+
+function _auditParseFilters_(body) {
+  const filters = {
+    date_from: String(body.date_from || '').trim(),
+    date_to: String(body.date_to || '').trim(),
+    user_id: String(body.user_id || '').trim(),
+    role: _normalizeRole(body.role) || String(body.role || '').trim(),
+    module: String(body.module || '').trim(),
+    action: String(body.action_type || '').trim(),
+    status: _auditStatusFilter_(body.status),
+    search: String(body.search || '').trim().toLowerCase(),
+    sensitive_only: _isTrue_(body.sensitive_only),
+  };
+  const fromMs = filters.date_from ? Date.parse(filters.date_from + 'T00:00:00+03:00') : -Infinity;
+  const toMs = filters.date_to ? Date.parse(filters.date_to + 'T23:59:59.999+03:00') : Infinity;
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs)) {
+    throw _apiError('INVALID_REQUEST', 'صيغة التاريخ يجب أن تكون YYYY-MM-DD', false);
+  }
+  return { filters: filters, fromMs: fromMs, toMs: toMs };
+}
+
+function _handleGetAuditLogs(body, user) {
+  const vis = _auditVisibility_(user);
+  const page = Math.max(1, Math.floor(Number(body.page) || 1));
+  const pageSize = Math.min(
+    AUDIT_PAGE_SIZE_MAX_,
+    Math.max(1, Math.floor(Number(body.page_size) || AUDIT_PAGE_SIZE_DEFAULT_))
+  );
+  const parsed = _auditParseFilters_(body);
+  const filters = parsed.filters;
+  const fromMs = parsed.fromMs;
+  const toMs = parsed.toMs;
+
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'audit_logs_' + _digest(JSON.stringify({
+    u: String(user.user_id),
+    r: _normalizeRole(user.role),
+    p: page,
+    s: pageSize,
+    f: filters,
+  }));
+  const cached = cache.get(cacheKey);
+  if (cached) return JSON.parse(cached);
+
+  const metas = _all('Audit_Log')
+    .map(_auditMeta_)
+    .filter(meta => _auditIsVisible_(meta, vis, user));
+
+  const todayKey = Utilities.formatDate(new Date(), AUDIT_TZ_, 'yyyy-MM-dd');
+  const today = metas.filter(meta => _auditDayKey_(meta.created_at) === todayKey);
+  const countsByUser = {};
+  today.forEach(meta => {
+    countsByUser[meta.user_label] = (countsByUser[meta.user_label] || 0) + 1;
+  });
+  const summary = {
+    today_count: today.length,
+    today_failed: today.filter(meta => meta.status === 'failed').length,
+    top_users: Object.keys(countsByUser)
+      .map(name => ({ user: name, count: countsByUser[name] }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3),
+  };
+
+  const matched = metas
+    .filter(meta => _auditMatches_(meta, filters, fromMs, toMs))
+    .sort((a, b) => (b.created_at > a.created_at ? 1 : b.created_at < a.created_at ? -1 : 0));
+  const start = (page - 1) * pageSize;
+  const result = {
+    logs: matched.slice(start, start + pageSize).map(meta => _auditNormalizeRow_(meta.row)),
+    page: page,
+    page_size: pageSize,
+    total: matched.length,
+    has_more: start + pageSize < matched.length,
+    summary: summary,
+  };
+
+  const json = JSON.stringify(result);
+  if (json.length < 90000) cache.put(cacheKey, json, 30);
+  return result;
+}
+
+/**
+ * تصدير السجل المفلتر (حتى AUDIT_EXPORT_MAX_ صفاً، الأحدث أولاً).
+ * الصلاحية نفسها المطبقة على getAuditLogs، ويُسجَّل كل تصدير كعملية.
+ */
+function _handleExportAuditLogs(body, user) {
+  const vis = _auditVisibility_(user);
+  const parsed = _auditParseFilters_(body);
+  const matched = _all('Audit_Log')
+    .map(_auditMeta_)
+    .filter(meta => _auditIsVisible_(meta, vis, user))
+    .filter(meta => _auditMatches_(meta, parsed.filters, parsed.fromMs, parsed.toMs))
+    .sort((a, b) => (b.created_at > a.created_at ? 1 : b.created_at < a.created_at ? -1 : 0));
+  const exportedRows = matched.slice(0, AUDIT_EXPORT_MAX_).map(meta => _auditNormalizeRow_(meta.row));
+  const result = {
+    logs: exportedRows,
+    total: matched.length,
+    exported: exportedRows.length,
+    truncated: matched.length > exportedRows.length,
+    generated_at: new Date().toISOString(),
+  };
+  writeAudit({
+    action: 'AUDIT_EXPORT',
+    entity: 'Audit_Log',
+    entity_label: 'تصدير سجل العمليات',
+    new_value: { total: result.total, exported: result.exported, filters: parsed.filters },
+    status: 'success',
+  }, user);
+  return result;
+}
+
+function _handleGetEntityAuditHistory(body, user) {
+  const vis = _auditVisibility_(user);
+  const entity = String(body.entity || '').trim();
+  const entityId = String(body.entity_id || '').trim();
+  if (!entity || !entityId) {
+    throw _apiError('INVALID_REQUEST', 'حقلا entity و entity_id مطلوبان', false);
+  }
+  const logs = _all('Audit_Log')
+    .map(_auditMeta_)
+    .filter(meta => String(meta.row.entity || '') === entity &&
+      String(meta.row.entity_id || '') === entityId)
+    .filter(meta => _auditIsVisible_(meta, vis, user))
+    .sort((a, b) => (b.created_at > a.created_at ? 1 : b.created_at < a.created_at ? -1 : 0))
+    .slice(0, 200)
+    .map(meta => _auditNormalizeRow_(meta.row));
+  return { logs: logs, entity: entity, entity_id: entityId, total: logs.length };
+}
+
+function _auditVerifyRows_(rows, startPrev) {
+  let previous = startPrev || '';
+  let checked = 0;
+  const broken = [];
+  rows.forEach((row, index) => {
+    const hash = String(row.hash || '').trim();
+    if (!hash) return;
+    checked++;
+    if (String(row.prev_hash || '').trim() !== previous ||
+        _auditComputeHash_(row, previous) !== hash) {
+      broken.push(index + 2);
+    }
+    previous = hash;
+  });
+  return { checked: checked, broken: broken };
+}
+
+/**
+ * التحقق من سلسلة التجزئة: يكشف أي تعديل مباشر في ورقة Audit_Log أو Audit_Archive (للمدير فقط).
+ * سلسلة Audit_Log تبدأ من تجزئة آخر صف مؤرشف، وسلسلة الأرشيف تبدأ من الصف الأول.
+ */
+function _handleVerifyAuditIntegrity(user) {
+  _needRole(user, ['admin']);
+  const live = _auditVerifyRows_(_all(AUDIT_LOG_SHEET_), _auditAnchorHash_());
+  const archiveRows = _ss().getSheetByName(AUDIT_ARCHIVE_SHEET_) ? _all(AUDIT_ARCHIVE_SHEET_) : [];
+  const archive = _auditVerifyRows_(archiveRows, '');
+  const brokenCount = live.broken.length + archive.broken.length;
+  return {
+    ok: brokenCount === 0,
+    checked: live.checked + archive.checked,
+    broken_count: brokenCount,
+    broken_rows: live.broken.slice(0, 50),
+    archive_checked: archive.checked,
+    archive_broken_rows: archive.broken.slice(0, 50),
+  };
+}
+
+/**
+ * أرشفة السجلات الأقدم من AUDIT_ARCHIVE_AGE_DAYS_ إلى Audit_Archive (بدون حذف بيانات).
+ * الترتيب: كتابة الأرشيف ← حذف الصفوف من Audit_Log ← تحديث المرساة.
+ * بهذا لو فشل الحذف تبقى السلسلة متصلة (قد تتكرر صفوف في الأرشيف فقط).
+ */
+function archiveOldLogs() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    Logger.log('archiveOldLogs: lock busy');
+    return { archived: 0, skipped: true };
+  }
+  let archived = 0;
+  try {
+    const ss = _ss();
+    const live = ss.getSheetByName(AUDIT_LOG_SHEET_);
+    if (!live || live.getLastRow() < 2) return { archived: 0 };
+    const headers = _getHeaders(AUDIT_LOG_SHEET_);
+    const createdIndex = headers.indexOf('created_at');
+    const hashIndex = headers.indexOf('hash');
+    const cutoff = Date.now() - AUDIT_ARCHIVE_AGE_DAYS_ * 24 * 60 * 60 * 1000;
+    const count = Math.min(AUDIT_ARCHIVE_BATCH_, live.getLastRow() - 1);
+    const values = live.getRange(2, 1, count, headers.length).getValues();
+
+    let n = 0;
+    while (n < values.length) {
+      const ms = Date.parse(_auditTimeText_(values[n][createdIndex]));
+      if (!Number.isFinite(ms) || ms >= cutoff) break;
+      n++;
+    }
+    if (n === 0) return { archived: 0 };
+
+    let archive = ss.getSheetByName(AUDIT_ARCHIVE_SHEET_);
+    if (!archive) {
+      archive = ss.insertSheet(AUDIT_ARCHIVE_SHEET_);
+      archive.getRange(1, 1, 1, headers.length).setValues([headers]);
+    }
+    const archiveHeaders = _getHeaders(AUDIT_ARCHIVE_SHEET_);
+    const outRows = values.slice(0, n).map(row =>
+      archiveHeaders.map(header => {
+        const index = headers.indexOf(header);
+        return index < 0 ? '' : String(row[index] === undefined || row[index] === null ? '' : row[index]);
+      })
+    );
+    const startRow = archive.getLastRow() + 1;
+    const target = archive.getRange(startRow, 1, n, archiveHeaders.length);
+    target.setNumberFormat('@');
+    target.setValues(outRows);
+    SpreadsheetApp.flush();
+    if (archive.getLastRow() !== startRow + n - 1) {
+      throw new Error('فشل التحقق من كتابة الأرشيف؛ لم يُحذف شيء من Audit_Log');
+    }
+
+    let anchor = '';
+    for (let i = n - 1; i >= 0; i--) {
+      const hash = String(values[i][hashIndex] || '').trim();
+      if (hash) { anchor = hash; break; }
+    }
+
+    live.deleteRows(2, n);
+    archived = n;
+    if (anchor) {
+      PropertiesService.getScriptProperties().setProperty(AUDIT_ANCHOR_PROPERTY_, anchor);
+    }
+  } catch (error) {
+    Logger.log('archiveOldLogs failed: ' + (error && error.message));
+    return { archived: archived, error: String(error && error.message) };
+  } finally {
+    lock.releaseLock();
+  }
+  writeAudit({
+    action: 'AUDIT_ARCHIVE',
+    entity: 'Audit_Log',
+    entity_label: 'أرشفة سجل العمليات',
+    user_name: 'system',
+    role: 'system',
+    new_value: { archived: archived },
+    status: 'success',
+  }, null);
+  return { archived: archived };
+}
+
+/**
+ * تثبيت مشغّل الأرشفة اليومي (يحذف المشغّلات القديمة أولاً لتجنب التكرار)
+ */
+function installAuditArchiveTrigger() {
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() === 'archiveOldLogs') ScriptApp.deleteTrigger(trigger);
+  });
+  ScriptApp.newTrigger('archiveOldLogs').timeBased().everyDays(1).atHour(3).create();
+}
+
+/**
+ * حماية ورقتي السجل: لا يعدّلها إلا حساب المالك (يُشغَّل يدوياً مرة واحدة)
+ */
+function protectAuditSheets() {
+  const ss = _ss();
+  const owner = Session.getEffectiveUser().getEmail();
+  [AUDIT_LOG_SHEET_, AUDIT_ARCHIVE_SHEET_].forEach(name => {
+    const sheet = ss.getSheetByName(name);
+    if (!sheet) return;
+    sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(existing => existing.remove());
+    const protection = sheet.protect().setDescription('سجل العمليات - محمي');
+    const others = protection.getEditors().filter(user => user.getEmail() && user.getEmail() !== owner);
+    if (others.length) protection.removeEditors(others);
+    if (protection.canDomainEdit()) protection.setDomainEdit(false);
+  });
+}
+
 
 function canPriceOrder_(role) {
   const normalized = _normalizeRole(role);
@@ -912,7 +1675,8 @@ function _serializeProductForRole(
     notes: product.notes || product.description || '',
     is_new: product.show_in_new === 'true' ||
       product.show_in_new === true,
-    created_at: product.created_at || ''
+    created_at: product.created_at || '',
+    version: Number(product.version || 0) || 0
   };
   if (['admin', 'manager', 'accountant', 'salesperson'].includes(userRole)) {
     item.price = basePrice;
@@ -1633,6 +2397,18 @@ function doPost(e) {
       case 'logout':
         result = _handleLogout(token, body.device_id, user);
         break;
+      case 'getAuditLogs':
+        result = _handleGetAuditLogs(body, user);
+        break;
+      case 'exportAuditLogs':
+        result = _handleExportAuditLogs(body, user);
+        break;
+      case 'getEntityAuditHistory':
+        result = _handleGetEntityAuditHistory(body, user);
+        break;
+      case 'verifyAuditIntegrity':
+        result = _handleVerifyAuditIntegrity(user);
+        break;
       case 'validate_session':
         result = {
           valid: true,
@@ -1724,6 +2500,42 @@ function doPost(e) {
         break;
       case 'product_create':
         result = _handleCreateProduct(body, user);
+        break;
+      case 'stock_page':
+      case 'getStockPage':
+        result = _handleGetStockPage_(body, user);
+        break;
+      case 'product_minimum_update':
+      case 'updateProductMinimum':
+        result = _handleUpdateProductMinimum_(body, user);
+        break;
+      case 'stock_duplicates_check':
+      case 'checkStockDuplicates':
+        result = _handleCheckStockDuplicates_(body, user);
+        break;
+      case 'stock_batch_update':
+      case 'updateStockBatch':
+        result = _handleUpdateStockBatch_(body, user);
+        break;
+      case 'stock_batch_list':
+      case 'getStockBatches':
+        result = _handleListStockBatches_(body, user);
+        break;
+      case 'stock_batch_approve':
+      case 'approveStockBatch':
+        result = _handleApproveStockBatch_(body, user);
+        break;
+      case 'stock_batch_reject':
+      case 'rejectStockBatch':
+        result = _handleRejectStockBatch_(body, user);
+        break;
+      case 'stock_batch_undo':
+      case 'undoStockBatch':
+        result = _handleUndoStockBatch_(body, user);
+        break;
+      case 'stock_history':
+      case 'getStockHistory':
+        result = _handleGetStockHistory_(body, user);
         break;
       case 'product_price_update':
         result = _handleUpdateProductPrice(body, user);
@@ -1860,6 +2672,14 @@ function doPost(e) {
         break;
       case 'payment_reverse':
         result = _handleReversePayment(body, user);
+        break;
+      case 'voucher_list':
+      case 'getVouchers':
+        result = _handleGetVouchers(body, user);
+        break;
+      case 'voucher_summary':
+      case 'getVoucherSummary':
+        result = _handleGetVoucherSummary(body, user);
         break;
       case 'box_balances':
       case 'getBoxBalances':
@@ -2113,6 +2933,7 @@ function _handleLogin(body) {
   );
   if (!u || !u.salt || !u.password_hash) {
     _recordLoginAttempt_(attemptKey, true);
+    _auditLoginFailed_(username, u, 'unknown_user_or_missing_credentials');
     throw _apiError('AUTH_INVALID_CREDENTIALS', 'بيانات تسجيل الدخول غير صحيحة', false);
   }
 
@@ -2121,10 +2942,12 @@ function _handleLogin(body) {
   Logger.log('login_password_verify_ms=' + (Date.now() - verificationStartedAt));
   if (!passwordValid) {
     _recordLoginAttempt_(attemptKey, true);
+    _auditLoginFailed_(username, u, 'wrong_password');
     throw _apiError('AUTH_INVALID_CREDENTIALS', 'بيانات تسجيل الدخول غير صحيحة', false);
   }
   if (!_isActiveStatus_(u.status)) {
     _recordLoginAttempt_(attemptKey, true);
+    _auditLoginFailed_(username, u, 'inactive_account');
     throw _apiError('ACCOUNT_INACTIVE', 'الحساب غير مفعل', false);
   }
 
@@ -2154,6 +2977,13 @@ function _handleLogin(body) {
     user_id: u.user_id,
     expires_at: new Date(Date.now() + 86400000).toISOString()
   });
+  writeAudit({
+    action: 'LOGIN',
+    entity: 'Sessions',
+    entity_id: String(u.user_id || ''),
+    entity_label: String(u.username || ''),
+    status: 'success',
+  }, Object.assign({}, u, { role: role }));
   Logger.log('login_session_write_ms=' + (Date.now() - sessionStartedAt));
   Logger.log('login_total_server_ms=' + (Date.now() - loginStartedAt));
 
@@ -5037,11 +5867,13 @@ function _handleInventoryStockStatusUpdate_(body, user) {
   if (!lock.tryLock(20000)) {
     throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجددًا', true);
   }
+  let pendingAudit = null;
   try {
     _requireColumns_('Products', [
       'quantity', 'isolated_quantity', 'damaged_quantity',
       'expected_inbound_quantity',
     ]);
+    _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
     const product = _all('Products').find(row => String(row.code) === code);
     if (!product) throw _apiError('PRODUCT_NOT_FOUND', 'المنتج غير موجود', false);
     const physical = Math.max(0, Number(product.quantity || 0));
@@ -5052,38 +5884,1056 @@ function _handleInventoryStockStatusUpdate_(body, user) {
         false
       );
     }
+    const previousStatus = {
+      isolated_quantity: Number(product.isolated_quantity || 0),
+      damaged_quantity: Number(product.damaged_quantity || 0),
+      expected_inbound_quantity: Number(product.expected_inbound_quantity || 0),
+    };
     _updateByField('Products', 'code', code, {
       isolated_quantity: isolated,
       damaged_quantity: damaged,
       expected_inbound_quantity: inbound,
+      version: (Number(product.version) || 0) + 1,
       updated_at: _now(),
       updated_by: user.user_id || '',
     });
-    _add('Audit_Log', {
-      log_id: generateId('AUD', 1, true),
-      user_id: user.user_id,
+    pendingAudit = {
       action: 'UPDATE_INVENTORY_STOCK_STATUS',
       entity: 'Products',
       entity_id: code,
-      details: JSON.stringify({
-        previous: {
-          isolated_quantity: Number(product.isolated_quantity || 0),
-          damaged_quantity: Number(product.damaged_quantity || 0),
-          expected_inbound_quantity: Number(product.expected_inbound_quantity || 0),
-        },
-        next: {
-          isolated_quantity: isolated,
-          damaged_quantity: damaged,
-          expected_inbound_quantity: inbound,
-        },
-        reason: note,
-      }),
-      created_at: _now(),
-    });
-    return { success: true };
+      old_value: previousStatus,
+      new_value: {
+        isolated_quantity: isolated,
+        damaged_quantity: damaged,
+        expected_inbound_quantity: inbound,
+      },
+      notes: note,
+      status: 'success',
+    };
   } finally {
     lock.releaseLock();
   }
+  writeAudit(pendingAudit, user);
+  return { success: true };
+}
+
+/**
+ * تطبيع نص للبحث: توحيد الهمزات والتاء المربوطة والألف المقصورة، وإزالة التشكيل والتطويل،
+ * وتحويل الأحرف اللاتينية إلى صغيرة، وتوحيد المسافات.
+ */
+function _normalizeSearchText_(value) {
+  return String(value == null ? '' : value)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u0640]/g, '')
+    .replace(/[\u0622\u0623\u0625\u0671]/g, '\u0627')
+    .replace(/\u0629/g, '\u0647')
+    .replace(/\u0649/g, '\u064a')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** مفتاح رمز المادة: حروف وأرقام فقط (يتجاهل المسافات والرموز مثل - _ . /). */
+function _normalizeStockCode_(value) {
+  return _normalizeSearchText_(value).replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** معلومات اسم المادة للمقارنة: مفتاح موحّد وكلمات منفصلة. */
+function _stockNameInfo_(value) {
+  const tokens = _normalizeSearchText_(value)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .split(' ')
+    .filter(Boolean);
+  return { key: tokens.join(''), tokens: new Set(tokens) };
+}
+
+/** تشابه الأسماء: تطابق المفتاح، أو تشابه الكلمات (Jaccard ≥ 0.8) مع كلمتين على الأقل. */
+function _stockNamesSimilar_(a, b) {
+  if (!a.key || !b.key) return false;
+  if (a.key === b.key) return true;
+  if (a.tokens.size < 2 || b.tokens.size < 2) return false;
+  let shared = 0;
+  a.tokens.forEach(token => {
+    if (b.tokens.has(token)) shared++;
+  });
+  const union = a.tokens.size + b.tokens.size - shared;
+  return union > 0 && shared / union >= 0.8;
+}
+
+function _stockDuplicateMember_(product) {
+  return {
+    code: String(product.code || ''),
+    name: String(product.name || ''),
+    quantity: Number(product.quantity || 0),
+  };
+}
+
+/** يعيد المواد المكررة لرمز/اسم مرشح: تطابق رمز بعد التطبيع أو اسم مشابه. */
+function _findStockDuplicates_(products, code, name) {
+  const codeKey = _normalizeStockCode_(code);
+  const nameInfo = _stockNameInfo_(name);
+  const matches = [];
+  products.forEach(product => {
+    if (codeKey && _normalizeStockCode_(product.code) === codeKey) {
+      matches.push(Object.assign({ match: 'code' }, _stockDuplicateMember_(product)));
+      return;
+    }
+    if (nameInfo.key &&
+        _stockNamesSimilar_(nameInfo, _stockNameInfo_(product.name))) {
+      matches.push(Object.assign({ match: 'name' }, _stockDuplicateMember_(product)));
+    }
+  });
+  return matches;
+}
+
+/** فحص تكرار شامل للمواد: مجموعات رموز متطابقة وأزواج أسماء متشابهة (للمدير). */
+function _scanStockDuplicates_(products) {
+  const byCode = {};
+  products.forEach(product => {
+    const key = _normalizeStockCode_(product.code);
+    if (!key) return;
+    (byCode[key] = byCode[key] || []).push(_stockDuplicateMember_(product));
+  });
+  const codeGroups = Object.keys(byCode)
+    .filter(key => byCode[key].length > 1)
+    .map(key => byCode[key])
+    .slice(0, 200);
+
+  const infos = [];
+  products.forEach(product => {
+    const info = _stockNameInfo_(product.name);
+    if (info.key) {
+      infos.push({ member: _stockDuplicateMember_(product), info: info });
+    }
+  });
+  const buckets = {};
+  const keysOf = info => ['#' + info.key].concat([...info.tokens]);
+  infos.forEach((entry, index) => {
+    keysOf(entry.info).forEach(key => {
+      (buckets[key] = buckets[key] || []).push(index);
+    });
+  });
+  const namePairs = [];
+  infos.forEach((entry, index) => {
+    if (namePairs.length >= 200) return;
+    const candidates = new Set();
+    keysOf(entry.info).forEach(key => {
+      const bucket = buckets[key];
+      if (bucket.length > 300) return;
+      bucket.forEach(other => {
+        if (other > index) candidates.add(other);
+      });
+    });
+    candidates.forEach(other => {
+      if (namePairs.length >= 200) return;
+      if (_stockNamesSimilar_(entry.info, infos[other].info)) {
+        namePairs.push([entry.member, infos[other].member]);
+      }
+    });
+  });
+  return { code_groups: codeGroups, name_pairs: namePairs };
+}
+
+/** حد إعادة الطلب للمادة، و0 يعني أنه غير محدد. */
+function _stockMinimumOf_(product) {
+  const minimum = Number((product && product.minimum_stock) || 0);
+  return Number.isFinite(minimum) && minimum > 0 ? minimum : 0;
+}
+
+/**
+ * منخفض: إذا حُدد حد إعادة الطلب تُستخدم قيمته، وإلا فالمادة منخفضة عند أقل من 20.
+ * يجب أن تطابق هذه القاعدة الدالة isLowStock في lib/models/stock_models.dart.
+ */
+function _isLowStock_(available, minimum) {
+  if (!(available > 0)) return false;
+  return minimum > 0 ? available <= minimum : available < 20;
+}
+
+/**
+ * تحديد حد إعادة الطلب لمادة (للمدير فقط). القيمة 0 تلغي الحد.
+ */
+function _handleUpdateProductMinimum_(body, user) {
+  _needRole(user, ['admin']);
+  const code = String(body.code || '').trim();
+  const rawMinimum = body.minimum_stock;
+  const minimum = rawMinimum == null || String(rawMinimum).trim() === ''
+    ? 0
+    : Number(rawMinimum);
+  if (!code || !Number.isFinite(minimum) || minimum < 0) {
+    throw _apiError(
+      'INVALID_MINIMUM_STOCK',
+      'رمز المادة وحد إعادة الطلب (رقم غير سالب) مطلوبان',
+      false
+    );
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجدداً', true);
+  }
+  let product;
+  let previousMinimum = 0;
+  try {
+    _requireColumns_('Products', ['code', 'name', 'minimum_stock']);
+    _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
+    product = _all('Products').find(row => String(row.code) === code);
+    if (!product) throw _apiError('PRODUCT_NOT_FOUND', 'المنتج غير موجود', false);
+    previousMinimum = _stockMinimumOf_(product);
+    _updateByField('Products', 'code', code, {
+      minimum_stock: minimum,
+      version: (Number(product.version) || 0) + 1,
+      updated_at: _now(),
+      updated_by: user.user_id || '',
+    });
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  writeAudit({
+    action: 'PRODUCT_MINIMUM_STOCK_UPDATED',
+    entity: 'Products',
+    entity_id: code,
+    entity_label: String(product.name || code),
+    old_value: { minimum_stock: previousMinimum },
+    new_value: { minimum_stock: minimum },
+    status: 'success',
+  }, user);
+  return { success: true, code: code, minimum_stock: minimum };
+}
+
+/**
+ * صفحة مخزون مرقّمة (50 مادة افتراضياً، 100 كحد أقصى).
+ * يُرجع المواد من ورقة Products فقط لأنها المصدر الوحيد لتعديل الكميات.
+ */
+function _handleGetStockPage_(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant', 'warehouse']);
+  _requireColumns_('Products', ['code', 'name', 'quantity']);
+  const page = Math.max(1, Math.floor(Number(body.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(Number(body.page_size) || 50)));
+  const filter = String(body.filter || 'all');
+  const sort = String(body.sort || 'name');
+  const group = _normalizeSearchText_(body.group || '');
+  const rawQuery = String(body.q || '');
+  const queryText = _normalizeSearchText_(rawQuery);
+  const queryKey = _normalizeStockCode_(rawQuery);
+  const summaryByCode = _reservationSummaryByCode_();
+
+  const rows = _all('Products').map(product => {
+    const code = String(product.code || '');
+    const summary = summaryByCode[code] || {};
+    const available = Number(
+      summary.available_for_sale != null
+        ? summary.available_for_sale
+        : product.quantity || 0
+    );
+    const minimum = _stockMinimumOf_(product);
+    return {
+      product: product,
+      available: available,
+      reserved: Number(summary.reserved_quantity || 0),
+      out: available <= 0,
+      low: _isLowStock_(available, minimum),
+      codeKey: _normalizeStockCode_(code),
+      nameKey: _normalizeStockCode_(product.name),
+      groupText: _normalizeSearchText_(product.group),
+    };
+  });
+
+  const filtered = rows.filter(row => {
+    if (queryKey || queryText) {
+      const hit =
+        (queryKey && (row.codeKey.includes(queryKey) || row.nameKey.includes(queryKey))) ||
+        (queryText && row.groupText.includes(queryText));
+      if (!hit) return false;
+    }
+    if (group && row.groupText !== group) return false;
+    if (filter === 'out') return row.out;
+    if (filter === 'low') return row.low;
+    if (filter === 'reserved') return row.reserved > 0;
+    return true;
+  });
+
+  const sorters = {
+    name: (a, b) => String(a.product.name || '').localeCompare(String(b.product.name || '')),
+    code: (a, b) => a.codeKey.localeCompare(b.codeKey),
+    quantity: (a, b) => a.available - b.available,
+    updated: (a, b) => String(b.product.updated_at || '').localeCompare(String(a.product.updated_at || '')),
+  };
+  filtered.sort(sorters[sort] || sorters.name);
+
+  const total = filtered.length;
+  const start = (page - 1) * pageSize;
+  const slice = filtered.slice(start, start + pageSize);
+  const imageMaps = _buildImageIndexMaps_(_all('Product_Images'));
+  const canViewWholesale = _canViewWholesalePrices_(user);
+  const items = slice.map(row => {
+    const product = row.product;
+    const imgData = _findIndexedProductImage_(product, imageMaps);
+    const item = _serializeProductForRole(
+      product,
+      user.role,
+      imgData ? imgData.image_url : '',
+      '',
+      canViewWholesale,
+      imgData
+    );
+    _applyInventorySummaryForRole_(item, product, user.role, summaryByCode);
+    item.stock_status = row.out ? 'out' : (row.low ? 'low' : 'ok');
+    item.minimum_stock = _stockMinimumOf_(product);
+    return item;
+  });
+
+  const summary = rows.reduce((acc, row) => {
+    acc.total_products++;
+    if (row.out) acc.out_of_stock++;
+    if (row.low) acc.low_stock++;
+    if (row.reserved > 0) acc.reserved_products++;
+    return acc;
+  }, { total_products: 0, out_of_stock: 0, low_stock: 0, reserved_products: 0 });
+
+  return {
+    items: items,
+    total: total,
+    page: page,
+    page_size: pageSize,
+    has_more: start + pageSize < total,
+    summary: summary,
+  };
+}
+
+/**
+ * فحص التكرار: mode = 'candidate' (افتراضي) لرمز/اسم مرشح، و'scan' (للمدير) لفحص كل المواد.
+ */
+function _handleCheckStockDuplicates_(body, user) {
+  const mode = String(body.mode || 'candidate');
+  if (mode === 'scan') {
+    _needRole(user, ['admin']);
+    return _scanStockDuplicates_(_all('Products'));
+  }
+  _needRole(user, ['admin', 'manager', 'accountant', 'warehouse']);
+  const code = String(body.code || '').trim();
+  const name = String(body.name || '').trim();
+  if (!code && !name) {
+    throw _apiError('INVALID_PRODUCT', 'رمز المادة أو اسمها مطلوب للفحص', false);
+  }
+  return {
+    duplicates: _findStockDuplicates_(_all('Products'), code, name).slice(0, 20),
+  };
+}
+
+/* ---------- دفعات تعديل المخزون (Stock_Batches) ---------- */
+const STOCK_BATCH_MAX_ITEMS_ = 200;
+const STOCK_BATCH_OPERATIONS_ = ['set', 'add', 'subtract'];
+const STOCK_BATCH_CONFLICT_POLICIES_ = ['abort', 'server', 'client'];
+const STOCK_BATCH_SUBMIT_ROLES_ = ['admin', 'manager', 'warehouse'];
+const STOCK_BATCH_VIEW_ROLES_ = ['admin', 'manager', 'warehouse'];
+
+function _parseStockBatchItems_(body) {
+  const raw = Array.isArray(body.items) ? body.items : [];
+  if (!raw.length) {
+    throw _apiError('STOCK_BATCH_EMPTY', 'لا توجد مواد في الدفعة', false);
+  }
+  if (raw.length > STOCK_BATCH_MAX_ITEMS_) {
+    throw _apiError(
+      'STOCK_BATCH_TOO_LARGE',
+      'عدد المواد في الدفعة يتجاوز الحد المسموح (' + STOCK_BATCH_MAX_ITEMS_ + ')',
+      false
+    );
+  }
+  return raw.map(item => {
+    const source = item || {};
+    const quantityRaw = source.quantity;
+    const expectedRaw = source.expected_version;
+    return {
+      code: String(source.code || '').trim(),
+      operation: String(source.operation || 'set').trim(),
+      quantity: quantityRaw === '' || quantityRaw == null
+        ? NaN : Number(quantityRaw),
+      expected_version: expectedRaw === '' || expectedRaw == null
+        ? null : Number(expectedRaw),
+      reason: String(source.reason || '').trim(),
+    };
+  });
+}
+
+function _validateStockBatchItems_(items) {
+  const errors = [];
+  const seen = new Set();
+  items.forEach((item, index) => {
+    const line = 'سطر ' + (index + 1) + ': ';
+    if (!item.code) {
+      errors.push({ index: index, code: '', message: line + 'رمز المادة مطلوب' });
+    } else if (seen.has(item.code)) {
+      errors.push({
+        index: index,
+        code: item.code,
+        message: line + 'المادة ' + item.code + ' مكررة في الدفعة',
+      });
+    } else {
+      seen.add(item.code);
+    }
+    if (STOCK_BATCH_OPERATIONS_.indexOf(item.operation) < 0) {
+      errors.push({ index: index, code: item.code, message: line + 'نوع التعديل غير صالح' });
+    }
+    if (!Number.isFinite(item.quantity) || item.quantity < 0) {
+      errors.push({
+        index: index,
+        code: item.code,
+        message: line + 'الكمية يجب أن تكون رقمًا غير سالب',
+      });
+    }
+    if (item.reason.length < 2) {
+      errors.push({ index: index, code: item.code, message: line + 'سبب التعديل مطلوب' });
+    }
+  });
+  return errors;
+}
+
+/**
+ * يحسب نتيجة الدفعة دون كتابة. الحقل allowReservedShortage يسمح للمدير
+ * بأن تنخفض الكمية المتاحة (الكمية - المحجوز) إلى ما دون الصفر.
+ */
+function _planStockBatch_(items, products, reservations, options) {
+  const productByCode = {};
+  products.forEach(product => {
+    productByCode[String(product.code)] = product;
+  });
+  const plan = { lines: [], conflicts: [], errors: [] };
+  items.forEach((item, index) => {
+    const product = productByCode[item.code];
+    if (!product) {
+      plan.errors.push({
+        index: index,
+        code: item.code,
+        message: 'المادة ' + item.code + ' غير موجودة',
+      });
+      return;
+    }
+    const name = String(product.name || item.code);
+    const version = Number(product.version) || 0;
+    const current = Number(product.quantity) || 0;
+    if (options.conflictPolicy !== 'client' &&
+        item.expected_version !== null &&
+        item.expected_version !== version) {
+      plan.conflicts.push({
+        index: index,
+        code: item.code,
+        name: name,
+        expected_version: item.expected_version,
+        server_version: version,
+        server_quantity: current,
+      });
+      return;
+    }
+    let next;
+    if (item.operation === 'set') {
+      next = item.quantity;
+    } else if (item.operation === 'add') {
+      next = current + item.quantity;
+    } else {
+      next = current - item.quantity;
+    }
+    const unavailable =
+      (Number(product.isolated_quantity) || 0) +
+      (Number(product.damaged_quantity) || 0);
+    const reserved = reservations && reservations[item.code]
+      ? Number(reservations[item.code].reserved_quantity) || 0
+      : 0;
+    let message = '';
+    if (next < 0) {
+      message = 'الكمية لا يمكن أن تكون سالبة';
+    } else if (next < unavailable - 0.000001) {
+      message = 'لا يمكن أن تقل الكمية عن المعزول والتالف (' + unavailable + ')';
+    } else if (!options.allowReservedShortage && next < reserved) {
+      message = 'الكمية لا تكفي للمحجوز بالطلبات المعتمدة (' + reserved + ')';
+    }
+    if (message) {
+      plan.errors.push({ index: index, code: item.code, name: name, message: 'المادة ' + name + ': ' + message });
+      return;
+    }
+    plan.lines.push({
+      index: index,
+      code: item.code,
+      name: name,
+      operation: item.operation,
+      reason: item.reason,
+      quantity: item.quantity,
+      previous_quantity: current,
+      next_quantity: next,
+      delta: next - current,
+      version: version,
+    });
+  });
+  return plan;
+}
+
+function _previewStockBatch_(items, conflictPolicy, allowReservedShortage) {
+  const products = _all('Products');
+  const reservations = _reservationSummaryByCode_();
+  return _planStockBatch_(items, products, reservations, {
+    conflictPolicy: conflictPolicy,
+    allowReservedShortage: allowReservedShortage,
+  });
+}
+
+function _writeStockBatchLines_(sheet, lines, batchId, requestId, user) {
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(h => String(h).trim());
+  const codeIdx = headers.indexOf('code');
+  const qtyIdx = headers.indexOf('quantity');
+  const versionIdx = headers.indexOf('version');
+  const updatedIdx = headers.indexOf('updated_at');
+  const updatedByIdx = headers.indexOf('updated_by');
+  const minimumIdx = headers.indexOf('minimum_stock');
+  const rowByCode = {};
+  for (let r = 1; r < values.length; r++) {
+    rowByCode[String(values[r][codeIdx])] = r;
+  }
+  const now = _now();
+  const crossedMinimum = [];
+  lines.forEach(line => {
+    const r = rowByCode[line.code];
+    const row = values[r];
+    const minimum = minimumIdx >= 0 ? _stockMinimumOf_({ minimum_stock: row[minimumIdx] }) : 0;
+    if (minimum > 0 && line.previous_quantity >= minimum && line.next_quantity < minimum) {
+      crossedMinimum.push({ code: line.code, name: line.name });
+    }
+    row[qtyIdx] = line.next_quantity;
+    if (versionIdx >= 0) row[versionIdx] = (Number(row[versionIdx]) || 0) + 1;
+    if (updatedIdx >= 0) row[updatedIdx] = now;
+    if (updatedByIdx >= 0) row[updatedByIdx] = user.user_id || '';
+    sheet.getRange(r + 1, 1, 1, headers.length).setValues([row]);
+    if (line.delta !== 0) {
+      _add('Inventory_Movements', {
+        movement_id: generateId('MOV', 1, true),
+        code: line.code,
+        type: line.delta > 0 ? 'receipt' : 'adjustment',
+        quantity: Math.abs(line.delta),
+        note: line.reason,
+        created_by: user.user_id || '',
+        created_at: now,
+        reference_id: batchId,
+        client_request_id: requestId,
+      });
+    }
+  });
+  return crossedMinimum;
+}
+
+/** يطبّق الدفعة داخل القفل. يجب استدعاؤها بعد التحقق من الصلاحية. */
+function _commitStockBatch_(ctx) {
+  const plan = _previewStockBatch_(
+    ctx.items, ctx.conflictPolicy, ctx.allowReservedShortage
+  );
+  if (plan.errors.length) {
+    return { status: 'rejected_validation', batch_id: ctx.batchId, errors: plan.errors, conflicts: [], applied: [] };
+  }
+  if (plan.conflicts.length && (ctx.conflictPolicy === 'abort' || !plan.lines.length)) {
+    return { status: 'conflict', batch_id: ctx.batchId, errors: [], conflicts: plan.conflicts, applied: [] };
+  }
+  const crossedMinimum = _writeStockBatchLines_(
+    _ss().getSheetByName('Products'), plan.lines, ctx.batchId, ctx.requestId, ctx.user
+  );
+  if (crossedMinimum.length) {
+    const names = crossedMinimum.slice(0, 5).map(item => item.name).join('، ');
+    _sendNotificationToRoles(
+      'admin,accountant',
+      'تنبيه انخفاض المخزون',
+      'انخفض مخزون ' + crossedMinimum.length + ' مادة عن حد إعادة الطلب: ' + names + '.',
+      'alert.low_stock',
+      ctx.batchId,
+      { high_priority: true, batch_id: ctx.batchId },
+      true
+    );
+  }
+  return {
+    status: plan.conflicts.length ? 'partially_applied' : 'applied',
+    batch_id: ctx.batchId,
+    errors: [],
+    conflicts: plan.conflicts,
+    applied: plan.lines.map(line => ({
+      index: line.index,
+      code: line.code,
+      name: line.name,
+      operation: line.operation,
+      quantity: line.quantity,
+      previous_quantity: line.previous_quantity,
+      next_quantity: line.next_quantity,
+      delta: line.delta,
+    })),
+  };
+}
+
+function _stockBatchSucceeded_(status) {
+  return status === 'applied' || status === 'partially_applied' || status === 'pending';
+}
+
+function _parseStockBatchStored_(row) {
+  let parsed = {};
+  try {
+    parsed = JSON.parse(row.items_json || '{}') || {};
+  } catch (error) {
+    parsed = {};
+  }
+  return {
+    items: Array.isArray(parsed.items) ? parsed.items : [],
+    conflict_policy: STOCK_BATCH_CONFLICT_POLICIES_.indexOf(parsed.conflict_policy) >= 0
+      ? parsed.conflict_policy : 'abort',
+  };
+}
+
+function _stockBatchReplay_(row) {
+  let stored = {};
+  try {
+    stored = JSON.parse(row.result_json || '{}') || {};
+  } catch (error) {
+    stored = {};
+  }
+  const status = String(row.status || '');
+  return Object.assign({}, stored, {
+    success: _stockBatchSucceeded_(status),
+    batch_id: String(row.batch_id || ''),
+    status: status,
+    duplicate: true,
+  });
+}
+
+function _serializeStockBatchRow_(row) {
+  const stored = _parseStockBatchStored_(row);
+  return {
+    batch_id: String(row.batch_id || ''),
+    request_id: String(row.request_id || ''),
+    status: String(row.status || ''),
+    requested_by: String(row.requested_by || ''),
+    requested_by_name: String(row.requested_by_name || ''),
+    requested_role: String(row.requested_role || ''),
+    note: String(row.note || ''),
+    item_count: Number(row.item_count) || 0,
+    conflict_policy: stored.conflict_policy,
+    items: stored.items,
+    created_at: String(row.created_at || ''),
+    decided_by: String(row.decided_by || ''),
+    decided_at: String(row.decided_at || ''),
+    decision_note: String(row.decision_note || ''),
+  };
+}
+
+function _handleUpdateStockBatch_(body, user) {
+  _needRole(user, STOCK_BATCH_SUBMIT_ROLES_);
+  const role = _normalizeRole(user.role);
+  const isAdmin = role === 'admin';
+  const requestId = String(body.request_id || '').trim();
+  if (!requestId) {
+    throw _apiError('REQUEST_ID_REQUIRED', 'معرّف الطلب مطلوب', false);
+  }
+  const conflictPolicy = STOCK_BATCH_CONFLICT_POLICIES_.indexOf(body.conflict_policy) >= 0
+    ? body.conflict_policy : 'abort';
+  const note = String(body.note || '').trim();
+  const items = _parseStockBatchItems_(body);
+  const shapeErrors = _validateStockBatchItems_(items);
+  if (shapeErrors.length) {
+    return { success: false, status: 'rejected_validation', errors: shapeErrors, conflicts: [], applied: [] };
+  }
+  const allowReservedShortage = isAdmin && body.allow_negative === true;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجددًا', true);
+  }
+  let response = null;
+  let audit = null;
+  try {
+    _ensureFeatureSheets_();
+    _requireColumns_('Products', ['code', 'quantity', 'isolated_quantity', 'damaged_quantity']);
+    _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
+    _requireColumns_('Stock_Batches', ['batch_id', 'request_id', 'status', 'result_json']);
+
+    const replayRow = _all('Stock_Batches').find(
+      row => String(row.request_id) === requestId
+    );
+    if (replayRow) {
+      response = _stockBatchReplay_(replayRow);
+    } else {
+      const batchId = 'SBT-' + Utilities.getUuid();
+      const submitter = {
+        requested_by: user.user_id || '',
+        requested_by_name: String(user.full_name || user.username || ''),
+        requested_role: role,
+      };
+      if (!isAdmin) {
+        const plan = _previewStockBatch_(items, conflictPolicy, false);
+        if (plan.errors.length) {
+          response = { success: false, status: 'rejected_validation', errors: plan.errors, conflicts: [], applied: [] };
+        } else if (plan.conflicts.length && conflictPolicy === 'abort') {
+          response = { success: false, status: 'conflict', errors: [], conflicts: plan.conflicts, applied: [] };
+        } else {
+          const pendingResult = { status: 'pending', batch_id: batchId, errors: [], conflicts: [], applied: [] };
+          _add('Stock_Batches', Object.assign({
+            batch_id: batchId,
+            request_id: requestId,
+            status: 'pending',
+            note: note,
+            item_count: items.length,
+            items_json: JSON.stringify({ items: items, conflict_policy: conflictPolicy }),
+            result_json: JSON.stringify(pendingResult),
+            created_at: _now(),
+            decided_by: '',
+            decided_at: '',
+            decision_note: '',
+          }, submitter));
+          response = Object.assign({}, pendingResult, { success: true });
+          audit = {
+            action: 'STOCK_BATCH_SUBMITTED',
+            entity: 'Products',
+            entity_id: batchId,
+            entity_label: items.length + ' مادة',
+            new_value: items.map(item => ({ code: item.code, operation: item.operation, quantity: item.quantity })),
+            status: 'success',
+            notes: note,
+          };
+        }
+      } else {
+        const outcome = _commitStockBatch_({
+          items: items,
+          conflictPolicy: conflictPolicy,
+          allowReservedShortage: allowReservedShortage,
+          user: user,
+          batchId: batchId,
+          requestId: requestId,
+        });
+        if (_stockBatchSucceeded_(outcome.status)) {
+          _add('Stock_Batches', Object.assign({
+            batch_id: batchId,
+            request_id: requestId,
+            status: outcome.status,
+            note: note,
+            item_count: items.length,
+            items_json: JSON.stringify({ items: items, conflict_policy: conflictPolicy }),
+            result_json: JSON.stringify(outcome),
+            created_at: _now(),
+            decided_by: user.user_id || '',
+            decided_at: _now(),
+            decision_note: '',
+          }, submitter));
+        }
+        response = Object.assign({}, outcome, { success: _stockBatchSucceeded_(outcome.status) });
+        audit = _stockBatchAuditEntry_(outcome, items, note);
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  if (audit) writeAudit(audit, user);
+  return response;
+}
+
+function _stockBatchAuditEntry_(outcome, items, note) {
+  if (!_stockBatchSucceeded_(outcome.status) || outcome.status === 'pending') {
+    return {
+      action: 'STOCK_BATCH_FAILED',
+      entity: 'Products',
+      entity_id: outcome.batch_id || '',
+      entity_label: items.length + ' مادة',
+      new_value: { status: outcome.status },
+      status: 'failed',
+      notes: note,
+    };
+  }
+  return {
+    action: 'STOCK_BATCH_APPLIED',
+    entity: 'Products',
+    entity_id: outcome.batch_id || '',
+    entity_label: items.length + ' مادة',
+    old_value: (outcome.applied || []).map(line => ({ code: line.code, quantity: line.previous_quantity })),
+    new_value: (outcome.applied || []).map(line => ({ code: line.code, quantity: line.next_quantity })),
+    status: 'success',
+    notes: note,
+  };
+}
+
+const STOCK_UNDO_WINDOW_MS_ = 24 * 60 * 60 * 1000;
+
+function _stockBatchTimeMs_(value) {
+  if (value instanceof Date) return value.getTime();
+  return Date.parse(String(value || ''));
+}
+
+/**
+ * تراجع المدير عن آخر دفعة مطبّقة (ضمن يوم واحد) بشرط ألا تكون كميات المواد
+ * قد تغيّرت منذ تطبيقها، وإلا يُرفض التراجع دون تعديل أي شيء.
+ */
+function _handleUndoStockBatch_(body, user) {
+  _needRole(user, ['admin']);
+  const requestedId = String(body.batch_id || '').trim();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجددًا', true);
+  }
+  let response = null;
+  let batchId = '';
+  let reversed = [];
+  try {
+    _ensureFeatureSheets_();
+    _requireColumns_('Products', ['code', 'quantity', 'isolated_quantity', 'damaged_quantity']);
+    _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
+    _requireColumns_('Stock_Batches', ['batch_id', 'status', 'result_json', 'created_at', 'decided_at']);
+
+    const latest = _all('Stock_Batches')
+      .filter(row => String(row.status) === 'applied' || String(row.status) === 'partially_applied')
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+    if (!latest) {
+      throw _apiError('NOTHING_TO_UNDO', 'لا توجد دفعة مطبّقة للتراجع عنها', false);
+    }
+    if (requestedId && requestedId !== String(latest.batch_id)) {
+      throw _apiError('UNDO_NOT_LATEST', 'يمكن التراجع عن آخر دفعة مطبّقة فقط', false);
+    }
+    const appliedAt = _stockBatchTimeMs_(latest.decided_at) || _stockBatchTimeMs_(latest.created_at);
+    if (!Number.isFinite(appliedAt) || Date.now() - appliedAt > STOCK_UNDO_WINDOW_MS_) {
+      throw _apiError('UNDO_EXPIRED', 'انتهت مهلة التراجع (24 ساعة)', false);
+    }
+    let stored = {};
+    try {
+      stored = JSON.parse(latest.result_json || '{}') || {};
+    } catch (error) {
+      stored = {};
+    }
+    const applied = Array.isArray(stored.applied) ? stored.applied : [];
+    if (!applied.length) {
+      throw _apiError('UNDO_NOT_AVAILABLE', 'لا توجد تفاصيل كافية للتراجع عن هذه الدفعة', false);
+    }
+
+    const products = _all('Products');
+    const productByCode = {};
+    products.forEach(product => { productByCode[String(product.code)] = product; });
+    const changed = [];
+    const lines = applied.map((line, index) => {
+      const product = productByCode[String(line.code)];
+      const current = product ? Number(product.quantity) || 0 : null;
+      if (current === null || current !== Number(line.next_quantity)) {
+        changed.push(String(line.name || line.code));
+      }
+      return {
+        index: index,
+        code: String(line.code),
+        name: String(line.name || line.code),
+        operation: 'set',
+        reason: 'تراجع عن دفعة ' + String(latest.batch_id),
+        quantity: Number(line.previous_quantity) || 0,
+        previous_quantity: Number(line.next_quantity) || 0,
+        next_quantity: Number(line.previous_quantity) || 0,
+        delta: (Number(line.previous_quantity) || 0) - (Number(line.next_quantity) || 0),
+      };
+    });
+    if (changed.length) {
+      throw _apiError(
+        'UNDO_CONFLICT',
+        'تعذر التراجع لأن كميات بعض المواد تغيّرت بعد الدفعة: ' + changed.slice(0, 5).join('، '),
+        false
+      );
+    }
+
+    batchId = String(latest.batch_id);
+    const undoBatchId = 'UND-' + Utilities.getUuid();
+    _writeStockBatchLines_(_ss().getSheetByName('Products'), lines, undoBatchId, undoBatchId, user);
+    reversed = lines.map(line => ({
+      code: line.code,
+      name: line.name,
+      previous_quantity: line.previous_quantity,
+      next_quantity: line.next_quantity,
+    }));
+    _updateByField('Stock_Batches', 'batch_id', batchId, {
+      status: 'undone',
+      decided_by: user.user_id || '',
+      decided_at: _now(),
+      decision_note: 'تراجع المدير',
+    });
+    response = { success: true, status: 'undone', batch_id: batchId, undo_batch_id: undoBatchId, reversed: reversed };
+  } finally {
+    lock.releaseLock();
+  }
+  writeAudit({
+    action: 'STOCK_BATCH_UNDONE',
+    entity: 'Products',
+    entity_id: batchId,
+    entity_label: reversed.length + ' مادة',
+    old_value: reversed.map(line => ({ code: line.code, quantity: line.previous_quantity })),
+    new_value: reversed.map(line => ({ code: line.code, quantity: line.next_quantity })),
+    status: 'success',
+  }, user);
+  return response;
+}
+
+function _handleListStockBatches_(body, user) {
+  _needRole(user, STOCK_BATCH_VIEW_ROLES_);
+  const isAdmin = _normalizeRole(user.role) === 'admin';
+  const statusFilter = String(body.status || 'all').trim();
+  const page = Math.max(1, Math.floor(Number(body.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(Number(body.page_size) || 30)));
+  if (!_ss().getSheetByName('Stock_Batches')) {
+    return { items: [], total: 0, page: page, page_size: pageSize, has_more: false };
+  }
+  const rows = _all('Stock_Batches')
+    .filter(row => isAdmin || String(row.requested_by) === String(user.user_id))
+    .filter(row => statusFilter === 'all' || String(row.status) === statusFilter)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const total = rows.length;
+  const start = (page - 1) * pageSize;
+  return {
+    items: rows.slice(start, start + pageSize).map(_serializeStockBatchRow_),
+    total: total,
+    page: page,
+    page_size: pageSize,
+    has_more: start + pageSize < total,
+  };
+}
+
+/**
+ * سجل حركة مادة واحدة (الأحدث أولاً) مع القيمة السابقة والجديدة عند توفرها من الدفعة.
+ */
+function _handleGetStockHistory_(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant', 'warehouse']);
+  const code = String(body.code || '').trim();
+  if (!code) {
+    throw _apiError('INVALID_PRODUCT', 'رمز المادة مطلوب', false);
+  }
+  const page = Math.max(1, Math.floor(Number(body.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(Number(body.page_size) || 30)));
+
+  const batchLines = {};
+  _all('Stock_Batches').forEach(batch => {
+    let applied = [];
+    try {
+      const result = JSON.parse(String(batch.result_json || '{}'));
+      applied = Array.isArray(result.applied) ? result.applied : [];
+    } catch (e) {
+      applied = [];
+    }
+    applied.forEach(line => {
+      if (String(line.code) === code) {
+        batchLines[String(batch.batch_id) + '|' + code] = line;
+      }
+    });
+  });
+
+  const rows = _all('Inventory_Movements')
+    .filter(row => String(row.code) === code)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const total = rows.length;
+  const start = (page - 1) * pageSize;
+  const items = rows.slice(start, start + pageSize).map(row => {
+    const qty = Number(row.quantity) || 0;
+    const line = batchLines[String(row.reference_id) + '|' + code] || null;
+    const prev = line ? Number(line.previous_quantity) : null;
+    const next = line ? Number(line.next_quantity) : null;
+    const delta = (line && isFinite(prev) && isFinite(next))
+      ? next - prev
+      : (String(row.type) === 'receipt' ? qty : -qty);
+    return {
+      movement_id: String(row.movement_id || ''),
+      type: String(row.type || ''),
+      delta: delta,
+      reference_id: String(row.reference_id || ''),
+      note: String(row.note || ''),
+      created_by: String(row.created_by || ''),
+      created_at: String(row.created_at || ''),
+      previous_quantity: isFinite(prev) ? prev : null,
+      next_quantity: isFinite(next) ? next : null,
+    };
+  });
+  return {
+    code: code,
+    items: items,
+    total: total,
+    page: page,
+    page_size: pageSize,
+    has_more: start + pageSize < total,
+  };
+}
+
+function _findPendingStockBatch_(batchId) {
+  if (!batchId) {
+    throw _apiError('BATCH_ID_REQUIRED', 'معرّف الدفعة مطلوب', false);
+  }
+  const row = _all('Stock_Batches').find(item => String(item.batch_id) === batchId);
+  if (!row) throw _apiError('STOCK_BATCH_NOT_FOUND', 'الدفعة غير موجودة', false);
+  if (String(row.status) !== 'pending') {
+    throw _apiError('STOCK_BATCH_NOT_PENDING', 'هذه الدفعة تمت معالجتها مسبقًا', false);
+  }
+  return row;
+}
+
+function _handleApproveStockBatch_(body, user) {
+  _needRole(user, ['admin']);
+  const batchId = String(body.batch_id || '').trim();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجددًا', true);
+  }
+  let response = null;
+  let storedItems = [];
+  try {
+    _ensureFeatureSheets_();
+    _requireColumns_('Products', ['code', 'quantity', 'isolated_quantity', 'damaged_quantity']);
+    _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
+    _requireColumns_('Stock_Batches', ['batch_id', 'request_id', 'status', 'items_json', 'result_json']);
+    const row = _findPendingStockBatch_(batchId);
+    const stored = _parseStockBatchStored_(row);
+    storedItems = stored.items;
+    const outcome = _commitStockBatch_({
+      items: stored.items,
+      conflictPolicy: stored.conflict_policy,
+      allowReservedShortage: user.role === 'admin' && body.allow_negative === true,
+      user: user,
+      batchId: batchId,
+      requestId: String(row.request_id || batchId),
+    });
+    const succeeded = _stockBatchSucceeded_(outcome.status);
+    if (succeeded) {
+      _updateByField('Stock_Batches', 'batch_id', batchId, {
+        status: outcome.status,
+        decided_by: user.user_id || '',
+        decided_at: _now(),
+        decision_note: String(body.decision_note || '').trim(),
+        result_json: JSON.stringify(outcome),
+      });
+    }
+    response = Object.assign({}, outcome, { success: succeeded });
+  } finally {
+    lock.releaseLock();
+  }
+  writeAudit(_stockBatchAuditEntry_(response, storedItems, ''), user);
+  return response;
+}
+
+function _handleRejectStockBatch_(body, user) {
+  _needRole(user, ['admin']);
+  const batchId = String(body.batch_id || '').trim();
+  const decisionNote = String(body.decision_note || '').trim();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw _apiError('BUSY', 'المخزون قيد التحديث، حاول مجددًا', true);
+  }
+  try {
+    _ensureFeatureSheets_();
+    _requireColumns_('Stock_Batches', ['batch_id', 'status', 'decided_by', 'decided_at', 'decision_note']);
+    _findPendingStockBatch_(batchId);
+    _updateByField('Stock_Batches', 'batch_id', batchId, {
+      status: 'rejected',
+      decided_by: user.user_id || '',
+      decided_at: _now(),
+      decision_note: decisionNote,
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  writeAudit({
+    action: 'STOCK_BATCH_REJECTED',
+    entity: 'Products',
+    entity_id: batchId,
+    entity_label: 'رفض دفعة مخزون',
+    status: 'success',
+    notes: decisionNote,
+  }, user);
+  return { success: true, status: 'rejected', batch_id: batchId };
 }
 
 function _handleCreateProduct(body, user) {
@@ -5125,10 +6975,25 @@ function _handleCreateProduct(body, user) {
          ![unit1, unit2, unit3].filter(Boolean).includes(quantityUnit)))) {
     throw _apiError('INVALID_PRODUCT', 'بيانات المنتج غير صالحة', false);
   }
-  if (_all('Products').some(product => String(product.code) === code)) {
-    throw _apiError('PRODUCT_EXISTS', 'رمز المنتج مستخدم مسبقاً', false);
-  }
+  _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
   _requireColumns_('Products', H.Products);
+  const duplicates = _findStockDuplicates_(_all('Products'), code, name);
+  const codeDuplicate = duplicates.find(item => item.match === 'code');
+  if (codeDuplicate) {
+    throw _apiError('PRODUCT_EXISTS', 'رمز المنتج مستخدم مسبقاً', false, {
+      existing_code: codeDuplicate.code,
+      existing_name: codeDuplicate.name,
+    });
+  }
+  const nameDuplicate = duplicates.find(item => item.match === 'name');
+  if (nameDuplicate && body.allow_similar_name !== true) {
+    throw _apiError(
+      'PRODUCT_NAME_DUPLICATE',
+      'يوجد منتج باسم مطابق أو متشابه جداً',
+      false,
+      { existing_code: nameDuplicate.code, existing_name: nameDuplicate.name }
+    );
+  }
   _add('Products', {
     code: code,
     name: name,
@@ -5283,11 +7148,41 @@ function _handleUpdateProductPrice(body, user) {
   return { success: true, code: code };
 }
 
+/**
+ * يضمن وجود عمود version في ورقة Products ويُرجع رقم عموده (1-based).
+ * يُستدعى داخل القفل قبل أي كتابة على الكمية.
+ */
+function _ensureProductVersionColumn_(sheet) {
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0]
+    .map(h => String(h).trim());
+  const existing = headers.indexOf('version');
+  if (existing >= 0) return existing + 1;
+  sheet.getRange(1, lastCol + 1).setValue('version');
+  return lastCol + 1;
+}
+
+/**
+ * يرفع version للصف ويحدّث updated_at (إن وُجد). القيمة الفارغة تُعامل كـ 0.
+ */
+function _bumpProductVersionRow_(sheet, rowNumber, headers, currentRow) {
+  const versionIdx = headers.indexOf('version');
+  if (versionIdx >= 0) {
+    const current = Number(currentRow && currentRow[versionIdx]) || 0;
+    sheet.getRange(rowNumber, versionIdx + 1).setValue(current + 1);
+  }
+  const updatedIdx = headers.indexOf('updated_at');
+  if (updatedIdx >= 0) {
+    sheet.getRange(rowNumber, updatedIdx + 1).setValue(_now());
+  }
+}
+
 function _updateProductQuantity(code, delta) {
   const ss = _ss();
   const sheet = ss.getSheetByName('Products');
+  _ensureProductVersionColumn_(sheet);
   const data = sheet.getDataRange().getValues();
-  const headers = data[0];
+  const headers = data[0].map(h => String(h).trim());
   const codeIdx = headers.indexOf('code');
   const qtyIdx = headers.indexOf('quantity');
 
@@ -5295,6 +7190,7 @@ function _updateProductQuantity(code, delta) {
     if (String(data[i][codeIdx]) === String(code)) {
       const currentQty = Number(data[i][qtyIdx] || 0);
       sheet.getRange(i + 1, qtyIdx + 1).setValue(currentQty + delta);
+      _bumpProductVersionRow_(sheet, i + 1, headers, data[i]);
       return true;
     }
   }
@@ -5304,6 +7200,7 @@ function _updateProductQuantity(code, delta) {
 function _setProductStockQuantity_(code, quantity) {
   const sheet = _ss().getSheetByName('Products');
   if (!sheet) throw new Error('ورقة المنتجات غير موجودة');
+  _ensureProductVersionColumn_(sheet);
   const values = sheet.getDataRange().getValues();
   if (!values.length) throw new Error('ورقة المنتجات لا تحتوي على عناوين');
   const headers = values[0].map(header => String(header).trim());
@@ -5326,6 +7223,7 @@ function _setProductStockQuantity_(code, quantity) {
   }
   const rowIndex = matchingRows[0].index;
   sheet.getRange(rowIndex + 1, quantityIndex + 1).setValue(quantity);
+  _bumpProductVersionRow_(sheet, rowIndex + 1, headers, values[rowIndex]);
 }
 
 // ============================================================
@@ -5393,31 +7291,27 @@ function diagnoseImages(options) {
     namesByPrefix[prefix].push(image);
   });
   const offset = Math.max(0, Math.floor(Number(opts.offset) || 0));
-  const limit = Math.max(1, Math.min(20, Math.floor(Number(opts.limit) || 20)));
+  const limit = Math.max(1, Math.min(50, Math.floor(Number(opts.limit) || 50)));
+  const pageProducts = products.slice(offset, offset + limit);
   const missing = [];
-  let withImage = 0;
-  products.forEach((product, position) => {
-    const image = _findIndexedProductImage_(product, maps);
-    if (image) withImage++;
-    if (position < offset || position >= offset + limit) return;
+  let pageWithImage = 0;
+  pageProducts.forEach(product => {
     const requested = _productImageLookupName_(product);
+    const image = _findIndexedProductImage_(product, maps);
     if (image) {
+      let reason = '';
       try {
         const access = DriveApp.getFileById(String(image.file_id)).getSharingAccess();
-        if (access === DriveApp.Access.ANYONE || access === DriveApp.Access.ANYONE_WITH_LINK) return;
-        missing.push({
-          code: String(product.code || ''), name: String(product.name || ''),
-          requested_name: requested, reason: 'الصورة ليست متاحة برابط عام',
-          suggestions: [],
-        });
+        if (access === DriveApp.Access.ANYONE || access === DriveApp.Access.ANYONE_WITH_LINK) {
+          pageWithImage++;
+          return;
+        }
+        reason = 'الصورة ليست متاحة برابط عام';
       } catch (error) {
         Logger.log('Image permission check failed: ' + _imageIndexSafeError_(error));
-        missing.push({
-          code: String(product.code || ''), name: String(product.name || ''),
-          requested_name: requested, reason: 'تعذر التحقق من الملف أو صلاحياته',
-          suggestions: [],
-        });
+        reason = 'الملف المفهرس غير موجود أو تعذر الوصول إليه';
       }
+      missing.push(_imageMissingRow_(product, requested, reason, []));
       return;
     }
     const key = normalizeImageName_(requested);
@@ -5425,23 +7319,35 @@ function diagnoseImages(options) {
       const other = normalizeImageName_(candidate.image_name);
       return other && (other.indexOf(key) >= 0 || key.indexOf(other) >= 0);
     }).slice(0, 3).map(candidate => candidate.image_name) : [];
-    missing.push({
-      code: String(product.code || ''),
-      name: String(product.name || ''),
-      requested_name: requested,
-      reason: maps.conflicts[key] ? 'يوجد أكثر من ملف مطابق للاسم' :
-        (suggestions.length ? 'اسم غير مطابق' : 'لا يوجد ملف مطابق في الفهرس'),
-      suggestions: suggestions,
-    });
+    const reason = maps.conflicts[key] ? 'يوجد أكثر من ملف مطابق للاسم' :
+      (suggestions.length ? 'اسم غير مطابق' : 'لا يوجد ملف مطابق في الفهرس');
+    missing.push(_imageMissingRow_(product, requested, reason, suggestions));
   });
   return {
     total: products.length,
-    with_image: withImage,
-    without_indexed_image: products.length - withImage,
     offset: offset,
+    limit: limit,
     next_offset: offset + limit < products.length ? offset + limit : null,
+    page_total: pageProducts.length,
+    page_with_image: pageWithImage,
+    page_without_image: pageProducts.length - pageWithImage,
     missing: missing,
-    message: 'الأعداد حسب الفهرس؛ تُفحص صلاحيات الملفات في الصفحة الحالية فقط.',
+    message: 'المادة لها صورة فقط إذا وُجد ملف نشط في الفهرس وكان متاحاً برابط عام.',
+  };
+}
+
+function _imageMissingRow_(product, requested, reason, suggestions) {
+  return {
+    code: String(product.code || ''),
+    name: String(product.name || ''),
+    group: String(product.group || ''),
+    sub_group: String(product.sub_group || ''),
+    origin: String(product.origin || ''),
+    oem: String(product.oem || ''),
+    unit: String(product.unit_1 || ''),
+    requested_name: requested,
+    reason: reason,
+    suggestions: suggestions,
   };
 }
 
@@ -7320,10 +9226,13 @@ function _executeFinalPosting(order, user, postingId) {
     ? [].concat(generateId('MOV', movementItems.length, true))
     : [];
   const productsSheet = _ss().getSheetByName('Products');
+  _ensureProductVersionColumn_(productsSheet);
   const prodData = productsSheet.getDataRange().getValues();
   const prodHeaders = prodData[0];
   const codeIdx = prodHeaders.indexOf('code');
   const qtyIdx = prodHeaders.indexOf('quantity');
+  const prodVersionIdx = prodHeaders.map(h => String(h).trim()).indexOf('version');
+  const prodUpdatedIdx = prodHeaders.map(h => String(h).trim()).indexOf('updated_at');
 
   // تجميع الكميات المطلوب خصمها لكل منتج (في حال تكرر نفس المنتج في الطلب)
   const deductions = {};
@@ -7353,6 +9262,8 @@ function _executeFinalPosting(order, user, postingId) {
       const currentQty = Number(prodData[j][qtyIdx] || 0);
       const newQty = currentQty - deductions[code];
       prodData[j][qtyIdx] = newQty;
+      if (prodVersionIdx >= 0) prodData[j][prodVersionIdx] = (Number(prodData[j][prodVersionIdx]) || 0) + 1;
+      if (prodUpdatedIdx >= 0) prodData[j][prodUpdatedIdx] = _now();
       modified = true;
 
       const minStock = Number(prodData[j][minStockIdx] || 0);
@@ -7784,14 +9695,17 @@ function _handleOrderCorrection(body, user) {
     movements.forEach(m => {
       // إعادة الكمية للمخزون
       const productsSheet = _ss().getSheetByName('Products');
+      _ensureProductVersionColumn_(productsSheet);
       const prodData = productsSheet.getDataRange().getValues();
       const codeIdx = prodData[0].indexOf('code');
       const qtyIdx = prodData[0].indexOf('quantity');
+      const prodHeaderNames = prodData[0].map(h => String(h).trim());
 
       for (let j = 1; j < prodData.length; j++) {
         if (String(prodData[j][codeIdx]) === String(m.code)) {
           const currentQty = Number(prodData[j][qtyIdx] || 0);
           productsSheet.getRange(j + 1, qtyIdx + 1).setValue(currentQty + Number(m.quantity));
+          _bumpProductVersionRow_(productsSheet, j + 1, prodHeaderNames, prodData[j]);
           break;
         }
       }
@@ -9055,6 +10969,7 @@ function _handleEditOrder(body, user) {
       });
 
       const productsSheet = ss.getSheetByName('Products');
+      _ensureProductVersionColumn_(productsSheet);
       const productData = productsSheet.getDataRange().getValues();
       const productHeaders = productData[0].map(header => String(header).trim());
       const productCodeCol = productHeaders.indexOf('code');
@@ -9093,6 +11008,7 @@ function _handleEditOrder(body, user) {
       });
       stockChanges.forEach(change => {
         productsSheet.getRange(change.row, productQuantityCol + 1).setValue(change.newStock);
+        _bumpProductVersionRow_(productsSheet, change.row, productHeaders, productData[change.row - 1]);
         _add('Inventory_Movements', {
           movement_id: generateId('MOV', 1, true),
           code: change.code,
@@ -9566,6 +11482,7 @@ function _handleConfirmWarehousePrep(body, user) {
     }
 
     const productsSheet = ss.getSheetByName('Products');
+    _ensureProductVersionColumn_(productsSheet);
     const productData = productsSheet.getDataRange().getValues();
     const productHeaders = productData[0].map(String);
     const productCodeIdx = productHeaders.indexOf('code');
@@ -9610,6 +11527,7 @@ function _handleConfirmWarehousePrep(body, user) {
       const currentQuantity = Number(productData[change.rowIndex][productQuantityIdx] || 0);
       productsSheet.getRange(change.rowIndex + 1, productQuantityIdx + 1)
         .setValue(currentQuantity - change.delta);
+      _bumpProductVersionRow_(productsSheet, change.rowIndex + 1, productHeaders.map(h => String(h).trim()), productData[change.rowIndex]);
       _add('Inventory_Movements', {
         movement_id: generateId('MOV', 1, true),
         code: change.code,
@@ -10087,6 +12005,308 @@ function _handleGetPayments(body, user) {
   return { payments: payments };
 }
 
+// ============================================================
+// 10b. سندات القبض والدفع الموحّدة (Vouchers ledger over Payments)
+// دفتر موحّد للقراءة فوق ورقة Payments: لا يُعدَّل ولا يُحذف شيء هنا.
+// ============================================================
+const VOUCHER_PAGE_SIZE_DEFAULT_ = 30;
+const VOUCHER_PAGE_SIZE_MAX_ = 100;
+const VOUCHER_CACHE_TTL_ = 30;
+const VOUCHER_CACHE_MAX_CHARS_ = 90000;
+const PAYMENTS_REV_KEY_ = 'payments_rev';
+const VOUCHER_KINDS_ = ['all', 'receipt', 'voucher', 'legacy', 'reversal'];
+const VOUCHER_DIRECTIONS_ = ['all', 'in', 'out'];
+const VOUCHER_STATUSES_ = ['all', 'active', 'reversed', 'reversal'];
+
+// يُستدعى بعد كل كتابة/حذف على Payments لإبطال كاش السندات.
+function _bumpPaymentsRevision_() {
+  try {
+    CacheService.getScriptCache().put(PAYMENTS_REV_KEY_, Utilities.getUuid(), 21600);
+  } catch (e) {
+    // الكاش اختياري: فشله لا يُفسد الكتابة الأصلية
+  }
+}
+
+function _paymentsRevision_() {
+  try {
+    return CacheService.getScriptCache().get(PAYMENTS_REV_KEY_) || '0';
+  } catch (e) {
+    return '0';
+  }
+}
+
+function _voucherKind_(p) {
+  // reversal_of يُفحص أولاً لأن سطر العكس ينسخ receipt_id/payment_voucher_id من الأصل
+  if (String(p.reversal_of || '').trim()) return 'reversal';
+  if (String(p.receipt_id || '').trim()) return 'receipt';
+  if (String(p.payment_voucher_id || '').trim()) return 'voucher';
+  return 'legacy';
+}
+
+function _voucherDirection_(p) {
+  return String(p.action_type || '').trim().toLowerCase() === 'pay' ? 'out' : 'in';
+}
+
+function _voucherTimeMs_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? 0 : v.getTime();
+  const ms = Date.parse(String(v || ''));
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function _voucherDateKey_(p) {
+  const pd = p.payment_date;
+  if (pd instanceof Date && !isNaN(pd.getTime())) {
+    return Utilities.formatDate(pd, AUDIT_TZ_, 'yyyy-MM-dd');
+  }
+  const s = String(pd || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const ms = _voucherTimeMs_(p.created_at);
+  return ms ? Utilities.formatDate(new Date(ms), AUDIT_TZ_, 'yyyy-MM-dd') : '';
+}
+
+// تطبيع للبحث: حروف صغيرة، إزالة التشكيل والتطويل، توحيد الألف والياء والتاء المربوطة
+function _voucherNormalizeText_(v) {
+  return String(v == null ? '' : v)
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[\u0622\u0623\u0625]/g, '\u0627')
+    .replace(/\u0649/g, '\u064A')
+    .replace(/\u0629/g, '\u0647')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function _voucherRows_() {
+  const payments = _all('Payments');
+  const customers = _all('Customers');
+  const nameById = {};
+  customers.forEach(c => { nameById[String(c.customer_id)] = c.full_name; });
+
+  const reversedBy = {};
+  payments.forEach(p => {
+    const orig = String(p.reversal_of || '').trim();
+    if (orig) reversedBy[orig] = String(p.payment_id || '');
+  });
+
+  return payments.map(p => {
+    const id = String(p.payment_id || '');
+    const kind = _voucherKind_(p);
+    const reversed = reversedBy[id] || '';
+    const status = kind === 'reversal' ? 'reversal' : (reversed ? 'reversed' : 'active');
+    const customerId = String(p.customer_id || '');
+    const equivalent = _paymentEquivalentUsd_(p);
+    return {
+      payment_id: id,
+      kind: kind,
+      direction: _voucherDirection_(p),
+      status: status,
+      is_active: status === 'active',
+      reversed_by: reversed,
+      reversal_of: String(p.reversal_of || ''),
+      receipt_id: String(p.receipt_id || ''),
+      payment_voucher_id: String(p.payment_voucher_id || ''),
+      customer_id: customerId,
+      customer_name: nameById[customerId] || '',
+      payee: String(p.payee || ''),
+      amount: Math.abs(Number(p.amount) || 0),
+      currency: String(p.currency || '').toUpperCase(),
+      method: String(p.method || p.payment_method || ''),
+      payment_method: String(p.payment_method || ''),
+      box_type: String(p.box_type || ''),
+      payment_date: _voucherDateKey_(p),
+      created_at: p.created_at instanceof Date ? p.created_at.toISOString() : String(p.created_at || ''),
+      created_by: String(p.created_by || ''),
+      note: String(p.note || ''),
+      reference: String(p.reference || ''),
+      exchange_rate: Number(p.exchange_rate) || 0,
+      equivalent_usd: equivalent === null ? null : Math.abs(equivalent),
+      sort_ms: _voucherTimeMs_(p.created_at) || _voucherTimeMs_(p.payment_date),
+    };
+  });
+}
+
+function _voucherParseFilters_(body) {
+  const kind = String(body.kind || 'all').trim().toLowerCase();
+  const direction = String(body.direction || 'all').trim().toLowerCase();
+  const status = String(body.status || 'all').trim().toLowerCase();
+  if (VOUCHER_KINDS_.indexOf(kind) < 0) {
+    throw _apiError('INVALID_REQUEST', 'نوع السند غير صالح', false);
+  }
+  if (VOUCHER_DIRECTIONS_.indexOf(direction) < 0) {
+    throw _apiError('INVALID_REQUEST', 'اتجاه السند غير صالح', false);
+  }
+  if (VOUCHER_STATUSES_.indexOf(status) < 0) {
+    throw _apiError('INVALID_REQUEST', 'حالة السند غير صالحة', false);
+  }
+  const dateFrom = String(body.date_from || '').trim();
+  const dateTo = String(body.date_to || '').trim();
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if ((dateFrom && !dateRe.test(dateFrom)) || (dateTo && !dateRe.test(dateTo))) {
+    throw _apiError('INVALID_REQUEST', 'صيغة التاريخ يجب أن تكون YYYY-MM-DD', false);
+  }
+  return {
+    kind: kind,
+    direction: direction,
+    status: status,
+    method: String(body.method || '').trim().toLowerCase(),
+    currency: String(body.currency || '').trim().toUpperCase(),
+    customer_id: String(body.customer_id || '').trim(),
+    date_from: dateFrom,
+    date_to: dateTo,
+    search: _voucherNormalizeText_(body.search || ''),
+  };
+}
+
+function _voucherMatches_(row, f) {
+  if (f.kind !== 'all' && row.kind !== f.kind) return false;
+  if (f.direction !== 'all' && row.direction !== f.direction) return false;
+  if (f.status !== 'all' && row.status !== f.status) return false;
+  if (f.method) {
+    const m = row.method.toLowerCase();
+    const pm = row.payment_method.toLowerCase();
+    if (m !== f.method && pm !== f.method) return false;
+  }
+  if (f.currency && row.currency !== f.currency) return false;
+  if (f.customer_id && row.customer_id !== f.customer_id) return false;
+  if (f.date_from && row.payment_date < f.date_from) return false;
+  if (f.date_to && row.payment_date > f.date_to) return false;
+  if (f.search) {
+    const hay = _voucherNormalizeText_([
+      row.payment_id, row.receipt_id, row.payment_voucher_id, row.customer_name,
+      row.payee, row.note, row.reference, row.amount,
+    ].join(' | '));
+    if (hay.indexOf(f.search) < 0) return false;
+  }
+  return true;
+}
+
+// الإجماليات تحسب السندات النشطة فقط: السند الملغى وسطر عكسه يلغيان أثر بعضهما
+function _voucherSummary_(rows) {
+  const r2 = v => Math.round(Number(v) * 100) / 100;
+  const out = {
+    count: 0,
+    in_usd: 0,
+    out_usd: 0,
+    net_usd: 0,
+    unconverted_count: 0,
+    by_currency: {},
+    by_method: {},
+  };
+  rows.forEach(r => {
+    if (!r.is_active) return;
+    out.count += 1;
+    const isOut = r.direction === 'out';
+    const cur = r.currency || 'UNKNOWN';
+    if (!out.by_currency[cur]) out.by_currency[cur] = { in: 0, out: 0, net: 0 };
+    const bc = out.by_currency[cur];
+    if (isOut) bc.out += r.amount; else bc.in += r.amount;
+
+    const methodKey = r.method || 'unknown';
+    if (!out.by_method[methodKey]) out.by_method[methodKey] = { count: 0, in_usd: 0, out_usd: 0 };
+    const bm = out.by_method[methodKey];
+    bm.count += 1;
+
+    if (r.equivalent_usd === null) {
+      out.unconverted_count += 1;
+    } else {
+      if (isOut) {
+        out.out_usd += r.equivalent_usd;
+        bm.out_usd += r.equivalent_usd;
+      } else {
+        out.in_usd += r.equivalent_usd;
+        bm.in_usd += r.equivalent_usd;
+      }
+    }
+  });
+  Object.keys(out.by_currency).forEach(cur => {
+    const bc = out.by_currency[cur];
+    bc.net = r2(bc.in - bc.out);
+    bc.in = r2(bc.in);
+    bc.out = r2(bc.out);
+  });
+  Object.keys(out.by_method).forEach(m => {
+    const bm = out.by_method[m];
+    bm.in_usd = r2(bm.in_usd);
+    bm.out_usd = r2(bm.out_usd);
+  });
+  out.in_usd = r2(out.in_usd);
+  out.out_usd = r2(out.out_usd);
+  out.net_usd = r2(out.in_usd - out.out_usd);
+  return out;
+}
+
+function _voucherCacheKey_(prefix, filters, extra) {
+  return prefix + _digest(JSON.stringify({ rev: _paymentsRevision_(), f: filters, x: extra }));
+}
+
+function _voucherCacheGet_(key) {
+  try {
+    const hit = CacheService.getScriptCache().get(key);
+    return hit ? JSON.parse(hit) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function _voucherCachePut_(key, result) {
+  try {
+    const json = JSON.stringify(result);
+    if (json.length < VOUCHER_CACHE_MAX_CHARS_) {
+      CacheService.getScriptCache().put(key, json, VOUCHER_CACHE_TTL_);
+    }
+  } catch (e) {
+    // الكاش اختياري
+  }
+}
+
+function _handleGetVouchers(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant']);
+  const page = Math.max(1, Math.floor(Number(body.page) || 1));
+  const pageSize = Math.min(
+    VOUCHER_PAGE_SIZE_MAX_,
+    Math.max(1, Math.floor(Number(body.page_size) || VOUCHER_PAGE_SIZE_DEFAULT_))
+  );
+  const filters = _voucherParseFilters_(body);
+  const cacheKey = _voucherCacheKey_('vouchers_', filters, { p: page, s: pageSize });
+  const cached = _voucherCacheGet_(cacheKey);
+  if (cached) return cached;
+
+  const matched = _voucherRows_()
+    .filter(row => _voucherMatches_(row, filters))
+    .sort((a, b) => b.sort_ms - a.sort_ms || (b.payment_id > a.payment_id ? 1 : b.payment_id < a.payment_id ? -1 : 0));
+  const start = (page - 1) * pageSize;
+  const result = {
+    vouchers: matched.slice(start, start + pageSize).map(row => {
+      const out = Object.assign({}, row);
+      delete out.sort_ms;
+      return out;
+    }),
+    page: page,
+    page_size: pageSize,
+    total: matched.length,
+    has_more: start + pageSize < matched.length,
+    summary: _voucherSummary_(matched),
+  };
+  _voucherCachePut_(cacheKey, result);
+  return result;
+}
+
+function _handleGetVoucherSummary(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant']);
+  const filters = _voucherParseFilters_(body);
+  const cacheKey = _voucherCacheKey_('voucher_summary_', filters, {});
+  const cached = _voucherCacheGet_(cacheKey);
+  if (cached) return cached;
+
+  const matched = _voucherRows_().filter(row => _voucherMatches_(row, filters));
+  const result = {
+    summary: _voucherSummary_(matched),
+    total: matched.length,
+  };
+  _voucherCachePut_(cacheKey, result);
+  return result;
+}
+
 function _handleAddPayment(body, user) {
   _needRole(user, ['admin', 'manager', 'accountant']);
   const amount = Number(body.amount || 0);
@@ -10247,6 +12467,7 @@ function _handleCreatePaymentVoucher(body, user) {
   const changedBoxes = [];
   const paymentIds = [];
   let auditAdded = false;
+  let pendingAudit = null;
   let voucherId = '';
   try {
     const existingLines = _all('Payments')
@@ -10331,13 +12552,12 @@ function _handleCreatePaymentVoucher(body, user) {
       });
       paymentIds.push(payment.payment_id);
     });
-    _add('Audit_Log', {
-      log_id: generateId('AUD', 1, true),
-      user_id: user.user_id,
+    pendingAudit = {
       action: 'CREATE_PAYMENT_VOUCHER',
       entity: 'Payments',
       entity_id: voucherId,
-      details: JSON.stringify({
+      entity_label: payee,
+      new_value: JSON.stringify({
         payee: payee,
         reason: reason,
         total_usd: totalUsd,
@@ -10345,8 +12565,7 @@ function _handleCreatePaymentVoucher(body, user) {
         payment_lines: lines,
         client_request_id: requestId,
       }),
-      created_at: now,
-    });
+    };
     auditAdded = true;
     return {
       success: true,
@@ -10372,11 +12591,13 @@ function _handleCreatePaymentVoucher(body, user) {
       }
     });
     if (auditAdded) {
-      try {
-        _deleteRowsByField_('Audit_Log', 'entity_id', voucherId);
-      } catch (rollbackError) {
-        rollbackErrors.push(String(rollbackError));
-      }
+      pendingAudit = {
+        action: 'ROLLBACK',
+        entity: 'Payments',
+        entity_id: String(voucherId || ''),
+        status: 'failed',
+        notes: 'تم التراجع عن عملية بعد فشل جزئي',
+      };
     }
     if (rollbackErrors.length) {
       Logger.log(
@@ -10392,6 +12613,7 @@ function _handleCreatePaymentVoucher(body, user) {
     throw error;
   } finally {
     lock.releaseLock();
+    _writeAuditAfterUnlock_(pendingAudit, user);
   }
 }
 
@@ -10433,6 +12655,7 @@ function _handleReversePayment(body, user) {
   let boxTouched = false;
   let reversalAdded = false;
   let original = null;
+  let pendingAudit = null;
   try {
     const duplicate = _all('Payments').find(payment =>
       String(payment.client_request_id || '') === requestId
@@ -10511,21 +12734,18 @@ function _handleReversePayment(body, user) {
       amount,
       reverseAction
     );
-    const auditId = generateId('AUD', 1, true);
-    _add('Audit_Log', {
-      log_id: auditId,
-      user_id: user.user_id,
+    pendingAudit = {
       action: 'REVERSE_PAYMENT',
       entity: 'Payments',
-      entity_id: paymentId,
-      details: JSON.stringify({
+      entity_id: String(paymentId),
+      entity_label: reason,
+      new_value: JSON.stringify({
         reversal_payment_id: reversal.payment_id,
         reason: reason,
         before: original,
         after: reversal,
       }),
-      created_at: reversal.created_at,
-    });
+    };
     return {
       success: true,
       payment_id: reversal.payment_id,
@@ -10559,6 +12779,7 @@ function _handleReversePayment(body, user) {
     throw error;
   } finally {
     lock.releaseLock();
+    _writeAuditAfterUnlock_(pendingAudit, user);
   }
 }
 
@@ -10673,6 +12894,14 @@ function _restoreBoxBalance_(boxType, currency, snapshot) {
 }
 
 function _deleteRowsByField_(sheetName, keyField, value) {
+  try {
+    _deleteRowsByFieldRaw_(sheetName, keyField, value);
+  } finally {
+    if (sheetName === 'Payments') _bumpPaymentsRevision_();
+  }
+}
+
+function _deleteRowsByFieldRaw_(sheetName, keyField, value) {
   const sheet = _ss().getSheetByName(sheetName);
   if (!sheet || sheet.getLastRow() < 2) return;
   const data = sheet.getDataRange().getValues();
@@ -12946,6 +15175,7 @@ function _handleCreateCustomerReceipt(body, user) {
   const changedBoxes = [];
   let allocationRowsAdded = false;
   let auditAdded = false;
+  let pendingAudit = null;
   try {
     const existingReceipt = _all('Payments').find(payment =>
       String(payment.receipt_id || '') === requestId ||
@@ -13068,20 +15298,18 @@ function _handleCreateCustomerReceipt(body, user) {
         }
       }
     });
-    _add('Audit_Log', {
-     log_id: generateId('AUD', 1, true),
-      user_id: user.user_id,
+    pendingAudit = {
       action: 'CREATE_CUSTOMER_RECEIPT',
       entity: 'Payments',
       entity_id: receiptId,
-      details: JSON.stringify({
+      entity_label: customer.customer_name || customerId,
+      new_value: JSON.stringify({
         customer_id: customerId,
         total_usd: totalUsd,
         unapplied_credit_usd: unapplied,
         request_id: requestId,
       }),
-      created_at: now,
-    });
+    };
     auditAdded = true;
     return {
       success: true,
@@ -13106,8 +15334,13 @@ function _handleCreateCustomerReceipt(body, user) {
       catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
     }
     if (auditAdded) {
-      try { _deleteRowsByField_('Audit_Log', 'entity_id', receiptId); }
-      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      pendingAudit = {
+        action: 'ROLLBACK',
+        entity: 'Payments',
+        entity_id: String(receiptId || ''),
+        status: 'failed',
+        notes: 'تم التراجع عن عملية بعد فشل جزئي',
+      };
     }
     if (rollbackErrors.length) {
       Logger.log('Customer receipt rollback failed for ' + receiptId + ': ' + rollbackErrors.join('; '));
@@ -13116,6 +15349,7 @@ function _handleCreateCustomerReceipt(body, user) {
     throw error;
   } finally {
     lock.releaseLock();
+    _writeAuditAfterUnlock_(pendingAudit, user);
   }
 }
 
@@ -14737,8 +16971,7 @@ function _handleAllocateCustomerReceipt(body, user) {
           rollbackErrors.push(String(rollbackError));
         }
       }
-      try { _deleteRowsByField_('Audit_Log', 'log_id', auditId); }
-      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      _auditRecordRollback_(auditId);
       if (rollbackErrors.length) {
         Logger.log(
           'Customer receipt allocation rollback failed for ' + receiptId + ': ' +
@@ -14921,10 +17154,7 @@ function _handleCashBoxOpeningBalance(body, user) {
       try { _deleteRowsByField_('Payments', 'payment_id', paymentId); }
       catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
     }
-    if (auditId) {
-      try { _deleteRowsByField_('Audit_Log', 'log_id', auditId); }
-      catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
-    }
+    if (auditId) _auditRecordRollback_(auditId);
     if (boxAdded) {
       try {
         const snapshot = _cashBoxSnapshot_(boxName, currency);

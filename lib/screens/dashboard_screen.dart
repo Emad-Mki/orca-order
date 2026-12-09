@@ -9,6 +9,11 @@ import '../utils/permissions.dart';
 import '../widgets/product_image_widget.dart';
 import '../widgets/app_motion.dart';
 import '../widgets/offers_section.dart';
+import 'cash_boxes_screen.dart';
+import 'customers_screen.dart';
+import 'inventory_screen.dart';
+import 'orders_screen.dart';
+import 'payments_screen.dart';
 import 'product_detail_screen.dart';
 import 'products_screen.dart';
 
@@ -294,6 +299,22 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         ),
       ),
+    );
+  }
+
+  void _openStat(String title) {
+    final Widget? screen = switch (title) {
+      'إجمالي العملاء' => CustomersScreen(session: widget.session),
+      'إجمالي التحصيلات' => const CashBoxesScreen(),
+      'منتجات منخفضة المخزون' => InventoryScreen(session: widget.session),
+      'الطلبات الجديدة' || 'طلباتي' => OrdersScreen(session: widget.session),
+      'إجمالي المدفوعات' => PaymentsScreen(session: widget.session),
+      _ => null,
+    };
+    if (screen == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => screen),
     );
   }
 
@@ -672,30 +693,34 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
       itemBuilder: (context, index) {
         final stat = _stats[index];
+        final title = stat['title']?.toString() ?? '';
         return Card(
           margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  stat['title']?.toString() ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  stat['value']?.toString() ?? '0',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-              ],
+          child: InkWell(
+            onTap: () => _openStat(title),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    stat['value']?.toString() ?? '0',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ],
+              ),
             ),
           ),
         );

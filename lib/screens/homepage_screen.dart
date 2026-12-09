@@ -665,14 +665,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const NewOrdersListScreen())),
         _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
-        _buildMenuOption(Icons.payments, 'الدفعات وسندات الصرف',
+        _buildMenuOption(Icons.payments, 'سندات القبض والدفع',
             () => _navigate(PaymentsScreen(session: widget.session))),
         _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
             () => _navigate(const SalesReturnsScreen())),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',
             () => _navigate(const CashBoxesScreen())),
-        _buildMenuOption(Icons.add_card, 'سند قبض من زبون',
-            () => _navigate(const CustomerReceiptScreen())),
         _buildMenuOption(Icons.assessment, 'التقارير',
             () => _navigate(ReportsScreen(session: widget.session))),
         _buildMenuOption(Icons.manage_accounts, 'إدارة المستخدمين',
@@ -702,12 +700,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
         _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
             () => _navigate(const SalesReturnsScreen())),
-        _buildMenuOption(Icons.payments, 'الدفعات',
+        _buildMenuOption(Icons.payments, 'سندات القبض والدفع',
             () => _navigate(PaymentsScreen(session: widget.session))),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',
             () => _navigate(const CashBoxesScreen())),
-        _buildMenuOption(Icons.add_card, 'سند قبض من زبون',
-            () => _navigate(const CustomerReceiptScreen())),
+        _buildMenuOption(Icons.history, 'سجل العمليات',
+            () => _navigate(AuditLogScreen(session: widget.session))),
       ]);
     } else if (userRole == AppRole.accountant) {
       options.addAll([
@@ -715,7 +713,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(CustomersScreen(session: widget.session))),
         _buildMenuOption(Icons.receipt_long, 'الفواتير',
             () => _navigate(const NewOrdersListScreen())),
-        _buildMenuOption(Icons.payments, 'الدفعات',
+        _buildMenuOption(Icons.payments, 'سندات القبض والدفع',
             () => _navigate(PaymentsScreen(session: widget.session))),
         _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
@@ -723,8 +721,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const SalesReturnsScreen())),
         _buildMenuOption(Icons.account_balance_wallet, 'الصناديق والحركات',
             () => _navigate(const CashBoxesScreen())),
-        _buildMenuOption(Icons.add_card, 'سند قبض من زبون',
-            () => _navigate(const CustomerReceiptScreen())),
         _buildMenuOption(Icons.assessment, 'التقارير المسموحة',
             () => _navigate(ReportsScreen(session: widget.session))),
         _buildMenuOption(Icons.manage_accounts, 'إدارة الحسابات',
@@ -734,6 +730,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             'سجل النسخ الاحتياطي',
             () => _navigate(
                 BackupSettingsScreen(session: widget.session, logsOnly: true))),
+        _buildMenuOption(Icons.history, 'سجل العمليات',
+            () => _navigate(AuditLogScreen(session: widget.session))),
       ]);
     } else if (userRole == AppRole.warehouse) {
       options.addAll([
@@ -747,6 +745,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.local_shipping, 'الشحن',
             () => _navigate(const ShippingScreen())),
+        _buildMenuOption(Icons.history, 'سجل العمليات',
+            () => _navigate(AuditLogScreen(session: widget.session))),
       ]);
     } else if (userRole == AppRole.customer) {
       options.addAll([

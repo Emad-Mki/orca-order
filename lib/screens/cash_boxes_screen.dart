@@ -15,8 +15,11 @@ class CashBoxesScreen extends StatefulWidget {
 
 class _CashBoxesScreenState extends State<CashBoxesScreen> {
   Map<String, dynamic> _balances = {};
+  Map<String, ({double? usd, bool review})> _sypEquivalents = {};
   bool _loading = true;
   String? _error;
+
+  static const _sypBoxes = ['cash_box', 'sham_cash'];
 
   @override
   void initState() {
@@ -34,9 +37,14 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
       final balances = response['balances'];
       if (balances is! Map)
         throw StateError('استجابة أرصدة الصناديق غير صالحة');
+      final equivalents = await Future.wait(_sypBoxes.map(_sypUsdEquivalent));
       if (!mounted) return;
       setState(() {
         _balances = Map<String, dynamic>.from(balances);
+        _sypEquivalents = {
+          for (var i = 0; i < _sypBoxes.length; i++)
+            _sypBoxes[i]: equivalents[i],
+        };
         _loading = false;
       });
     } catch (error) {
@@ -45,6 +53,32 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
           _error = _message(error);
           _loading = false;
         });
+    }
+  }
+
+  /// يجمع المعادل الدولاري للحركات السورية: الاستلام موجب والصرف سالب.
+  Future<({double? usd, bool review})> _sypUsdEquivalent(String box) async {
+    try {
+      final data = await ApiService().sales.getCashBoxStatement(
+            boxName: box,
+            currency: 'SYP',
+          );
+      final movements = (data['movements'] as List? ?? const [])
+          .whereType<Map>()
+          .toList();
+      var total = 0.0;
+      var review = data['needs_manual_review'] == true;
+      for (final row in movements) {
+        if (row['equivalent_usd'] == null) {
+          review = true;
+          continue;
+        }
+        final value = toSafeDouble(row['equivalent_usd']);
+        total += row['action_type'] == 'pay' ? -value : value;
+      }
+      return (usd: total, review: review);
+    } catch (_) {
+      return (usd: null, review: false);
     }
   }
 
@@ -220,6 +254,39 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
 
   String _boxName(String box) => box == 'cash_box' ? 'نقدي' : 'شام كاش';
 
+  Widget _balanceText(String box, String currency, ThemeData theme) {
+    final amount = '${_balances[_key(box, currency)] ?? 0} $currency';
+    final equivalent = _sypEquivalents[box];
+    if (currency != 'SYP' || equivalent == null) return Text(amount);
+    final usd = equivalent.usd;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          amount,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        if (usd != null)
+          Text(
+            '≈ ${usd.toStringAsFixed(2)} USD',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
+          ),
+        if (equivalent.review)
+          Text(
+            'بعض الحركات بلا مقابل دولاري موثق',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final boxes = const [
@@ -266,8 +333,7 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                             color: theme.colorScheme.primary,
                           ),
                           title: Text('${_boxName(box)} · $currency'),
-                          subtitle: Text(
-                              '${_balances[_key(box, currency)] ?? 0} $currency'),
+                          subtitle: _balanceText(box, currency, theme),
                           trailing: Wrap(
                             spacing: 4,
                             children: [

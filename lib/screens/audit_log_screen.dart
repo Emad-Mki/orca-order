@@ -1,138 +1,644 @@
-import 'package:flutter/material.dart';
-import '../services/api_service.dart';
-import '../utils/app_toast.dart';
+import 'dart:async';
 
-/// شاشة سجل التدقيق (Audit Log)
-class AuditLogScreen extends StatefulWidget {
-  final Map<String, dynamic> session;
-  const AuditLogScreen({super.key, required this.session});
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/audit_log_entry.dart';
+import '../providers/audit_log_provider.dart';
+import '../services/api_service.dart';
+import '../services/audit_export_service.dart';
+import 'audit_filters_screen.dart';
+import 'audit_log_detail_screen.dart';
+
+typedef AuditVisual = ({IconData icon, Color color});
+
+/// شاشة سجل العمليات، وتُستخدم أيضاً لعرض سجل تغييرات كيان واحد عند تمرير entity و entityId
+class AuditLogScreen extends StatelessWidget {
+  final Map<String, dynamic>? session;
+  final String? entity;
+  final String? entityId;
+  final String? title;
+
+  const AuditLogScreen({
+    super.key,
+    this.session,
+    this.entity,
+    this.entityId,
+    this.title,
+  });
 
   @override
-  State<AuditLogScreen> createState() => _AuditLogScreenState();
+  Widget build(BuildContext context) {
+    final entityMode = entity != null && entityId != null;
+    return ChangeNotifierProvider<AuditLogProvider>(
+      create: (_) => AuditLogProvider(
+        entity: entity,
+        entityId: entityId,
+        persistFilters: !entityMode,
+      )..init(),
+      child: _AuditLogView(
+        session: session,
+        title: title ?? 'سجل العمليات',
+        entityMode: entityMode,
+      ),
+    );
+  }
 }
 
-class _AuditLogScreenState extends State<AuditLogScreen> {
-  List<dynamic> _logs = [];
-  bool _isLoading = true;
-  String _filterUser = 'all';
+class _AuditLogView extends StatefulWidget {
+  final Map<String, dynamic>? session;
+  final String title;
+  final bool entityMode;
+
+  const _AuditLogView({
+    required this.session,
+    required this.title,
+    required this.entityMode,
+  });
+
+  @override
+  State<_AuditLogView> createState() => _AuditLogViewState();
+}
+
+class _AuditLogViewState extends State<_AuditLogView> {
+  final ScrollController _scroll = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    _fetchLogs();
+    _scroll.addListener(_onScroll);
   }
 
-  Future<void> _fetchLogs() async {
-    setState(() => _isLoading = true);
-    try {
-      final data = await ApiService().admin.getAuditLogs();
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _scroll
+      ..removeListener(_onScroll)
+      ..dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
 
-      if (mounted) {
-        setState(() {
-          _logs = data['logs'] ?? [];
-          _isLoading = false;
-        });
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.extentAfter < 300) {
+      context.read<AuditLogProvider>().loadMore();
+    }
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      context.read<AuditLogProvider>().setSearch(value);
+    });
+  }
+
+  Future<void> _openFilters() async {
+    final provider = context.read<AuditLogProvider>();
+    final result = await Navigator.push<AuditFilters>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AuditFiltersScreen(initial: provider.filters),
+      ),
+    );
+    if (result != null && mounted) {
+      await provider.applyFilters(result);
+    }
+  }
+
+  void _openDetail(AuditLogEntry entry) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AuditLogDetailScreen(entry: entry, session: widget.session),
+      ),
+    );
+  }
+
+  Future<void> _exportCsv(AuditLogProvider provider) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box != null ? box.localToGlobal(Offset.zero) & box.size : null;
+    try {
+      final result = await provider.exportFiltered();
+      if (result.logs.isEmpty) {
+        messenger.showSnackBar(const SnackBar(content: Text('لا توجد سجلات للتصدير')));
+        return;
+      }
+      await shareAuditCsv(buildAuditCsv(result.logs), origin: origin);
+      if (result.truncated) {
+        messenger.showSnackBar(SnackBar(
+          content: Text('تم تصدير أول ${result.logs.length} سجل فقط (الحد الأقصى)'),
+        ));
       }
     } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        AppToast.show(context, 'خطأ: $e', isError: true);
-      }
+      messenger.showSnackBar(SnackBar(content: Text('تعذر التصدير: $e')));
+    }
+  }
+
+  Future<void> _verifyIntegrity() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final res = await ApiService().admin.verifyAuditIntegrity();
+      if (!mounted) return;
+      final ok = res['ok'] == true;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(ok ? 'سلامة السجل سليمة' : 'تم اكتشاف تلاعب في السجل'),
+          content: Text(
+            'تم فحص ${res['checked'] ?? 0} سجل في الورقة الحالية '
+            'و${res['archive_checked'] ?? 0} سجل في الأرشيف.\n'
+            'السجلات المتلفة: ${res['broken_count'] ?? 0} (الأرشيف: ${res['archive_broken_rows'] ?? 0})',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('تعذر فحص السلامة: $e')));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final provider = context.watch<AuditLogProvider>();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('سجل التدقيق'),
+        title: Text(widget.title),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.filter_list),
-            onPressed: () => _showFilterDialog(),
-          ),
+          if (!widget.entityMode && widget.session?['role'] == 'admin')
+            IconButton(
+              tooltip: 'فحص سلامة السجل',
+              onPressed: _verifyIntegrity,
+              icon: const Icon(Icons.verified_user_outlined),
+            ),
+          if (!widget.entityMode)
+            IconButton(
+              tooltip: 'تصدير CSV',
+              onPressed: () => _exportCsv(provider),
+              icon: const Icon(Icons.ios_share),
+            ),
+          if (!widget.entityMode)
+            IconButton(
+              tooltip: 'الفلاتر',
+              onPressed: _openFilters,
+              icon: Badge(
+                isLabelVisible: _hasActiveFilters(provider.filters),
+                child: const Icon(Icons.filter_list),
+              ),
+            ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView.builder(
-              itemCount: _logs.length,
-              itemBuilder: (context, index) {
-                final log = _logs[index];
-                return ListTile(
-                  leading: Icon(
-                    _getIconForAction(log['action']),
-                    color: _getColorForAction(log['action']),
-                  ),
-                  title: Text(log['description'] ?? ''),
-                  subtitle: Text(
-                    "${log['user']} - ${_formatDate(log['timestamp'])}",
-                  ),
-                  isThreeLine: true,
-                );
-              },
-            ),
+      body: RefreshIndicator(
+        onRefresh: () => provider.refresh(),
+        child: ListView(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+          children: _buildChildren(provider),
+        ),
+      ),
     );
   }
 
-  IconData _getIconForAction(String? action) {
-    switch (action) {
-      case 'create':
-        return Icons.add_circle;
-      case 'update':
-        return Icons.edit;
-      case 'delete':
-        return Icons.delete;
-      default:
-        return Icons.info;
+  List<Widget> _buildChildren(AuditLogProvider provider) {
+    final children = <Widget>[];
+    if (!widget.entityMode) {
+      children
+        ..add(_SummaryCard(summary: provider.summary))
+        ..add(const SizedBox(height: 10))
+        ..add(_SearchField(controller: _searchController, onChanged: _onSearchChanged))
+        ..add(const SizedBox(height: 8))
+        ..add(_QuickFilters(provider: provider))
+        ..add(const SizedBox(height: 8));
     }
-  }
-
-  Color _getColorForAction(String? action) {
-    switch (action) {
-      case 'create':
-        return Colors.green;
-      case 'update':
-        return Colors.orange;
-      case 'delete':
-        return Colors.red;
-      default:
-        return Colors.blue;
+    if (provider.isOffline) {
+      children.add(const _OfflineBanner());
     }
-  }
-
-  String _formatDate(String? timestamp) {
-    if (timestamp == null) return '';
-    try {
-      final dt = DateTime.parse(timestamp);
-      return '${dt.day}/${dt.month}/${dt.year} ${dt.hour}:${dt.minute}';
-    } catch (e) {
-      return timestamp;
+    if (provider.isLoading && provider.logs.isEmpty) {
+      children.addAll(List.generate(6, (_) => const _SkeletonTile()));
+    } else if (provider.error != null && provider.logs.isEmpty) {
+      children.add(_ErrorState(
+        message: provider.error!,
+        onRetry: () => provider.refresh(),
+      ));
+    } else if (provider.logs.isEmpty) {
+      children.add(const _EmptyState());
+    } else {
+      for (final entry in provider.logs) {
+        children.add(_AuditTile(entry: entry, onTap: () => _openDetail(entry)));
+      }
     }
+    if (provider.isLoadingMore) {
+      children.add(const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: CircularProgressIndicator()),
+      ));
+    }
+    return children;
   }
+}
 
-  void _showFilterDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('تصفية السجل'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+bool _hasActiveFilters(AuditFilters filters) {
+  return filters.datePreset != AuditDatePreset.last7Days ||
+      filters.userId != null ||
+      filters.role != null ||
+      filters.module != null ||
+      filters.actionType != null ||
+      filters.status != null ||
+      filters.sensitiveOnly;
+}
+
+/// أيقونة ولون حسب نوع العملية
+AuditVisual auditVisualFor(AuditLogEntry entry) {
+  if (entry.isFailed) {
+    return (icon: Icons.error_outline, color: Colors.red);
+  }
+  final action = entry.action.toUpperCase();
+  if (action.contains('DELETE') || action.contains('REMOVE')) {
+    return (icon: Icons.delete_outline, color: Colors.red);
+  }
+  if (action.contains('LOGOUT')) {
+    return (icon: Icons.logout, color: Colors.blueGrey);
+  }
+  if (action.contains('LOGIN')) {
+    return (icon: Icons.login, color: Colors.teal);
+  }
+  if (action.contains('PASSWORD') ||
+      action.contains('PERMISSION') ||
+      action.contains('ROLE')) {
+    return (icon: Icons.admin_panel_settings_outlined, color: Colors.purple);
+  }
+  if (action.contains('PAYMENT')) {
+    return (icon: Icons.payments_outlined, color: Colors.green);
+  }
+  if (action.contains('PRICE') ||
+      action.contains('PRICING') ||
+      action.contains('DISCOUNT')) {
+    return (icon: Icons.sell_outlined, color: Colors.orange);
+  }
+  if (action.contains('INVOICE')) {
+    return (icon: Icons.receipt_long_outlined, color: Colors.indigo);
+  }
+  if (action.contains('STATUS')) {
+    return (icon: Icons.sync_alt, color: Colors.blue);
+  }
+  if (action.contains('CREATE') || action.contains('ADD') || action.contains('NEW')) {
+    return (icon: Icons.add_circle_outline, color: Colors.green);
+  }
+  if (action.contains('BACKUP') || action.contains('RESTORE')) {
+    return (icon: Icons.backup_outlined, color: Colors.brown);
+  }
+  if (action.contains('UPDATE') || action.contains('EDIT')) {
+    return (icon: Icons.edit_outlined, color: Colors.amber.shade800);
+  }
+  return (icon: Icons.history, color: Colors.grey);
+}
+
+String auditRoleLabel(String role) {
+  switch (role.toLowerCase()) {
+    case 'admin':
+      return 'المدير العام';
+    case 'manager':
+      return 'المدير';
+    case 'accountant':
+      return 'المحاسب';
+    case 'warehouse':
+      return 'مدير المستودع';
+    case 'customer':
+      return 'الزبون';
+    default:
+      return role;
+  }
+}
+
+String auditModuleLabel(String module) {
+  switch (module.toLowerCase()) {
+    case 'orders':
+      return 'الطلبات';
+    case 'pricing':
+      return 'الأسعار';
+    case 'invoices':
+      return 'الفواتير';
+    case 'payments':
+      return 'الدفعات';
+    case 'inventory':
+      return 'المخزون';
+    case 'shipping':
+      return 'الشحن';
+    case 'accounts':
+      return 'الحسابات';
+    case 'auth':
+      return 'الدخول';
+    case 'system':
+      return 'النظام';
+    default:
+      return module;
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  final AuditLogSummary summary;
+
+  const _SummaryCard({required this.summary});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final topUser = summary.topUsers.isEmpty ? '—' : summary.topUsers.first.user;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        child: Row(
           children: [
-            DropdownButton<String>(
-              value: _filterUser,
-              items: ['all', 'user1', 'user2']
-                  .map((u) => DropdownMenuItem(value: u, child: Text(u)))
-                  .toList(),
-              onChanged: (v) => setState(() => _filterUser = v!),
-            ),
+            _StatTile(label: 'عمليات اليوم', value: '${summary.todayCount}', color: scheme.primary),
+            _StatTile(label: 'فاشلة اليوم', value: '${summary.todayFailed}', color: scheme.error),
+            _StatTile(label: 'الأكثر نشاطاً', value: topUser, color: scheme.onSurface),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إغلاق'),
+      ),
+    );
+  }
+}
+
+class _StatTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _StatTile({required this.label, required this.value, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color),
           ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchField extends StatelessWidget {
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  const _SearchField({required this.controller, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      decoration: const InputDecoration(
+        prefixIcon: Icon(Icons.search),
+        hintText: 'ابحث برقم الطلب، اسم العميل، رمز المادة، اسم المستخدم',
+        border: OutlineInputBorder(),
+        isDense: true,
+      ),
+    );
+  }
+}
+
+class _QuickFilters extends StatelessWidget {
+  final AuditLogProvider provider;
+
+  const _QuickFilters({required this.provider});
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = provider.filters;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        FilterChip(
+          label: const Text('حساسة فقط'),
+          selected: filters.sensitiveOnly,
+          onSelected: (_) => provider.toggleSensitiveOnly(),
+        ),
+        Chip(
+          avatar: const Icon(Icons.date_range, size: 18),
+          label: Text(filters.datePreset.label),
+        ),
+        if (_hasActiveFilters(filters))
+          ActionChip(
+            avatar: const Icon(Icons.restart_alt, size: 18),
+            label: const Text('إعادة الضبط'),
+            onPressed: () => provider.resetFilters(),
+          ),
+      ],
+    );
+  }
+}
+
+class _AuditTile extends StatefulWidget {
+  final AuditLogEntry entry;
+  final VoidCallback onTap;
+
+  const _AuditTile({required this.entry, required this.onTap});
+
+  @override
+  State<_AuditTile> createState() => _AuditTileState();
+}
+
+class _AuditTileState extends State<_AuditTile> {
+  bool _showFullDate = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final scheme = Theme.of(context).colorScheme;
+    final visual = auditVisualFor(entry);
+    final title = entry.description.isNotEmpty ? entry.description : entry.action;
+    final who = [
+      if (entry.module.isNotEmpty) auditModuleLabel(entry.module),
+      if (entry.role.isNotEmpty) auditRoleLabel(entry.role),
+      if (entry.userName.isNotEmpty) entry.userName,
+    ].join(' · ');
+    final relative = auditRelativeTime(entry.timestamp, entry.timestampDisplay);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                backgroundColor: visual.color.withValues(alpha: 0.15),
+                child: Icon(visual.icon, color: visual.color, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w600, height: 1.4),
+                    ),
+                    const SizedBox(height: 4),
+                    if (who.isNotEmpty)
+                      Text(
+                        who,
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (entry.isSensitive)
+                          _TagChip(text: 'حساسة', color: Colors.orange),
+                        if (entry.isFailed)
+                          _TagChip(text: 'فشل', color: scheme.error),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _showFullDate = !_showFullDate),
+                          child: Text(
+                            _showFullDate ? entry.timestampDisplay : relative,
+                            style: TextStyle(fontSize: 12, color: scheme.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TagChip extends StatelessWidget {
+  final String text;
+  final Color color;
+
+  const _TagChip({required this.text, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+      ),
+    );
+  }
+}
+
+class _SkeletonTile extends StatelessWidget {
+  const _SkeletonTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08);
+    return Container(
+      height: 72,
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(12),
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
+      child: Column(
+        children: [
+          Icon(Icons.inbox_outlined, size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(height: 12),
+          const Text('لا توجد عمليات مطابقة للفلاتر الحالية'),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorState extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const _ErrorState({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
+      child: Column(
+        children: [
+          Icon(Icons.error_outline, size: 56, color: Theme.of(context).colorScheme.error),
+          const SizedBox(height: 12),
+          Text(message, textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh),
+            label: const Text('إعادة المحاولة'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.cloud_off, color: Colors.orange, size: 20),
+          SizedBox(width: 8),
+          Expanded(child: Text('أنت غير متصل، تعرض آخر بيانات محفوظة')),
         ],
       ),
     );

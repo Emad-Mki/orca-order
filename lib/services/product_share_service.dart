@@ -146,7 +146,7 @@ class ProductShareService {
       final canvas = ui.Canvas(recorder);
       canvas.drawImage(image, ui.Offset.zero, ui.Paint());
       final shorterSide = math.min(image.width, image.height).toDouble();
-      final size = shorterSide * 0.4;
+      final size = shorterSide * 1.0;
       final rect = ui.Rect.fromCenter(
         center: ui.Offset(image.width / 2, image.height / 2),
         width: size,
