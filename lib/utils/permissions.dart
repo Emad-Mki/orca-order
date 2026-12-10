@@ -33,6 +33,8 @@ enum AppPermission {
   viewProductPrices,
   viewProductQuantities,
   manageProducts, // إضافة/تعديل/استيراد
+  addProduct, // إضافة مادة جديدة (المدير والمحاسب)
+  editProduct, // تعديل بيانات مادة موجودة (المدير والمحاسب)
   viewSellingPriceOnly,
 
   // كشف الحساب
@@ -99,6 +101,8 @@ class PermissionHelper {
       AppPermission.viewProducts,
       AppPermission.viewProductPrices,
       AppPermission.viewProductQuantities,
+      AppPermission.addProduct,
+      AppPermission.editProduct,
       AppPermission.viewAllStatements,
       AppPermission.manageFinancialData,
       AppPermission.viewReports,
@@ -141,6 +145,14 @@ class PermissionHelper {
     },
     AppRole.user: {},
   };
+
+  /// هل يحق للدور إضافة مادة جديدة (واجهة + منطق). المصدر الوحيد للقرار.
+  static bool canAddProduct(AppRole role) =>
+      hasPermission(role, AppPermission.addProduct);
+
+  /// هل يحق للدور تعديل بيانات مادة موجودة (واجهة + منطق).
+  static bool canEditProduct(AppRole role) =>
+      hasPermission(role, AppPermission.editProduct);
 
   static bool hasPermission(AppRole role, AppPermission permission) =>
       _rolePermissions[role]?.contains(permission) ?? false;

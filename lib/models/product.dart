@@ -35,6 +35,7 @@ class Product {
   final String? imageName;
   final String? imageModifiedTime;
   final String? notes;
+  final String? barcode;
   final String currency;
   final int stock;
   final String? description;
@@ -89,6 +90,7 @@ class Product {
     this.imageName,
     this.imageModifiedTime,
     this.notes,
+    this.barcode,
     this.currency = 'USD',
     this.stock = 0,
     this.description,
@@ -211,6 +213,7 @@ class Product {
       imageName: json['image_name'],
       imageModifiedTime: json['image_modified_time'],
       notes: json['notes'],
+      barcode: json['barcode']?.toString(),
       currency: json['currency'] ?? 'USD',
       stock: stockValue is num
           ? stockValue.toInt()

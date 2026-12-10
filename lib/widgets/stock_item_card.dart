@@ -23,6 +23,7 @@ class StockItemCard extends StatelessWidget {
   final VoidCallback? onLowRequest;
   final VoidCallback? onAdjust;
   final VoidCallback? onStatus;
+  final VoidCallback? onEdit;
 
   const StockItemCard({
     super.key,
@@ -38,6 +39,7 @@ class StockItemCard extends StatelessWidget {
     this.onLowRequest,
     this.onAdjust,
     this.onStatus,
+    this.onEdit,
   });
 
   static const double _radius = 14;
@@ -288,6 +290,15 @@ class StockItemCard extends StatelessWidget {
           tooltip: 'تحديث العزل والتلف والوارد',
           color: Colors.deepOrange,
           onPressed: onStatus!,
+        ),
+      if (onEdit != null)
+        _actionButton(
+          context,
+          icon: Icons.edit_outlined,
+          label: 'تعديل',
+          tooltip: 'تعديل معلومات المادة',
+          color: theme.colorScheme.primary,
+          onPressed: onEdit!,
         ),
     ];
 

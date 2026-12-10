@@ -5,6 +5,7 @@ import '../models/product.dart';
 import '../widgets/product_skeleton_widget.dart';
 import '../widgets/stock_item_card.dart';
 import 'stock_history_screen.dart';
+import 'add_product_screen.dart';
 import 'homepage_screen.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
@@ -306,6 +307,36 @@ class _InventoryScreenState extends State<InventoryScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openAddProduct(AppRole role) async {
+    final added = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => AddProductScreen(
+          role: role,
+          existingProducts: _products,
+        ),
+      ),
+    );
+    if (added == true && mounted) {
+      await _fetchInventory();
+    }
+  }
+
+  Future<void> _openEditProduct(AppRole role, Product product) async {
+    if (!PermissionHelper.canEditProduct(role)) return;
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => AddProductScreen(
+          role: role,
+          existingProducts: _products,
+          product: product,
+        ),
+      ),
+    );
+    if (updated == true && mounted) {
+      await _fetchInventory();
+    }
   }
 
   Future<void> _fetchInventory() {
@@ -830,6 +861,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
       appBar: AppBar(
         title: const Text('المخزون'),
         actions: [
+          if (PermissionHelper.canAddProduct(role))
+            IconButton(
+              tooltip: 'إضافة مادة',
+              onPressed: () => _openAddProduct(role),
+              icon: const Icon(Icons.add_box_outlined),
+            ),
           if (canManageStockStatus && role == AppRole.admin)
             IconButton(
               tooltip: 'طلبات التعديل',
@@ -1024,6 +1061,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                         role == AppRole.accountant,
                                     onLongPress: role == AppRole.admin
                                         ? () => _showMinimumDialog(p)
+                                        : null,
+                                    onEdit: PermissionHelper.canEditProduct(role)
+                                        ? () => _openEditProduct(role, p)
                                         : null,
                                     onTap: () {
                                       if (canManageStockStatus) {

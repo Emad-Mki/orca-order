@@ -86,6 +86,14 @@ void main() {
         ),
       );
 
+  Future<void> confirmPreview(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تأكيد الطلب'));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 150)));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('initial product addition merges matching line and persists',
       (tester) async {
     tester.view.physicalSize = const Size(390, 950);
@@ -259,6 +267,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmPreview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -271,7 +280,8 @@ void main() {
     expect(find.textContaining('نتيجة الإرسال غير مؤكدة'), findsOneWidget);
 
     await tester.tap(find.text('تأكيد وإرسال'));
-    await tester.runAsync(
+        await confirmPreview(tester);
+        await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
     expect(orderProvider.requests, hasLength(2));
@@ -309,6 +319,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmPreview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -359,6 +370,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmPreview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();

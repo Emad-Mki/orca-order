@@ -247,6 +247,11 @@ class ProductApiService {
     return _apiService.post({'action': 'product_create', ...product});
   }
 
+  Future<Map<String, dynamic>> updateProduct(
+      Map<String, dynamic> product) async {
+    return _apiService.post({'action': 'product_update', ...product});
+  }
+
   Future<Map<String, dynamic>> updateProductPrice({
     required String code,
     required double price,

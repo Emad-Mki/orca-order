@@ -14,7 +14,11 @@ import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/smart_product_search.dart';
 import '../utils/number_utils.dart';
+import '../utils/order_preview_policy.dart';
+import '../utils/product_sorting.dart';
+import 'order_preview_screen.dart';
 import 'product_detail_screen.dart';
+import '../widgets/product_sort_bar.dart';
 import '../widgets/widgets.dart';
 
 /// شاشة إنشاء طلب جديد
@@ -44,6 +48,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
   final List<OrderItem> _cart = [];
   List<Product> _allProducts = [];
   List<Product> _filteredProducts = [];
+  OrderProductSort _productSort = OrderProductSort.defaultOrder;
+  SortDirection _productSortDirection = SortDirection.ascending;
   SmartProductSearchIndex _productSearchIndex =
       SmartProductSearchIndex(const []);
   Timer? _searchDebounce;
@@ -70,6 +76,24 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     return role == AppRole.admin ||
         role == AppRole.manager ||
         role == AppRole.accountant;
+  }
+
+  AppRole get _currentRole =>
+      PermissionHelper.fromString(widget.session['role']?.toString() ?? '');
+
+  bool get _canSortByPrice => PermissionHelper.hasAnyPermission(
+        _currentRole,
+        const {
+          AppPermission.viewProductPrices,
+          AppPermission.viewSellingPriceOnly,
+        },
+      );
+
+  String? get _selectedCustomerPhone {
+    for (final customer in _customers) {
+      if (customer.id == _customerId) return customer.phone;
+    }
+    return null;
   }
 
   @override
@@ -1444,36 +1468,47 @@ class _NewOrderScreenState extends State<NewOrderScreen>
   Future<void> _submitOrder({
     bool fromReviewDialog = false,
     bool preorderAccepted = false,
+    bool previewConfirmed = false,
   }) async {
     if (_cart.isEmpty || _isSubmitting) return;
-    if ((_customerId ?? '').isEmpty) {
+
+    // التحقق المسبق من صحة البيانات (نفس قواعد شاشة الملخص)
+    final validationErrors = validateOrderForSubmission(
+      customerId: _customerId,
+      isStaffOrder: _isStaffOrder,
+      items: _cart,
+    );
+    if (validationErrors.isNotEmpty) {
       AppToast.show(
-          context,
-          _isStaffOrder
-              ? 'اختر الزبون صاحب الطلب أولاً'
-              : 'تعذر تحديد حساب الزبون',
-          isError: !_isStaffOrder);
+        context,
+        validationErrors.values.first,
+        isError: validationErrors.containsKey('customer') && !_isStaffOrder,
+      );
       return;
     }
 
-    // التحقق المسبق من صحة البيانات
-    for (final item in _cart) {
-      final quantity = item.quantity;
-      if (quantity == null || !quantity.isFinite || quantity <= 0) {
-        AppToast.show(context,
-            'الكمية للصنف ${item.name} يجب أن تكون أكبر من صفر');
-        return;
-      }
-      if (!item.hasConfiguredUnitPrice && item.offer == null) {
-        AppToast.show(context,
-            'سعر الوحدة ${item.selectedUnit ?? item.unit} غير مضبوط للصنف ${item.name}');
-        return;
-      }
-      if (!item.hasConfiguredUnitConversion) {
-        AppToast.show(context,
-            'معامل تحويل الوحدة غير مضبوط للصنف ${item.name}');
-        return;
-      }
+    if (!previewConfirmed) {
+      final confirmed = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => OrderPreviewScreen(
+            role: _currentRole,
+            items: List.of(_cart),
+            currency: _cart.first.currency,
+            customerId: _customerId,
+            isStaffOrder: _isStaffOrder,
+            customerName: _customerName ?? '',
+            customerPhone: _selectedCustomerPhone,
+            orderNote: _orderNoteCtrl.text,
+          ),
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      await _submitOrder(
+        fromReviewDialog: fromReviewDialog,
+        preorderAccepted: preorderAccepted,
+        previewConfirmed: true,
+      );
+      return;
     }
 
     if (_isStaffOrder) {
@@ -1514,6 +1549,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           await _submitOrder(
             fromReviewDialog: fromReviewDialog,
             preorderAccepted: true,
+            previewConfirmed: true,
           );
         }
         return;
@@ -1643,6 +1679,11 @@ class _NewOrderScreenState extends State<NewOrderScreen>
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DraftsProvider>();
+    final visibleProducts = sortOrderProducts(
+      _filteredProducts,
+      _productSort,
+      _productSortDirection,
+    );
     final customerQuery = _customerSearchCtrl.text.trim().toLowerCase();
     final matchingCustomers = customerQuery.isEmpty
         ? <Customer>[]
@@ -1723,11 +1764,23 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                         onChanged: (_) => _filterProducts(),
                       ),
 
+                      // شريط الفرز المضغوط
+                      if (!_loading)
+                        ProductSortBar(
+                          sort: _productSort,
+                          direction: _productSortDirection,
+                          canSortByPrice: _canSortByPrice,
+                          onChanged: (sort, direction) => setState(() {
+                            _productSort = sort;
+                            _productSortDirection = direction;
+                          }),
+                        ),
+
                       // قائمة المنتجات
                       Expanded(
                         child: _loading
                             ? const Center(child: CircularProgressIndicator())
-                            : _filteredProducts.isEmpty
+                            : visibleProducts.isEmpty
                                 ? const Center(child: Text('لا توجد منتجات'))
                                 : GridView.builder(
                                     padding: const EdgeInsets.all(8),
@@ -1739,9 +1792,9 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                                       crossAxisSpacing: 8,
                                       mainAxisSpacing: 8,
                                     ),
-                                    itemCount: _filteredProducts.length,
+                                    itemCount: visibleProducts.length,
                                     itemBuilder: (context, index) {
-                                      final p = _filteredProducts[index];
+                                      final p = visibleProducts[index];
                                       final role = PermissionHelper.fromString(
                                         widget.session['role']?.toString() ??
                                             '',

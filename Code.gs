@@ -10,7 +10,7 @@
 const H = {
   Users: ['user_id','username','password_hash','salt','full_name','phone','role','customer_id','status','must_change_password','created_at','last_login','city','address','email','customer_type','internal_notes','sales_stock_id','cash_box_id','updated_at','updated_by','can_view_wholesale_price','wholesale_price_permission_updated_by','wholesale_price_permission_updated_at'],
   Customers: ['customer_id','full_name','company_name','phone','address','province','notes','opening_usd','opening_syp','status','created_at','is_system_record','creation_request_id','credit_limit_usd','payment_term_days'],
-  Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit',  'isolated_quantity','damaged_quantity','expected_inbound_quantity','version'],
+  Products: ['code','name','image_name','group','origin','unit_1','quantity','minimum_stock','unit_2','factor_2','quantity_2','unit_3','factor_3','quantity_3','display_price','price_2','price_3','currency','notes','updated_at','updated_by','image_file_id','sub_group','oem','availability_status','wholesale_price','quantity_price','quantity_threshold','quantity_unit',  'isolated_quantity','damaged_quantity',  'expected_inbound_quantity','version','barcode','created_at','created_by'],
   Offers: ['offer_id','product_code','title','unit','old_price','offer_price','currency','min_quantity','starts_at','ends_at','note','enabled','sort_order','revision','created_at','created_by','updated_at','updated_by','archived_at','archived_by','bundle_items'],
   Orders: ['order_id', 'order_number', 'customer_id', 'customer_name', 'status', 'currency', 'note', 'accounting_invoice_no', 'accounting_invoice_no_updated_by', 'accounting_invoice_no_updated_at', 'discount_type', 'discount_input', 'discount', 'discount_reason', 'discount_status', 'discount_approved_by', 'discount_approved_at', 'is_read', 'is_new', 'cancellation_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at', 'created_by', 'subtotal', 'total', 'priced_by', 'priced_at', 'accountant_notes', 'posting_id', 'posted_at', 'matching_status', 'revision_no', 'client_request_id','financial_posting_status','financial_posting_id','financial_posted_at','due_date','payment_term_days','credit_override_reason','credit_override_by','credit_override_at','reservation_status','reserved_at','reservation_expires_at','reservation_released_at','reservation_released_by','reservation_release_reason','preorder_accepted'],
   Order_Items: ['item_id', 'order_id', 'order_number', 'code', 'name_snapshot', 'unit', 'unit_factor', 'base_price_snapshot', 'unit_price_snapshot', 'unit_1', 'unit_2', 'factor_2', 'unit_3', 'factor_3', 'quantity_requested', 'quantity_approved', 'quantity_prepared', 'display_price_snapshot', 'final_price', 'currency', 'status', 'customer_note', 'accountant_note', 'warehouse_note', 'warehouse_package_numbers', 'warehouse_package_type', 'warehouse_custom_package_type', 'total_price', 'offer_id', 'offer_revision', 'offer_old_price', 'offer_min_quantity', 'offer_starts_at', 'offer_ends_at'],
@@ -2500,6 +2500,9 @@ function doPost(e) {
         break;
       case 'product_create':
         result = _handleCreateProduct(body, user);
+        break;
+      case 'product_update':
+        result = _handleUpdateProduct_(body, user);
         break;
       case 'stock_page':
       case 'getStockPage':
@@ -6936,11 +6939,55 @@ function _handleRejectStockBatch_(body, user) {
   return { success: true, status: 'rejected', batch_id: batchId };
 }
 
-function _handleCreateProduct(body, user) {
-  _needRole(user, ['admin', 'accountant']);
+/** اسم ملف صورة المادة الآمن: أحرف إنكليزية وأرقام ومسافات و- و_ و. فقط. */
+function _productImageBaseName_(code) {
+  return String(code || '').trim()
+    .replace(/[^A-Za-z0-9 _.\-]+/g, '_')
+    .replace(/^[. ]+|[. ]+$/g, '')
+    .slice(0, 100);
+}
+
+function _productImagesFolderId_() {
+  return String(PropertiesService.getScriptProperties().getProperty('PRODUCT_IMAGES_FOLDER_ID') || '1H9KGBPTnZYE8bQHOWUih39zUwB0Hk9ds').trim();
+}
+
+/** يحفظ صورة PNG (بترميز base64) باسم رمز المادة بعد التحقق من التوقيع والحجم. ويسمح باستبدال ملف المادة نفسها فقط. */
+function _savePngProductImage_(baseName, base64, ownFileId) {
+  const bytes = Utilities.base64Decode(base64);
+  const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length > 5 * 1024 * 1024 ||
+      PNG_SIGNATURE.some((value, index) => (bytes[index] & 0xff) !== value)) {
+    throw _apiError('PRODUCT_IMAGE_INVALID', 'صورة المادة غير صالحة أو أكبر من 5 ميغابايت', false);
+  }
+  const fileName = baseName + '.png';
+  try {
+    const folder = DriveApp.getFolderById(_productImagesFolderId_());
+    const sameName = folder.getFilesByName(fileName);
+    while (sameName.hasNext()) {
+      const existing = sameName.next();
+      if (!ownFileId || existing.getId() !== String(ownFileId)) {
+        throw _apiError('PRODUCT_IMAGE_NAME_EXISTS', 'توجد صورة بنفس اسم المادة مسبقاً', false);
+      }
+    }
+    const file = folder.createFile(Utilities.newBlob(bytes, 'image/png', fileName));
+    return { file_name: fileName, file_id: file.getId() };
+  } catch (error) {
+    if (error.code) throw error;
+    throw _apiError('PRODUCT_IMAGE_ERROR', 'تعذر حفظ صورة المادة في Drive', true);
+  }
+}
+
+/** يتحقق من بيانات المادة ويُرجع القيم المُنقّاة المشتركة بين الإضافة والتعديل. */
+function _parseProductInput_(body) {
   const code = String(body.code || '').trim();
   const name = String(body.name || '').trim();
-  const price = Number(body.display_price ?? body.price ?? 0);
+  const rawPrice = body.display_price ?? body.price;
+  const priceProvided = rawPrice != null && String(rawPrice).trim() !== '';
+  const price = Number(rawPrice ?? 0);
+  const subGroup = String(body.sub_group || '').trim();
+  const barcode = String(body.barcode || '').trim();
+  const imageBase64 = String(body.image_base64 || '').trim();
+  const imageBaseName = imageBase64 ? _productImageBaseName_(code) : '';
   const quantity = Number(body.quantity || 0);
   const unit1 = String(body.unit_1 || body.unit || '').trim();
   const unit2 = String(body.unit_2 || '').trim();
@@ -6960,8 +7007,9 @@ function _handleCreateProduct(body, user) {
     ? ''
     : Number(body.quantity_threshold);
   const quantityUnit = String(body.quantity_unit || unit1).trim();
-  if (!code || !name || !Number.isFinite(price) || price < 0 ||
-      !Number.isFinite(quantity) || quantity < 0 || !unit1 ||
+  const group = String(body.group || body.category || '').trim();
+  if (!code || !name || !group || !unit1 || !priceProvided || !Number.isFinite(price) || price < 0 ||
+      !subGroup || (imageBase64 && !imageBaseName) ||
       (unit2 && (!Number.isFinite(factor2) || factor2 <= 0)) ||
       (unit3 && (!Number.isFinite(factor3) || factor3 <= 0)) ||
       (wholesalePrice !== '' &&
@@ -6975,30 +7023,57 @@ function _handleCreateProduct(body, user) {
          ![unit1, unit2, unit3].filter(Boolean).includes(quantityUnit)))) {
     throw _apiError('INVALID_PRODUCT', 'بيانات المنتج غير صالحة', false);
   }
+  return {
+    code, name, price, subGroup, barcode, imageBase64, imageBaseName, quantity,
+    unit1, unit2, unit3, factor2, factor3, wholesalePrice, quantityPrice,
+    quantityThreshold, quantityUnit, group
+  };
+}
+
+function _handleCreateProduct(body, user) {
+  _needRole(user, ['admin', 'accountant']);
+  const {
+    code, name, price, subGroup, barcode, imageBase64, imageBaseName, quantity,
+    unit1, unit2, unit3, factor2, factor3, wholesalePrice, quantityPrice,
+    quantityThreshold, quantityUnit, group
+  } = _parseProductInput_(body);
   _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
   _requireColumns_('Products', H.Products);
-  const duplicates = _findStockDuplicates_(_all('Products'), code, name);
+  const existingProducts = _all('Products');
+  const duplicates = _findStockDuplicates_(existingProducts, code, name);
   const codeDuplicate = duplicates.find(item => item.match === 'code');
   if (codeDuplicate) {
-    throw _apiError('PRODUCT_EXISTS', 'رمز المنتج مستخدم مسبقاً', false, {
+    throw _apiError('PRODUCT_EXISTS', 'رمز المادة مستخدم مسبقًا', false, {
       existing_code: codeDuplicate.code,
       existing_name: codeDuplicate.name,
     });
   }
+  if (barcode) {
+    const barcodeDuplicate = existingProducts.find(
+      product => String(product.barcode || '').trim() === barcode);
+    if (barcodeDuplicate) {
+      throw _apiError('PRODUCT_BARCODE_EXISTS', 'الباركود مستخدم مسبقًا', false, {
+        existing_code: String(barcodeDuplicate.code || ''),
+      });
+    }
+  }
   const nameDuplicate = duplicates.find(item => item.match === 'name');
-  if (nameDuplicate && body.allow_similar_name !== true) {
+  if (nameDuplicate) {
     throw _apiError(
       'PRODUCT_NAME_DUPLICATE',
-      'يوجد منتج باسم مطابق أو متشابه جداً',
+      'اسم المادة موجود مسبقًا',
       false,
       { existing_code: nameDuplicate.code, existing_name: nameDuplicate.name }
     );
   }
-  _add('Products', {
+  const imageFile = imageBase64 ? _savePngProductImage_(imageBaseName, imageBase64) : null;
+  try {
+    _add('Products', {
     code: code,
     name: name,
-    image_name: body.image_name || '',
-    group: body.group || body.category || '',
+    image_name: imageFile ? imageFile.file_name : '',
+    image_file_id: imageFile ? imageFile.file_id : '',
+    group: group,
     origin: body.origin || '',
     unit_1: unit1,
     quantity: quantity,
@@ -7016,9 +7091,22 @@ function _handleCreateProduct(body, user) {
     notes: body.notes || '',
     updated_at: _now(),
     updated_by: user.user_id,
-    sub_group: body.sub_group || '',
-    oem: body.oem || ''
-  });
+    sub_group: subGroup,
+    oem: body.oem || '',
+    barcode: barcode,
+    created_at: _now(),
+    created_by: user.user_id
+    });
+  } catch (error) {
+    if (imageFile) {
+      try {
+        DriveApp.getFileById(imageFile.file_id).setTrashed(true);
+      } catch (cleanupError) {
+        Logger.log('Product image cleanup failed: ' + cleanupError);
+      }
+    }
+    throw error;
+  }
   _sendNotificationToRoles(
     'admin,accountant',
     'تمت إضافة منتج جديد',
@@ -7038,6 +7126,129 @@ function _handleCreateProduct(body, user) {
     );
   }
   return { success: true, code: code };
+}
+
+/**
+ * تعديل بيانات مادة موجودة. الرمز لا يُعدَّل ولا تُكتب الكمية أو تاريخ الإنشاء.
+ * لا يُكتب إلا الحقول المرسلة فعلاً في الطلب، فتبقى بقية القيم كما هي.
+ */
+function _handleUpdateProduct_(body, user) {
+  _needRole(user, ['admin', 'accountant']);
+  const parsed = _parseProductInput_(body);
+  const has = key => Object.prototype.hasOwnProperty.call(body, key);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw _apiError('BUSY', 'المواد قيد التحديث، حاول مجدداً', true);
+  let imageFile = null;
+  let dbWritten = false;
+  let oldImageFileId = '';
+  let before = {};
+  let fields = {};
+  try {
+    _ensureProductVersionColumn_(_ss().getSheetByName('Products'));
+    _requireColumns_('Products', H.Products);
+    _requireColumns_('Audit_Log', H.Audit_Log);
+    const allProducts = _all('Products');
+    const product = allProducts.find(item => String(item.code) === parsed.code);
+    if (!product) throw _apiError('PRODUCT_NOT_FOUND', 'المادة غير موجودة', false);
+    const others = allProducts.filter(item => String(item.code) !== parsed.code);
+    const nameDuplicate = _findStockDuplicates_(others, parsed.code, parsed.name)
+      .find(item => item.match === 'name');
+    if (nameDuplicate) {
+      throw _apiError('PRODUCT_NAME_DUPLICATE', 'اسم المادة موجود مسبقاً', false, {
+        existing_code: nameDuplicate.code,
+        existing_name: nameDuplicate.name,
+      });
+    }
+    if (parsed.barcode) {
+      const barcodeDuplicate = others.find(
+        item => String(item.barcode || '').trim() === parsed.barcode);
+      if (barcodeDuplicate) {
+        throw _apiError('PRODUCT_BARCODE_EXISTS', 'الباركود مستخدم مسبقاً', false, {
+          existing_code: String(barcodeDuplicate.code || ''),
+        });
+      }
+    }
+
+    fields = {
+      name: parsed.name,
+      group: parsed.group,
+      sub_group: parsed.subGroup,
+      unit_1: parsed.unit1,
+      display_price: parsed.price,
+    };
+    if (has('origin')) fields.origin = String(body.origin || '');
+    if (has('notes')) fields.notes = String(body.notes || '');
+    if (has('oem')) fields.oem = String(body.oem || '');
+    if (has('currency')) fields.currency = String(body.currency || 'USD');
+    if (has('minimum_stock')) fields.minimum_stock = Number(body.minimum_stock || 0);
+    if (has('barcode')) fields.barcode = parsed.barcode;
+    if (has('unit_2') || has('factor_2')) {
+      fields.unit_2 = parsed.unit2;
+      fields.factor_2 = parsed.factor2 == null ? '' : parsed.factor2;
+    }
+    if (has('unit_3') || has('factor_3')) {
+      fields.unit_3 = parsed.unit3;
+      fields.factor_3 = parsed.factor3 == null ? '' : parsed.factor3;
+    }
+    if (has('wholesale_price')) fields.wholesale_price = parsed.wholesalePrice;
+    if (has('quantity_price')) fields.quantity_price = parsed.quantityPrice;
+    if (has('quantity_threshold')) fields.quantity_threshold = parsed.quantityThreshold;
+    if (has('quantity_price') || has('quantity_threshold') || has('quantity_unit')) {
+      fields.quantity_unit = parsed.quantityUnit;
+    }
+    if (parsed.imageBase64) {
+      imageFile = _savePngProductImage_(
+        parsed.imageBaseName, parsed.imageBase64, product.image_file_id);
+      fields.image_name = imageFile.file_name;
+      fields.image_file_id = imageFile.file_id;
+      oldImageFileId = String(product.image_file_id || '');
+    }
+    before = {};
+    Object.keys(fields).forEach(key => { before[key] = product[key]; });
+    fields.version = (Number(product.version) || 0) + 1;
+    fields.updated_at = _now();
+    fields.updated_by = user.user_id;
+
+    _updateByField('Products', 'code', parsed.code, fields);
+    dbWritten = true;
+    _add('Audit_Log', {
+      log_id: generateId('AUD', 1, true),
+      user_id: user.user_id,
+      action: 'PRODUCT_UPDATED',
+      entity: 'Products',
+      entity_id: parsed.code,
+      details: JSON.stringify({ before: before, after: fields }),
+      created_at: _now()
+    });
+    SpreadsheetApp.flush();
+  } catch (error) {
+    if (imageFile && !dbWritten) {
+      try {
+        DriveApp.getFileById(imageFile.file_id).setTrashed(true);
+      } catch (cleanupError) {
+        Logger.log('Product image cleanup failed: ' + cleanupError);
+      }
+    }
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
+  if (imageFile && oldImageFileId && oldImageFileId !== imageFile.file_id) {
+    try {
+      DriveApp.getFileById(oldImageFileId).setTrashed(true);
+    } catch (cleanupError) {
+      Logger.log('Old product image cleanup failed: ' + cleanupError);
+    }
+  }
+  _sendNotificationToRoles(
+    'admin,accountant',
+    'تم تعديل مادة',
+    'تم تعديل بيانات المادة ' + parsed.name + '.',
+    'inventory.product_updated',
+    parsed.code,
+    { product_id: parsed.code, updated_by: user.user_id }
+  );
+  return { success: true, code: parsed.code };
 }
 
 function _handleUpdateProductPrice(body, user) {
