@@ -23,9 +23,13 @@ class ThousandsSeparatorInputFormatter extends TextInputFormatter {
             0, selectionOffset.clamp(0, source.length).toInt()));
     final normalized = _normalizedCharacters(source);
     final sign = normalized.startsWith('-') ? '-' : '';
-    final unsigned = sign.isEmpty ? normalized : normalized.substring(1);
+    final rawUnsigned = sign.isEmpty ? normalized : normalized.substring(1);
+    // إزالة الأصفار البادئة (05 → 5) مع الإبقاء على 0 و 0.5 كما هما.
+    final unsigned = rawUnsigned.replaceFirst(RegExp(r'^0+(?=\d)'), '');
     final pieces = unsigned.split('.');
-    final integer = pieces.first;
+    final integer = pieces.first.isEmpty && pieces.length > 1
+        ? '0'
+        : pieces.first;
     final hasDecimal = allowDecimal && unsigned.contains('.');
     final fraction = pieces.length > 1 ? pieces[1] : '';
     final groupedInteger = integer.replaceAllMapped(

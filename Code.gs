@@ -12291,7 +12291,11 @@ function _voucherRows_() {
   const payments = _all('Payments');
   const customers = _all('Customers');
   const nameById = {};
-  customers.forEach(c => { nameById[String(c.customer_id)] = c.full_name; });
+  const phoneById = {};
+  customers.forEach(c => {
+    nameById[String(c.customer_id)] = c.full_name;
+    phoneById[String(c.customer_id)] = String(c.phone || '');
+  });
 
   const reversedBy = {};
   payments.forEach(p => {
@@ -12318,12 +12322,14 @@ function _voucherRows_() {
       payment_voucher_id: String(p.payment_voucher_id || ''),
       customer_id: customerId,
       customer_name: nameById[customerId] || '',
+      customer_phone: phoneById[customerId] || '',
       payee: String(p.payee || ''),
       amount: Math.abs(Number(p.amount) || 0),
       currency: String(p.currency || '').toUpperCase(),
       method: String(p.method || p.payment_method || ''),
       payment_method: String(p.payment_method || ''),
       box_type: String(p.box_type || ''),
+      order_id: String(p.order_id || ''),
       payment_date: _voucherDateKey_(p),
       created_at: p.created_at instanceof Date ? p.created_at.toISOString() : String(p.created_at || ''),
       created_by: String(p.created_by || ''),
@@ -12383,12 +12389,31 @@ function _voucherMatches_(row, f) {
   if (f.date_to && row.payment_date > f.date_to) return false;
   if (f.search) {
     const hay = _voucherNormalizeText_([
-      row.payment_id, row.receipt_id, row.payment_voucher_id, row.customer_name,
-      row.payee, row.note, row.reference, row.amount,
+      row.payment_id, row.receipt_id, row.payment_voucher_id, row.order_id,
+      row.customer_name, row.customer_phone, row.payee, row.note, row.reference, row.amount,
+      row.currency, row.method, row.payment_method, row.box_type,
+      _voucherBoxLabel_(row.box_type), _voucherMethodLabel_(row.payment_method || row.method),
+      row.payment_date,
     ].join(' | '));
     if (hay.indexOf(f.search) < 0) return false;
   }
   return true;
+}
+
+function _voucherBoxLabel_(boxType) {
+  if (boxType === 'sham_cash') return 'شام كاش';
+  if (boxType === 'cash_box') return 'نقدي صندوق';
+  return '';
+}
+
+function _voucherMethodLabel_(method) {
+  const labels = {
+    cash_usd: 'نقدي دولار',
+    cash_syp: 'نقدي سوري',
+    sham_cash_usd: 'شام كاش دولار',
+    sham_cash_syp: 'شام كاش سوري',
+  };
+  return labels[String(method || '').toLowerCase()] || '';
 }
 
 // الإجماليات تحسب السندات النشطة فقط: السند الملغى وسطر عكسه يلغيان أثر بعضهما

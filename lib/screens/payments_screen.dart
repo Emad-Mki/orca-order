@@ -6,6 +6,7 @@ import '../models/voucher_models.dart';
 import '../providers/vouchers_provider.dart';
 import '../services/api_service.dart';
 import '../services/voucher_pdf_service.dart';
+import '../theme/cash_box_colors.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
 import 'cash_boxes_screen.dart';
@@ -282,8 +283,13 @@ class _PaymentsViewState extends State<_PaymentsView> {
                     onSubmitted: (value) => provider.setSearch(value),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'بحث: رقم السند، الزبون، المبلغ، الملاحظة',
-                      prefixIcon: const Icon(Icons.search),
+                      hintText:
+                          'بحث: رقم السند، الزبون، الهاتف، رقم الفاتورة، الصندوق، الدفعة، التاريخ',
+                      prefixIcon: IconButton(
+                        tooltip: 'بحث',
+                        icon: const Icon(Icons.search),
+                        onPressed: () => provider.setSearch(_searchCtrl.text),
+                      ),
                       suffixIcon: ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _searchCtrl,
                         builder: (context, value, _) => value.text.isEmpty
@@ -363,12 +369,15 @@ class _PaymentsViewState extends State<_PaymentsView> {
       );
     }
     if (provider.vouchers.isEmpty) {
+      final searching = provider.filters.search.trim().isNotEmpty;
       final filtered = !provider.filters.isDefault;
       return _StateMessage(
         icon: Icons.receipt_long_outlined,
-        message: filtered
-            ? 'لا توجد سندات تطابق الفلاتر'
-            : 'لا توجد سندات بعد',
+        message: searching
+            ? 'لا توجد نتائج مطابقة'
+            : filtered
+                ? 'لا توجد سندات تطابق الفلاتر'
+                : 'لا توجد سندات بعد',
         actionLabel: filtered ? 'مسح الفلاتر' : null,
         onAction: filtered ? () => _clearAll(provider) : null,
       );
@@ -542,11 +551,17 @@ class _VoucherCard extends StatelessWidget {
     ].join(' · ');
     final muted = theme.textTheme.bodySmall
         ?.copyWith(color: scheme.onSurfaceVariant);
+    final boxColor = CashBoxColors.forBox(item.boxType, item.currency) ??
+        scheme.onSurfaceVariant;
     final date = _dateText(item);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: boxColor.withValues(alpha: 0.45)),
+      ),
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -609,7 +624,10 @@ class _VoucherCard extends StatelessWidget {
                     if (details.isNotEmpty)
                       Text(
                         details,
-                        style: muted,
+                        style: muted?.copyWith(
+                          color: boxColor,
+                          fontWeight: FontWeight.w600,
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

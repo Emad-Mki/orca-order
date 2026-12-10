@@ -17,6 +17,7 @@ import '../services/guide_coordinator.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
 import '../utils/app_toast.dart';
+import '../theme/cash_box_colors.dart';
 
 class SalesInvoiceScreen extends StatefulWidget {
   const SalesInvoiceScreen({super.key});
@@ -84,18 +85,18 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('فاتورة غير محفوظة'),
+        title: Text(_requestId == null ? 'تأكيد الخروج' : 'فاتورة غير محفوظة'),
         content: Text(_requestId == null
-            ? 'مغادرة الصفحة ستفقد بيانات الفاتورة.'
+            ? 'هل أنت متأكد من الخروج؟ قد يتم فقدان البيانات غير المحفوظة.'
             : 'تعذر تأكيد نتيجة الحفظ. تحقق من الفواتير قبل إنشاء فاتورة جديدة لتجنب التكرار.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('متابعة التحرير'),
+            child: const Text('البقاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('مغادرة الصفحة'),
+            child: const Text('خروج'),
           ),
         ],
       ),
@@ -103,6 +104,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     if (discard == true && mounted) {
       popAfterGuard(context, allowPop: () => setState(() => _allowPop = true));
     }
+  }
+
+  void _onProductSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
+      if (mounted) setState(() => _debouncedSearch = value.trim());
+    });
   }
 
   String get _creatorName =>
@@ -344,6 +352,47 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     });
   }
 
+  Future<bool> _confirmRemoval(String message) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تأكيد الحذف'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _removeCartLine(String code) async {
+    final line = _cart[code];
+    if (line == null) return;
+    final confirmed =
+        await _confirmRemoval('حذف "${line.product.name}" من الفاتورة؟');
+    if (!confirmed || !mounted) return;
+    setState(() => _cart.remove(code));
+  }
+
+  Future<void> _removePaymentLineConfirmed(
+      List<_PaymentLine> lines, _PaymentLine line) async {
+    final amount = line.amount.text.trim();
+    if (amount.isNotEmpty) {
+      final confirmed = await _confirmRemoval(
+          'حذف سطر الدفع بمبلغ $amount ${line.currency}؟');
+      if (!confirmed || !mounted) return;
+    }
+    _removePaymentLine(lines, line);
+  }
+
   void _addPaymentLine(List<_PaymentLine> lines) {
     setState(() => lines.add(_PaymentLine()));
   }
@@ -420,6 +469,14 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   Future<void> _reviewAndSubmit() async {
     if (_cart.isEmpty || _discountCalculation == null) {
       setState(() => _error = 'تحقق من المواد والحسم.');
+      return;
+    }
+    final invalidLine = _cart.values.any(
+      (line) => line.quantity < 1 || line.unitPrice <= 0,
+    );
+    if (invalidLine) {
+      setState(() => _error =
+          'كل صنف يجب أن تكون كميته 1 على الأقل وسعره أكبر من صفر.');
       return;
     }
     if (_discountValue > 0 && _discountReason.text.trim().length < 3) {
@@ -636,7 +693,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       if (!mounted) return;
       AppToast.show(
         context,
-        'تم حفظ الفاتورة ${result['invoice_number'] ?? result['invoice_id']} · '
+        '${received.isNotEmpty ? 'تم حفظ الفاتورة وربط النقديات بنجاح' : 'تم حفظ الفاتورة'} · '
+        '${result['invoice_number'] ?? result['invoice_id']} · '
         'المتبقي ${formatMoneyShort(result['balance_due_usd'], currency: 'USD', decimalPlaces: _decimals('USD'))}',
       );
       popAfterGuard(context,
@@ -702,6 +760,29 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     }
   }
 
+  static const _paymentMethodOptions = <(String, String)>[
+    ('cash_usd', 'نقدي دولار'),
+    ('cash_syp', 'نقدي سوري'),
+    ('sham_cash_usd', 'شام كاش دولار'),
+    ('sham_cash_syp', 'شام كاش سوري'),
+  ];
+
+  InputDecoration _boxInputDecoration(String label, String? method) {
+    final color = CashBoxColors.forMethod(method);
+    return InputDecoration(
+      labelText: label,
+      labelStyle: color == null ? null : TextStyle(color: color),
+      enabledBorder: color == null
+          ? null
+          : OutlineInputBorder(borderSide: BorderSide(color: color)),
+      focusedBorder: color == null
+          ? null
+          : OutlineInputBorder(
+              borderSide: BorderSide(color: color, width: 2),
+            ),
+    );
+  }
+
   Widget _paymentSection(String title, List<_PaymentLine> lines, bool refund) {
     final theme = Theme.of(context);
     return Card(
@@ -736,19 +817,20 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                           child: DropdownButtonFormField<String>(
                             initialValue: line.method,
                             isExpanded: true,
-                            decoration: const InputDecoration(
-                                labelText: 'الصندوق والوسيلة'),
-                            items: const [
-                              DropdownMenuItem(
-                                  value: 'cash_usd', child: Text('نقدي دولار')),
-                              DropdownMenuItem(
-                                  value: 'cash_syp', child: Text('نقدي سوري')),
-                              DropdownMenuItem(
-                                  value: 'sham_cash_usd',
-                                  child: Text('شام كاش دولار')),
-                              DropdownMenuItem(
-                                  value: 'sham_cash_syp',
-                                  child: Text('شام كاش سوري')),
+                            decoration: _boxInputDecoration(
+                                'الصندوق والوسيلة', line.method),
+                            items: [
+                              for (final option in _paymentMethodOptions)
+                                DropdownMenuItem(
+                                  value: option.$1,
+                                  child: Text(
+                                    option.$2,
+                                    style: TextStyle(
+                                      color: CashBoxColors.forMethod(option.$1),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
                             ],
                             onChanged: _isSubmissionLocked
                                 ? null
@@ -771,24 +853,14 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                 decimal: true),
                             decoration: InputDecoration(
                                 labelText: 'المبلغ ${line.currency}'),
-                            onChanged: (value) {
-                              _searchDebounce?.cancel();
-                              _searchDebounce = Timer(
-                                const Duration(milliseconds: 220),
-                                () {
-                                  if (mounted) {
-                                    setState(() => _debouncedSearch = value);
-                                  }
-                                },
-                              );
-                            },
+                            onChanged: (_) => setState(() {}),
                           ),
                         ),
                         IconButton(
                           tooltip: 'إزالة السطر',
                           onPressed: _isSubmissionLocked
                               ? null
-                              : () => _removePaymentLine(lines, line),
+                              : () => _removePaymentLineConfirmed(lines, line),
                           icon: const Icon(Icons.remove_circle_outline),
                         ),
                       ],
@@ -953,10 +1025,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       AppRole.accountant,
       AppRole.salesperson,
     }.contains(role);
-    return GuidedTour(
-      accountId: canGuide
-          ? (session ?? const <String, dynamic>{})['user_id']?.toString()
-          : null,
+      final guided = GuidedTour(
+          accountId: canGuide
+              ? (session ?? const <String, dynamic>{})['user_id']?.toString()
+              : null,
       name: 'invoice',
       targetCount: 4,
       ready: GuideCoordinator.ready,
@@ -971,17 +1043,23 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         body: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: target(
                 0,
                 'ابحث عن المواد وأضفها للفاتورة قبل مراجعتها.',
                 TextField(
                     controller: _search,
                     enabled: !_isSubmissionLocked,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: _onProductSearchChanged,
                     decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      prefixIconConstraints:
+                          BoxConstraints(minWidth: 34, minHeight: 34),
                       hintText: 'ابحث بالاسم أو الكود أو OEM',
+                      hintStyle: TextStyle(fontSize: 13),
+                      isDense: true,
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                       border: OutlineInputBorder(),
                     )),
               ),
@@ -1034,7 +1112,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
               ),
             ),
             SizedBox(
-              height: 170,
+              height: 130,
               child: filteredProducts.isEmpty
                   ? const Center(child: Text('لا توجد مواد'))
                   : ListView.builder(
@@ -1135,8 +1213,12 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
                                             decimal: true),
-                                    decoration: const InputDecoration(
-                                        labelText: 'سعر الوحدة USD'),
+                                    decoration: InputDecoration(
+                                      labelText: 'سعر الوحدة USD',
+                                      errorText: line.unitPrice <= 0
+                                          ? 'السعر يجب أن يكون أكبر من صفر'
+                                          : null,
+                                    ),
                                     onChanged: (value) {
                                       final price =
                                           tryParseFormattedNumber(value);
@@ -1150,8 +1232,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                 IconButton(
                                   onPressed: _isSubmissionLocked
                                       ? null
-                                      : () =>
-                                          setState(() => _cart.remove(code)),
+                                      : () => _removeCartLine(code),
                                   tooltip: 'إزالة',
                                   icon: const Icon(Icons.delete_outline),
                                 ),
@@ -1293,8 +1374,17 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                           ? null
                           : (value) => setState(() => _confirmCredit = value),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                  Container(
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest
+                          .withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant,
+                      ),
+                    ),
                     child: Wrap(
                       spacing: 12,
                       runSpacing: 4,
@@ -1335,6 +1425,27 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 2,
+                  children: [
+                    Text('الأصناف: ${_cart.length}',
+                        style: theme.textTheme.bodySmall),
+                    Text(
+                        'الكمية: ${_cart.values.fold<int>(0, (s, l) => s + l.quantity)}',
+                        style: theme.textTheme.bodySmall),
+                    Text(
+                        'الإجمالي: ${formatMoneyShort(_subtotal, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                        style: theme.textTheme.bodySmall),
+                    Text(
+                        'الحسم: ${formatMoneyShort(_discountValue, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                        style: theme.textTheme.bodySmall),
+                    Text(
+                        'النقديات: ${formatMoneyShort(_receivedUsd, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                        style: theme.textTheme.bodySmall),
+                  ],
+                ),
+                const SizedBox(height: 4),
                 Row(
                   children: [
                     Expanded(
@@ -1384,6 +1495,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
           ),
         ),
       ),
+    );
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _handleBack();
+      },
+      child: guided,
     );
   }
 }

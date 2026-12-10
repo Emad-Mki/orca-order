@@ -15,6 +15,7 @@ import '../utils/entity_ids.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
 import '../utils/app_toast.dart';
+import '../theme/cash_box_colors.dart';
 import '../widgets/product_image_widget.dart';
 import 'sales_invoice_screen.dart';
 import 'sales_invoice_pdf_screen.dart';
@@ -358,18 +359,10 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
         .toList();
-    final productsByCode = {
-      for (final product in context.read<ProductsProvider>().allProducts)
-        product.code: product,
-    };
     final invoiceNumber =
         invoice['invoice_number']?.toString().trim().isNotEmpty == true
             ? invoice['invoice_number'].toString()
             : invoice['invoice_id'].toString();
-    final creatorName =
-        (invoice['creator_name'] ?? invoice['seller_name'] ?? '').toString();
-    final creatorRole = invoice['creator_role']?.toString() ?? '';
-    final daysOverdue = toSafeDouble(invoice['days_overdue']).toInt();
     final detailNavigator = Navigator.of(context);
     showDialog<void>(
       context: context,
@@ -387,188 +380,12 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
             ),
           ],
         ),
-        content: SizedBox(
-          width: 520,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'الزبون: ${invoice['customer_name'] ?? 'زبائن محل'}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if ((invoice['buyer_name'] ?? '').toString().isNotEmpty)
-                          Text('المشتري: ${invoice['buyer_name']}'),
-                        if ((invoice['buyer_phone'] ?? '')
-                            .toString()
-                            .isNotEmpty)
-                          Text('الهاتف: ${invoice['buyer_phone']}'),
-                        if (creatorName.isNotEmpty)
-                          Text(
-                            'أنشأها: $creatorName'
-                            '${creatorRole.isEmpty ? '' : ' · ${PermissionHelper.getRoleNameAr(PermissionHelper.fromString(creatorRole))}'}',
-                          ),
-                        Text('مرجع داخلي: ${invoice['invoice_id']}'),
-                        Text(
-                          'تاريخ الاستحقاق: ${invoice['due_date'] ?? 'غير محدد'}'
-                          ' · ${_dueStatusName(invoice['due_status']?.toString())}'
-                          '${daysOverdue > 0 ? ' · متأخرة $daysOverdue يوم' : ''}',
-                        ),
-                        if ((invoice['credit_override_reason'] ?? '')
-                            .toString()
-                            .trim()
-                            .isNotEmpty)
-                          Text(
-                            'تجاوز ائتماني معتمد: ${invoice['credit_override_reason']}',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        if ((invoice['shipment_summary'] ?? '')
-                            .toString()
-                            .isNotEmpty)
-                          Text('الطرود: ${invoice['shipment_summary']}'),
-                      ],
-                    ),
-                  ),
-                ),
-                const Divider(),
-                Text('المواد', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 6),
-                ...items.map((item) {
-                  final code = item['code']?.toString() ?? '';
-                  final product = productsByCode[code];
-                  final currency = invoice['currency']?.toString() ?? 'USD';
-                  return Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: ProductImageWidget(
-                              imageUrl: product?.imageUrl,
-                              width: 52,
-                              height: 52,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item['name_snapshot']?.toString() ?? code,
-                                  softWrap: true,
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                                Text(
-                                    'الرمز: $code · الوحدة: ${item['unit'] ?? ''}'),
-                                Text(
-                                  'الكمية: ${item['quantity'] ?? 0} · '
-                                  'سعر الوحدة: ${formatMoneyShort(item['unit_price'], currency: currency)}',
-                                ),
-                                Text(
-                                  'إجمالي البند: ${formatMoneyShort(item['line_total'], currency: currency)}',
-                                  style: TextStyle(
-                                    color:
-                                        Theme.of(context).colorScheme.primary,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                if ((item['note'] ?? '').toString().isNotEmpty)
-                                  Text('ملاحظة: ${item['note']}'),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('الإجماليات',
-                            style: Theme.of(context).textTheme.titleMedium),
-                        Text(
-                          'المجموع: ${formatMoneyShort(invoice['subtotal'], currency: 'USD')}',
-                        ),
-                        Text(
-                          'الحسم: ${formatMoneyShort(invoice['discount'], currency: 'USD')}',
-                        ),
-                        Text(
-                          'صافي الفاتورة: ${formatMoneyShort(invoice['net_total'], currency: 'USD')}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const Divider(),
-                        Text(
-                          'إجمالي المستلم: ${formatMoneyShort(invoice['total_received_usd'] ?? invoice['amount_received'] ?? 0, currency: 'USD')}',
-                        ),
-                        Text(
-                          'الباقي المعاد للزبون: ${formatMoneyShort(invoice['total_refunded_usd'] ?? invoice['change_amount'] ?? 0, currency: 'USD')}',
-                        ),
-                        Text(
-                          'صافي المسدد: ${formatMoneyShort(invoice['total_paid_usd'] ?? invoice['net_received'] ?? 0, currency: 'USD')}',
-                        ),
-                        Text(
-                          'متبقٍ على الزبون: ${formatMoneyShort(invoice['balance_due_usd'] ?? 0, currency: 'USD')}',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const Divider(),
-                Text('وسائل الدفع',
-                    style: Theme.of(context).textTheme.titleMedium),
-                ...((invoice['payments'] as List? ?? const [])
-                    .whereType<Map>()
-                    .map((row) => Map<String, dynamic>.from(row))
-                    .map((payment) => ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            '${payment['action_type'] == 'pay' ? 'باقي معاد' : 'مبلغ مستلم'} · '
-                            '${payment['payment_method'] ?? payment['method']}',
-                          ),
-                          subtitle: Text(
-                            '${formatMoneyShort(payment['amount'], currency: payment['currency']?.toString() ?? 'USD')}'
-                            ' · مكافئ ${formatMoneyShort(payment['invoice_equivalent'] ?? 0, currency: 'USD')}'
-                            '${payment['currency'] == 'SYP' && payment['exchange_rate'] != null ? ' · سعر الصرف ${payment['exchange_rate']} ل.س لكل USD' : ''}'
-                            '${(payment['reference'] ?? '').toString().isEmpty ? '' : ' · ${payment['reference']}'}'
-                            '${(payment['note'] ?? '').toString().isEmpty ? '' : '\n${payment['note']}'}',
-                          ),
-                        ))),
-                if (invoice['needs_financial_review'] == true)
-                  const Text(
-                    'تنبيه: توجد حركة قديمة تحتاج مراجعة يدوية؛ لم يُخمن سعرها.',
-                  ),
-                if ((invoice['notes'] ?? '').toString().isNotEmpty)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text('ملاحظات: ${invoice['notes']}'),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+        content: _InvoiceDetailsContent(
+          invoice: invoice,
+          items: items,
+          financialStatusLabel:
+              _financialStatusName(invoice['financial_status']?.toString()),
+          dueStatusLabel: _dueStatusName(invoice['due_status']?.toString()),
         ),
         actions: [
           if (_canManageReturns &&
@@ -1499,6 +1316,492 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _InvoiceDetailsContent extends StatefulWidget {
+  const _InvoiceDetailsContent({
+    required this.invoice,
+    required this.items,
+    required this.financialStatusLabel,
+    required this.dueStatusLabel,
+  });
+
+  final Map<String, dynamic> invoice;
+  final List<Map<String, dynamic>> items;
+  final String financialStatusLabel;
+  final String dueStatusLabel;
+
+  @override
+  State<_InvoiceDetailsContent> createState() => _InvoiceDetailsContentState();
+}
+
+class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
+  static const _collapseThreshold = 4;
+  bool _itemsExpanded = true;
+
+  static String _methodLabel(String? method) => switch (method) {
+        'cash_usd' => 'نقدي دولار',
+        'cash_syp' => 'نقدي سوري',
+        'sham_cash_usd' => 'كاش دولار',
+        'sham_cash_syp' => 'كاش سوري',
+        null || '' => 'غير محدد',
+        _ => method,
+      };
+
+  Widget _section(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required List<Widget> children,
+    Widget? trailing,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: scheme.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ),
+              if (trailing != null) trailing,
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _infoLine(
+    BuildContext context,
+    String label,
+    String value, {
+    Color? color,
+    bool strong = false,
+  }) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: '$label: ', style: theme.textTheme.bodySmall),
+            TextSpan(
+              text: value,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: strong ? FontWeight.bold : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _moneyRow(
+    BuildContext context,
+    String label,
+    String value, {
+    Color? color,
+    bool strong = false,
+  }) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: strong
+                  ? theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800)
+                  : theme.textTheme.bodyMedium,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            value,
+            style: strong
+                ? theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  )
+                : theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final invoice = widget.invoice;
+    final items = widget.items;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final currency = invoice['currency']?.toString() ?? 'USD';
+    final productsByCode = {
+      for (final product in context.read<ProductsProvider>().allProducts)
+        product.code: product,
+    };
+    final payments = (invoice['payments'] as List? ?? const [])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
+    final methodLabels = payments
+        .where((p) => p['action_type'] != 'pay')
+        .map((p) => _methodLabel((p['payment_method'] ?? p['method'])?.toString()))
+        .toSet();
+    final invoiceNumber =
+        invoice['invoice_number']?.toString().trim().isNotEmpty == true
+            ? invoice['invoice_number'].toString()
+            : invoice['invoice_id'].toString();
+    final buyerName = (invoice['buyer_name'] ?? '').toString();
+    final buyerPhone = (invoice['buyer_phone'] ?? '').toString();
+    final creatorName =
+        (invoice['creator_name'] ?? invoice['seller_name'] ?? '').toString();
+    final creatorRole = invoice['creator_role']?.toString() ?? '';
+    final daysOverdue = toSafeDouble(invoice['days_overdue']).toInt();
+    final discount = toSafeDouble(invoice['discount']);
+    final balanceDue = toSafeDouble(invoice['balance_due_usd']);
+    final creditReason =
+        (invoice['credit_override_reason'] ?? '').toString().trim();
+    final shipment = (invoice['shipment_summary'] ?? '').toString();
+    final notes = (invoice['notes'] ?? '').toString();
+    final collapsible = items.length > _collapseThreshold;
+    final showItems = !collapsible || _itemsExpanded;
+
+    Widget itemTile(Map<String, dynamic> item) {
+      final code = item['code']?.toString() ?? '';
+      final product = productsByCode[code];
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          border: Border.all(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ProductImageWidget(
+                imageUrl: product?.imageUrl,
+                width: 44,
+                height: 44,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item['name_snapshot']?.toString() ?? code,
+                    style: theme.textTheme.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    'الرمز: $code · الوحدة: ${item['unit'] ?? ''}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      Text('الكمية: ${item['quantity'] ?? 0}'),
+                      Text(
+                        'السعر: ${formatMoneyShort(item['unit_price'], currency: currency)}',
+                      ),
+                    ],
+                  ),
+                  if ((item['note'] ?? '').toString().isNotEmpty)
+                    Text('ملاحظة: ${item['note']}'),
+                  const SizedBox(height: 4),
+                  Text(
+                    'الإجمالي: ${formatMoneyShort(item['line_total'], currency: currency)}',
+                    style: TextStyle(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget paymentTile(Map<String, dynamic> payment) {
+      final method = (payment['payment_method'] ?? payment['method'])?.toString();
+      final color =
+          CashBoxColors.forMethod(method) ?? Theme.of(context).colorScheme.outline;
+      final isRefund = payment['action_type'] == 'pay';
+      final paymentCurrency = payment['currency']?.toString() ?? 'USD';
+      final date = (payment['payment_date'] ?? payment['created_at'] ?? '')
+          .toString();
+      final reference = (payment['reference'] ?? '').toString();
+      final note = (payment['note'] ?? '').toString();
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: BorderDirectional(
+            start: BorderSide(color: color, width: 4),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${isRefund ? 'باقي معاد' : 'مبلغ مستلم'} · ${_methodLabel(method)}',
+                    style: TextStyle(color: color, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Text(
+                  formatMoneyShort(payment['amount'], currency: paymentCurrency),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            Text(
+              'مكافئ: ${formatMoneyShort(payment['invoice_equivalent'] ?? 0, currency: 'USD')}',
+              style: theme.textTheme.bodySmall,
+            ),
+            if (paymentCurrency == 'SYP' && payment['exchange_rate'] != null)
+              Text(
+                'سعر الصرف: ${payment['exchange_rate']} ل.س لكل USD',
+                style: theme.textTheme.bodySmall,
+              ),
+            if (date.isNotEmpty)
+              Text('التاريخ: $date', style: theme.textTheme.bodySmall),
+            if (reference.isNotEmpty)
+              Text('المرجع: $reference', style: theme.textTheme.bodySmall),
+            if (note.isNotEmpty)
+              Text('ملاحظة: $note', style: theme.textTheme.bodySmall),
+          ],
+        ),
+      );
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _section(
+              context,
+              icon: Icons.person_outline,
+              title: 'بيانات الزبون',
+              children: [
+                _infoLine(
+                  context,
+                  'الزبون',
+                  (invoice['customer_name'] ?? 'زبائن محل').toString(),
+                  strong: true,
+                ),
+                if (buyerName.isNotEmpty)
+                  _infoLine(context, 'المشتري', buyerName),
+                if (buyerPhone.isNotEmpty)
+                  _infoLine(context, 'الهاتف', buyerPhone),
+                if (creatorName.isNotEmpty)
+                  _infoLine(
+                    context,
+                    'أنشأها',
+                    creatorRole.isEmpty
+                        ? creatorName
+                        : '$creatorName · ${PermissionHelper.getRoleNameAr(PermissionHelper.fromString(creatorRole))}',
+                  ),
+              ],
+            ),
+            _section(
+              context,
+              icon: Icons.receipt_long_outlined,
+              title: 'بيانات الفاتورة',
+              children: [
+                _infoLine(context, 'رقم الفاتورة', invoiceNumber, strong: true),
+                _infoLine(
+                  context,
+                  'التاريخ',
+                  (invoice['invoice_date'] ?? '').toString(),
+                ),
+                _infoLine(context, 'الحالة', widget.financialStatusLabel),
+                _infoLine(
+                  context,
+                  'طريقة الدفع',
+                  methodLabels.isEmpty ? 'بدون دفع' : methodLabels.join('، '),
+                ),
+                _infoLine(
+                  context,
+                  'الاستحقاق',
+                  '${widget.dueStatusLabel}'
+                      '${daysOverdue > 0 ? ' · متأخرة $daysOverdue يوم' : ''}',
+                ),
+                _infoLine(
+                  context,
+                  'تاريخ الاستحقاق',
+                  (invoice['due_date'] ?? 'غير محدد').toString(),
+                ),
+                _infoLine(context, 'مرجع داخلي', invoice['invoice_id'].toString()),
+                if (creditReason.isNotEmpty)
+                  _infoLine(
+                    context,
+                    'تجاوز ائتماني معتمد',
+                    creditReason,
+                    color: scheme.error,
+                    strong: true,
+                  ),
+                if (shipment.isNotEmpty)
+                  _infoLine(context, 'الطرود', shipment),
+                if (invoice['needs_financial_review'] == true)
+                  Text(
+                    'تنبيه: توجد حركة قديمة تحتاج مراجعة يدوية؛ لم يُخمن سعرها.',
+                    style: TextStyle(color: scheme.error),
+                  ),
+              ],
+            ),
+            _section(
+              context,
+              icon: Icons.inventory_2_outlined,
+              title: 'المنتجات (${items.length})',
+              trailing: collapsible
+                  ? TextButton(
+                      onPressed: () =>
+                          setState(() => _itemsExpanded = !_itemsExpanded),
+                      child: Text(_itemsExpanded ? 'إخفاء' : 'عرض'),
+                    )
+                  : null,
+              children: [
+                if (showItems) ...items.map(itemTile),
+                if (!showItems)
+                  Text(
+                    'التفاصيل مخفية. اضغط "عرض" لإظهارها.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+              ],
+            ),
+            _section(
+              context,
+              icon: Icons.calculate_outlined,
+              title: 'ملخص الفاتورة',
+              children: [
+                _moneyRow(
+                  context,
+                  'الإجمالي',
+                  formatMoneyShort(invoice['subtotal'], currency: 'USD'),
+                ),
+                _moneyRow(
+                  context,
+                  'الحسم',
+                  discount > 0
+                      ? '-${formatMoneyShort(invoice['discount'], currency: 'USD')}'
+                      : formatMoneyShort(0, currency: 'USD'),
+                  color: discount > 0 ? scheme.error : null,
+                ),
+                const Divider(height: 16),
+                _moneyRow(
+                  context,
+                  'الصافي',
+                  formatMoneyShort(invoice['net_total'], currency: 'USD'),
+                  color: scheme.primary,
+                  strong: true,
+                ),
+                const Divider(height: 16),
+                _moneyRow(
+                  context,
+                  'إجمالي المستلم',
+                  formatMoneyShort(
+                    invoice['total_received_usd'] ??
+                        invoice['amount_received'] ??
+                        0,
+                    currency: 'USD',
+                  ),
+                ),
+                _moneyRow(
+                  context,
+                  'الباقي المعاد للزبون',
+                  formatMoneyShort(
+                    invoice['total_refunded_usd'] ??
+                        invoice['change_amount'] ??
+                        0,
+                    currency: 'USD',
+                  ),
+                ),
+                _moneyRow(
+                  context,
+                  'صافي المسدد',
+                  formatMoneyShort(
+                    invoice['total_paid_usd'] ?? invoice['net_received'] ?? 0,
+                    currency: 'USD',
+                  ),
+                ),
+                _moneyRow(
+                  context,
+                  'متبقٍ على الزبون',
+                  formatMoneyShort(balanceDue, currency: 'USD'),
+                  color: balanceDue > 0.005 ? scheme.error : null,
+                ),
+              ],
+            ),
+            _section(
+              context,
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'النقديات المرتبطة (${payments.length})',
+              children: payments.isEmpty
+                  ? [
+                      Text(
+                        'لا توجد نقديات مرتبطة بهذه الفاتورة',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ]
+                  : [for (final payment in payments) paymentTile(payment)],
+            ),
+            if (notes.isNotEmpty)
+              _section(
+                context,
+                icon: Icons.notes_outlined,
+                title: 'ملاحظات الفاتورة',
+                children: [Text(notes)],
+              ),
+          ],
+        ),
       ),
     );
   }

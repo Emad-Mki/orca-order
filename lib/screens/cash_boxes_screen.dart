@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../theme/cash_box_colors.dart';
 import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 
@@ -325,14 +326,28 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                     ),
                     for (final (box, currency) in boxes)
                       Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: CashBoxColors.forBox(box, currency) ??
+                                theme.colorScheme.outlineVariant,
+                          ),
+                        ),
                         child: ListTile(
                           leading: Icon(
                             box == 'cash_box'
                                 ? Icons.payments_outlined
                                 : Icons.account_balance_wallet_outlined,
-                            color: theme.colorScheme.primary,
+                            color: CashBoxColors.forBox(box, currency) ??
+                                theme.colorScheme.primary,
                           ),
-                          title: Text('${_boxName(box)} · $currency'),
+                          title: Text(
+                            '${_boxName(box)} · $currency',
+                            style: TextStyle(
+                              color: CashBoxColors.forBox(box, currency),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                           subtitle: _balanceText(box, currency, theme),
                           trailing: Wrap(
                             spacing: 4,
