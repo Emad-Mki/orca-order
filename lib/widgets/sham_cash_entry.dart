@@ -8,10 +8,16 @@ import '../services/sham_cash_service.dart';
 import '../utils/app_toast.dart';
 
 class ShamCashEntry extends StatefulWidget {
-  const ShamCashEntry({super.key, this.menu = false, this.floating = false});
+  const ShamCashEntry({
+    super.key,
+    this.menu = false,
+    this.floating = false,
+    this.summary = false,
+  });
 
   final bool menu;
   final bool floating;
+  final bool summary;
 
   @override
   State<ShamCashEntry> createState() => _ShamCashEntryState();
@@ -135,6 +141,53 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
   @override
   Widget build(BuildContext context) {
     final available = _settings != null;
+    if (widget.summary) {
+      final theme = Theme.of(context);
+      return Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: available ? _open : null,
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            height: 94,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.qr_code_2,
+                    color: available
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'شام كاش',
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    available
+                        ? 'عرض QR ومعلومات الدفع'
+                        : _loading
+                            ? 'جارٍ التحميل'
+                            : 'غير متاح حاليًا',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (widget.menu) {
       return ListTile(
         leading: const Icon(Icons.qr_code_2),

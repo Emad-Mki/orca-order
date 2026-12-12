@@ -1,16 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/product.dart';
 import '../providers/products_provider.dart';
 import '../services/api_service.dart';
+import '../services/public_app_content.dart';
 import '../utils/app_toast.dart';
+import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
 import '../widgets/product_image_widget.dart';
 import '../widgets/app_motion.dart';
 import '../widgets/offers_section.dart';
+import '../widgets/sham_cash_entry.dart';
 import 'cash_boxes_screen.dart';
 import 'customers_screen.dart';
+import 'customer_statement_screen.dart';
 import 'inventory_screen.dart';
 import 'orders_screen.dart';
 import 'payments_screen.dart';
@@ -45,7 +52,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   String? _bestSellersError;
   String? _financialError;
   Map<String, dynamic> _financialSummary = {};
+  String _supportWhatsApp = '';
+  bool _contactLoading = true;
   Future<void>? _loadRequest;
+  Timer? _welcomeTimer;
+  bool _welcomeVisible = true;
   late final AnimationController _shimmerController;
   late final AnimationController _entrance = AnimationController(
     vsync: this,
@@ -60,6 +71,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     )..repeat(reverse: true);
+    _welcomeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _welcomeVisible = false);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _runLoad(manual: false, forceProductsRefresh: false);
     });
@@ -79,6 +93,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void dispose() {
+    _welcomeTimer?.cancel();
     _shimmerController.dispose();
     _entrance.dispose();
     super.dispose();
@@ -122,6 +137,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             widget.userRole != AppRole.salesperson)
           _fetchDashboardStats(),
         if (widget.userRole == AppRole.customer) _fetchFinancialSummary(),
+        if (widget.userRole == AppRole.customer) _loadContactInfo(),
         _loadProductCatalog(forceRefresh: forceProductsRefresh),
       ]);
     });
@@ -279,6 +295,57 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  Future<void> _loadContactInfo() async {
+    Map<String, dynamic> contactInfo(Map<String, dynamic>? content) {
+      final value = content?['contact_info'];
+      return value is Map ? Map<String, dynamic>.from(value) : {};
+    }
+
+    try {
+      final cached = await PublicAppContent.readCache();
+      if (mounted && cached != null) {
+        setState(() {
+          _supportWhatsApp = (contactInfo(cached)['whatsapp'] ?? '').toString();
+        });
+      }
+    } catch (error) {
+      debugPrint('Unable to read cached support contact: $error');
+    }
+
+    try {
+      final content = await PublicAppContent.refresh();
+      if (mounted) {
+        setState(() {
+          _supportWhatsApp =
+              (contactInfo(content)['whatsapp'] ?? '').toString();
+        });
+      }
+    } catch (error) {
+      debugPrint('Unable to load support contact: $error');
+    } finally {
+      if (mounted) setState(() => _contactLoading = false);
+    }
+  }
+
+  Future<void> _openSupportWhatsApp() async {
+    final number = _supportWhatsApp.replaceAll(RegExp(r'\D'), '');
+    if (number.isEmpty) return;
+    final uri = Uri.https('wa.me', '/$number', {
+      'text': 'مرحبًا، أتواصل معكم من تطبيق أوركا أوردر.',
+    });
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        AppToast.show(context, 'تعذر فتح واتساب. تحقق من تثبيت التطبيق.',
+            isError: true);
+      }
+    } catch (error) {
+      if (mounted) {
+        AppToast.show(context, 'تعذر فتح واتساب: $error', isError: true);
+      }
+    }
+  }
+
   Future<void> _retrySection(Future<void> Function() loadSection) {
     return _runLoad(
       manual: true,
@@ -332,9 +399,13 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
-    final userName =
-        (widget.session['full_name'] ?? widget.session['username'] ?? 'مستخدم')
-            .toString();
+    final fullName = widget.session['full_name']?.toString().trim() ?? '';
+    final username = widget.session['username']?.toString().trim() ?? '';
+    final userName = fullName.isNotEmpty
+        ? fullName
+        : username.isNotEmpty
+            ? username
+            : 'مستخدم';
 
     return RefreshIndicator(
       onRefresh: _refreshAllData,
@@ -343,7 +414,27 @@ class _DashboardScreenState extends State<DashboardScreen>
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
         children: [
           if (_isRefreshing) const LinearProgressIndicator(minHeight: 2),
-          _buildWelcomeCard(userName),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 650),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, -0.06),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+            child: _welcomeVisible
+                ? _buildWelcomeCard(userName, key: const ValueKey('welcome'))
+                : const SizedBox(
+                    key: ValueKey('welcome-hidden'),
+                    width: double.infinity,
+                  ),
+          ),
           if (widget.userRole == AppRole.customer) ...[
             const SizedBox(height: 16),
             _buildFinancialMiniCard(),
@@ -396,10 +487,28 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildWelcomeCard(String userName) {
+  String _welcomeMessage(String userName) {
+    final hasName = userName != 'مستخدم';
+    return switch (widget.userRole) {
+      AppRole.customer => hasName
+          ? 'أهلا وسهلا بك $userName، أسعد الله أوقاتك! سجل طلبك قبل أن تنساه'
+          : 'أهلا وسهلا بك، أسعد الله أوقاتك! سجل طلبك قبل أن تنساه',
+      AppRole.admin => 'أهلا بك أيها المدير، هل النظام بحالة جيدة!!',
+      AppRole.manager => 'أهلا بك مدير! صباح الخير',
+      AppRole.accountant => 'أهلاً بك محاسبنا، تابع الطلبات أعانك الله',
+      AppRole.warehouse => 'أهلا بك، توكل على الله ولنبدأ',
+      AppRole.salesperson => hasName
+          ? 'أهلا بك $userName، سجل الفواتير دون خطأ'
+          : 'أهلا بك، سجل الفواتير دون خطأ',
+      AppRole.user => 'أهلا بك، نتمنى لك يومًا موفقًا',
+    };
+  }
+
+  Widget _buildWelcomeCard(String userName, {required Key key}) {
     final theme = Theme.of(context);
     final initial = userName.isEmpty ? 'م' : userName.substring(0, 1);
     return Card(
+      key: key,
       margin: EdgeInsets.zero,
       color: theme.colorScheme.primary,
       child: Padding(
@@ -424,21 +533,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'أهلاً بك، $userName',
-                    maxLines: 2,
+                    _welcomeMessage(userName),
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium?.copyWith(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    PermissionHelper.getRoleDescriptionAr(widget.userRole),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.85),
                     ),
                   ),
                 ],
@@ -634,48 +734,143 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Widget _buildFinancialMiniCard() {
-    if (_financialSummary.isEmpty && _financialLoading) {
-      return const Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: EdgeInsets.all(18),
-          child: LinearProgressIndicator(),
-        ),
-      );
-    }
-    if (_financialSummary.isEmpty && _financialError != null) {
-      return _buildSectionError(
-        _financialError!,
-        () => _retrySection(_fetchFinancialSummary),
-      );
-    }
-
     final balance = _financialSummary['balance'];
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Column(
-        children: [
-          ListTile(
-            leading: Icon(Icons.account_balance_wallet_outlined,
-                color: Theme.of(context).colorScheme.primary),
-            title: const Text('الرصيد الحالي'),
-            subtitle: const Text('الملخص المالي'),
-            trailing: Text(
-              balance == null
-                  ? 'غير متاح'
-                  : '$balance ${_financialSummary['currency'] ?? 'USD'}',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Colors.green,
-                    fontWeight: FontWeight.bold,
+    final theme = Theme.of(context);
+    final customerId = widget.session['customer_id']?.toString();
+    return Column(
+      children: [
+        Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => CustomerStatementScreen(customerId: customerId),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor:
+                        theme.colorScheme.primary.withValues(alpha: 0.1),
+                    child: Icon(Icons.account_balance_wallet_outlined,
+                        color: theme.colorScheme.primary),
                   ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('الرصيد الحالي',
+                            style: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 3),
+                        Text('اضغط لعرض كشف الحساب',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                  if (_financialLoading && _financialSummary.isEmpty)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else
+                    Text(
+                      balance == null
+                          ? 'غير متاح'
+                          : formatMoney(
+                              balance,
+                              currency: _financialSummary['currency'] ?? 'USD',
+                            ),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.end,
+                    ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.chevron_left),
+                ],
+              ),
             ),
           ),
-          if (_financialError != null)
-            _buildInlineError(
-              _financialError!,
-              () => _retrySection(_fetchFinancialSummary),
+        ),
+        if (_financialError != null)
+          _buildInlineError(
+            _financialError!,
+            () => _retrySection(_fetchFinancialSummary),
+          ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _buildCustomerActionCard(
+                icon: Icons.chat_bubble_outline,
+                title: 'واتساب',
+                subtitle: _contactLoading
+                    ? 'جارٍ التحميل'
+                    : _supportWhatsApp.trim().isEmpty
+                        ? 'غير متاح حاليًا'
+                        : 'تواصل مع الدعم',
+                color: const Color(0xFF168C61),
+                onTap: _supportWhatsApp.trim().isEmpty
+                    ? null
+                    : _openSupportWhatsApp,
+              ),
             ),
-        ],
+            const SizedBox(width: 10),
+            const Expanded(child: ShamCashEntry(summary: true)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCustomerActionCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color color,
+    required VoidCallback? onTap,
+  }) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 94,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: color),
+                const SizedBox(height: 6),
+                Text(title,
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.bold)),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

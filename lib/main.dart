@@ -36,21 +36,34 @@ class _Startup extends StatefulWidget {
   State<_Startup> createState() => _StartupState();
 }
 
-class _StartupState extends State<_Startup> {
+class _StartupState extends State<_Startup>
+    with SingleTickerProviderStateMixin {
   ThemeMode? _theme;
   Object? _error;
+  late final AnimationController _logoFadeController;
+  late final Animation<double> _logoFade;
+  late final TickerFuture _logoFadeCompleted;
 
   @override
   void initState() {
     super.initState();
+    _logoFadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    _logoFade = CurvedAnimation(
+      parent: _logoFadeController,
+      curve: Curves.easeOutCubic,
+    );
+    _logoFadeCompleted = _logoFadeController.forward();
     _initialize();
   }
 
   Future<void> _initialize() async {
-    final startupTimer = Stopwatch()..start();
     setState(() => _error = null);
     try {
       await ApiService().init();
+      _preloadHomeData();
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.portraitUp,
         DeviceOrientation.portraitDown,
@@ -68,17 +81,39 @@ class _StartupState extends State<_Startup> {
                           ? ThemeMode.dark
                           : ThemeMode.light)
                       : ThemeMode.system;
-      final remaining = const Duration(seconds: 4) - startupTimer.elapsed;
-      if (remaining > Duration.zero) await Future<void>.delayed(remaining);
+      await _logoFadeCompleted;
       if (!mounted) return;
       setState(() => _theme = theme);
       unawaited(_initializeFirebaseNotifications());
     } catch (error, stack) {
       debugPrint('Startup failed: $error\n$stack');
-      final remaining = const Duration(seconds: 4) - startupTimer.elapsed;
-      if (remaining > Duration.zero) await Future<void>.delayed(remaining);
       if (mounted) setState(() => _error = error);
     }
+  }
+
+  void _preloadHomeData() {
+    if (ApiService().currentUser == null) return;
+    final products = ApiService().products;
+    unawaited(_preloadHomeRequest('new products', products.getNewProducts));
+    unawaited(_preloadHomeRequest('best sellers', products.getBestSellers));
+    unawaited(_preloadHomeRequest('product catalog', products.getProducts));
+  }
+
+  Future<void> _preloadHomeRequest(
+    String section,
+    Future<Map<String, dynamic>> Function() request,
+  ) async {
+    try {
+      await request();
+    } catch (error) {
+      debugPrint('Home data preload failed ($section): $error');
+    }
+  }
+
+  @override
+  void dispose() {
+    _logoFadeController.dispose();
+    super.dispose();
   }
 
   @override
@@ -100,8 +135,15 @@ class _StartupState extends State<_Startup> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Image.asset('assets/icon/app_logo.png',
-                    width: 96, height: 96, fit: BoxFit.contain),
+                FadeTransition(
+                  opacity: _logoFade,
+                  child: Image.asset(
+                    'assets/icon/app_logo.png',
+                    width: 192,
+                    height: 192,
+                    fit: BoxFit.contain,
+                  ),
+                ),
                 if (_error != null) ...[
                   const SizedBox(height: 24),
                   const Text(
@@ -113,6 +155,16 @@ class _StartupState extends State<_Startup> {
                   FilledButton.tonal(
                     onPressed: _initialize,
                     child: const Text('إعادة المحاولة'),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 28),
+                  const SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
                   ),
                 ],
               ],

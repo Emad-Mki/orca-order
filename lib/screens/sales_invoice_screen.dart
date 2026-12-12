@@ -767,19 +767,27 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     ('sham_cash_syp', 'شام كاش سوري'),
   ];
 
+  InputDecoration _compactInputDecoration(InputDecoration decoration) =>
+      decoration.copyWith(
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      );
+
   InputDecoration _boxInputDecoration(String label, String? method) {
     final color = CashBoxColors.forMethod(method);
-    return InputDecoration(
-      labelText: label,
-      labelStyle: color == null ? null : TextStyle(color: color),
-      enabledBorder: color == null
-          ? null
-          : OutlineInputBorder(borderSide: BorderSide(color: color)),
-      focusedBorder: color == null
-          ? null
-          : OutlineInputBorder(
-              borderSide: BorderSide(color: color, width: 2),
-            ),
+    return _compactInputDecoration(
+      InputDecoration(
+        labelText: label,
+        labelStyle: color == null ? null : TextStyle(color: color),
+        enabledBorder: color == null
+            ? null
+            : OutlineInputBorder(borderSide: BorderSide(color: color)),
+        focusedBorder: color == null
+            ? null
+            : OutlineInputBorder(
+                borderSide: BorderSide(color: color, width: 2),
+              ),
+      ),
     );
   }
 
@@ -851,8 +859,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                             ],
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
-                            decoration: InputDecoration(
-                                labelText: 'المبلغ ${line.currency}'),
+                            decoration: _compactInputDecoration(
+                              InputDecoration(
+                                  labelText: 'المبلغ ${line.currency}'),
+                            ),
                             onChanged: (_) => setState(() {}),
                           ),
                         ),
@@ -878,8 +888,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
-                              decoration: const InputDecoration(
-                                  labelText: 'المقابل USD'),
+                              decoration: _compactInputDecoration(
+                                const InputDecoration(labelText: 'المقابل USD'),
+                              ),
                               onChanged: (_) => setState(() {}),
                             ),
                           ),
@@ -894,8 +905,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                       decimal: true),
-                              decoration: const InputDecoration(
-                                  labelText: 'ل.س لكل USD'),
+                              decoration: _compactInputDecoration(
+                                const InputDecoration(labelText: 'ل.س لكل USD'),
+                              ),
                               onChanged: (_) => setState(() {}),
                             ),
                           ),
@@ -907,8 +919,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                           child: TextField(
                             controller: line.reference,
                             enabled: !_isSubmissionLocked,
-                            decoration: const InputDecoration(
-                                labelText: 'مرجع التحويل (اختياري)'),
+                            decoration: _compactInputDecoration(
+                              const InputDecoration(
+                                  labelText: 'مرجع التحويل (اختياري)'),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -916,8 +930,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                           child: TextField(
                             controller: line.note,
                             enabled: !_isSubmissionLocked,
-                            decoration: const InputDecoration(
-                                labelText: 'ملاحظة (اختياري)'),
+                            decoration: _compactInputDecoration(
+                              const InputDecoration(
+                                  labelText: 'ملاحظة (اختياري)'),
+                            ),
                           ),
                         ),
                       ],
@@ -1025,10 +1041,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       AppRole.accountant,
       AppRole.salesperson,
     }.contains(role);
-      final guided = GuidedTour(
-          accountId: canGuide
-              ? (session ?? const <String, dynamic>{})['user_id']?.toString()
-              : null,
+    final productListHeight = (MediaQuery.sizeOf(context).height * 0.28)
+        .clamp(150.0, 220.0)
+        .toDouble();
+    final guided = GuidedTour(
+      accountId: canGuide
+          ? (session ?? const <String, dynamic>{})['user_id']?.toString()
+          : null,
       name: 'invoice',
       targetCount: 4,
       ready: GuideCoordinator.ready,
@@ -1072,7 +1091,14 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _selectedGroup,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'المجموعة'),
+                      decoration: _compactInputDecoration(
+                        const InputDecoration(
+                          prefixIcon: Icon(Icons.category_outlined, size: 18),
+                          prefixIconConstraints:
+                              BoxConstraints(minWidth: 34, minHeight: 0),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
                       items: [
                         const DropdownMenuItem(
                             value: 'all', child: Text('كل المجموعات')),
@@ -1093,7 +1119,15 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _selectedSubGroup,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'الفرعية'),
+                      decoration: _compactInputDecoration(
+                        const InputDecoration(
+                          prefixIcon:
+                              Icon(Icons.account_tree_outlined, size: 18),
+                          prefixIconConstraints:
+                              BoxConstraints(minWidth: 34, minHeight: 0),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
                       items: [
                         const DropdownMenuItem(
                             value: 'all', child: Text('كل الفرعيات')),
@@ -1111,31 +1145,60 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                 ],
               ),
             ),
-            SizedBox(
-              height: 130,
+            Container(
+              height: productListHeight,
+              margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: theme.colorScheme.outlineVariant),
+              ),
               child: filteredProducts.isEmpty
                   ? const Center(child: Text('لا توجد مواد'))
                   : ListView.builder(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
                       itemCount: filteredProducts.length,
                       itemBuilder: (context, index) {
                         final product = filteredProducts[index];
-                        return ListTile(
-                          leading: ProductImageWidget(
-                            imageUrl: product.imageUrl,
-                            width: 42,
-                            height: 42,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          title: Text(product.name),
-                          subtitle: Text(
-                            '${product.code} · ${product.unit} · '
-                            '${product.price} USD · متاح: ${product.quantity}',
-                          ),
-                          trailing: IconButton(
-                            onPressed: _isSubmissionLocked
-                                ? null
-                                : () => _addProduct(product),
-                            icon: const Icon(Icons.add_circle_outline),
+                        return SizedBox(
+                          height: 58,
+                          child: ListTile(
+                            dense: true,
+                            visualDensity: VisualDensity.compact,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 10),
+                            minVerticalPadding: 2,
+                            leading: ProductImageWidget(
+                              imageUrl: product.imageUrl,
+                              width: 36,
+                              height: 36,
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            title: Text(
+                              product.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '${product.code} · ${product.unit} · '
+                              '${product.price} USD · متاح: ${product.quantity}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            trailing: IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(
+                                  width: 44, height: 44),
+                              padding: EdgeInsets.zero,
+                              onPressed: _isSubmissionLocked
+                                  ? null
+                                  : () => _addProduct(product),
+                              icon: const Icon(Icons.add_circle_outline,
+                                  size: 21),
+                            ),
                           ),
                         );
                       },
@@ -1184,6 +1247,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                             Row(
                               children: [
                                 IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints.tightFor(
+                                      width: 44, height: 44),
+                                  padding: EdgeInsets.zero,
                                   onPressed:
                                       _isSubmissionLocked || line.quantity <= 1
                                           ? null
@@ -1194,6 +1261,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                 ),
                                 Text('${line.quantity}'),
                                 IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints.tightFor(
+                                      width: 44, height: 44),
+                                  padding: EdgeInsets.zero,
                                   onPressed: _isSubmissionLocked
                                       ? null
                                       : () => setState(() => _cart[code] =
@@ -1213,11 +1284,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
                                             decimal: true),
-                                    decoration: InputDecoration(
-                                      labelText: 'سعر الوحدة USD',
-                                      errorText: line.unitPrice <= 0
-                                          ? 'السعر يجب أن يكون أكبر من صفر'
-                                          : null,
+                                    decoration: _compactInputDecoration(
+                                      InputDecoration(
+                                        labelText: 'سعر الوحدة USD',
+                                        errorText: line.unitPrice <= 0
+                                            ? 'السعر يجب أن يكون أكبر من صفر'
+                                            : null,
+                                      ),
                                     ),
                                     onChanged: (value) {
                                       final price =
@@ -1230,6 +1303,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                   ),
                                 ),
                                 IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints.tightFor(
+                                      width: 44, height: 44),
+                                  padding: EdgeInsets.zero,
                                   onPressed: _isSubmissionLocked
                                       ? null
                                       : () => _removeCartLine(code),
@@ -1252,8 +1329,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                               enabled: !_isSubmissionLocked,
                               minLines: 1,
                               maxLines: 3,
-                              decoration: const InputDecoration(
-                                  labelText: 'ملاحظة المادة'),
+                              decoration: _compactInputDecoration(
+                                const InputDecoration(
+                                    labelText: 'ملاحظة المادة'),
+                              ),
                               onChanged: (value) => setState(() =>
                                   _cart[code] = line.copyWith(note: value)),
                             ),
@@ -1268,8 +1347,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                     DropdownButtonFormField<String>(
                         initialValue: _customerId ?? 'CUS-SHOP',
                         isExpanded: true,
-                        decoration:
-                            const InputDecoration(labelText: 'حساب الزبون'),
+                        decoration: _compactInputDecoration(
+                          const InputDecoration(labelText: 'حساب الزبون'),
+                        ),
                         items: [
                           const DropdownMenuItem(
                               value: 'CUS-SHOP',
@@ -1303,34 +1383,48 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                           : 'إعادة محاولة إضافة الزبون'),
                     ),
                   ),
-                  TextField(
-                    controller: _buyerName,
-                    enabled: !_isSubmissionLocked,
-                    decoration: const InputDecoration(
-                        labelText: 'اسم المشتري (اختياري)'),
-                  ),
-                  TextField(
-                    controller: _buyerPhone,
-                    enabled: !_isSubmissionLocked,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                        labelText: 'هاتف المشتري (اختياري)'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _buyerName,
+                          enabled: !_isSubmissionLocked,
+                          decoration: _compactInputDecoration(
+                            const InputDecoration(labelText: 'اسم المشتري'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _buyerPhone,
+                          enabled: !_isSubmissionLocked,
+                          keyboardType: TextInputType.phone,
+                          decoration: _compactInputDecoration(
+                            const InputDecoration(labelText: 'هاتف المشتري'),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   TextField(
                     controller: _notes,
                     enabled: !_isSubmissionLocked,
                     minLines: 1,
                     maxLines: 4,
-                    decoration: const InputDecoration(labelText: 'ملاحظات'),
+                    decoration: _compactInputDecoration(
+                      const InputDecoration(labelText: 'ملاحظات'),
+                    ),
                   ),
                   TextField(
                     controller: _discount,
                     enabled: !_isSubmissionLocked,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'الحسم (مبلغ USD أو نسبة مثل 10%)',
-                      isDense: true,
+                    decoration: _compactInputDecoration(
+                      const InputDecoration(
+                        labelText: 'الحسم (مبلغ USD أو نسبة مثل 10%)',
+                      ),
                     ),
                     onChanged: (_) => setState(() {}),
                   ),
@@ -1339,9 +1433,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                       controller: _discountReason,
                       enabled: !_isSubmissionLocked,
                       maxLength: 160,
-                      decoration: const InputDecoration(
-                        labelText: 'سبب الحسم (إلزامي)',
-                        isDense: true,
+                      decoration: _compactInputDecoration(
+                        const InputDecoration(
+                          labelText: 'سبب الحسم (إلزامي)',
+                        ),
                       ),
                     ),
                   SwitchListTile(
@@ -1419,78 +1514,85 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             ),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 2,
-                  children: [
-                    Text('الأصناف: ${_cart.length}',
-                        style: theme.textTheme.bodySmall),
-                    Text(
-                        'الكمية: ${_cart.values.fold<int>(0, (s, l) => s + l.quantity)}',
-                        style: theme.textTheme.bodySmall),
-                    Text(
-                        'الإجمالي: ${formatMoneyShort(_subtotal, currency: 'USD', decimalPlaces: _decimals('USD'))}',
-                        style: theme.textTheme.bodySmall),
-                    Text(
-                        'الحسم: ${formatMoneyShort(_discountValue, currency: 'USD', decimalPlaces: _decimals('USD'))}',
-                        style: theme.textTheme.bodySmall),
-                    Text(
-                        'النقديات: ${formatMoneyShort(_receivedUsd, currency: 'USD', decimalPlaces: _decimals('USD'))}',
-                        style: theme.textTheme.bodySmall),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'صافي الفاتورة ${formatMoneyShort(_netTotal, currency: 'USD', decimalPlaces: _decimals('USD'))}',
-                        style: theme.textTheme.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        _previewNetPaid > _netTotal + 0.005
-                            ? 'رصيد دائن ${formatMoneyShort(_previewNetPaid - _netTotal, currency: 'USD', decimalPlaces: _decimals('USD'))}'
-                            : 'متبقٍ ${formatMoneyShort(max(0, _netTotal - _previewNetPaid), currency: 'USD', decimalPlaces: _decimals('USD'))}',
-                        textAlign: TextAlign.end,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: target(
-                    3,
-                    'اختر الزبون وأدخل الدفعات في نموذج الفاتورة، ثم راجعها قبل الحفظ.',
-                    FilledButton.icon(
-                        onPressed: _submitting ? null : _reviewAndSubmit,
-                        icon: _submitting
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.receipt_long),
-                        label: Text(
-                          _submitting
-                              ? 'جارٍ الحفظ...'
-                              : _requestId == null
-                                  ? 'مراجعة وحفظ الفاتورة'
-                                  : 'إعادة المحاولة بنفس البيانات',
-                        )),
+        bottomNavigationBar: Material(
+          elevation: 8,
+          color: theme.colorScheme.surface,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    children: [
+                      Text('الأصناف: ${_cart.length}',
+                          style: theme.textTheme.bodySmall),
+                      Text(
+                          'الكمية: ${_cart.values.fold<int>(0, (s, l) => s + l.quantity)}',
+                          style: theme.textTheme.bodySmall),
+                      Text(
+                          'الإجمالي: ${formatMoneyShort(_subtotal, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                          style: theme.textTheme.bodySmall),
+                      Text(
+                          'الحسم: ${formatMoneyShort(_discountValue, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                          style: theme.textTheme.bodySmall),
+                      Text(
+                          'النقديات: ${formatMoneyShort(_receivedUsd, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                          style: theme.textTheme.bodySmall),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'صافي الفاتورة ${formatMoneyShort(_netTotal, currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          _previewNetPaid > _netTotal + 0.005
+                              ? 'رصيد دائن ${formatMoneyShort(_previewNetPaid - _netTotal, currency: 'USD', decimalPlaces: _decimals('USD'))}'
+                              : 'متبقٍ ${formatMoneyShort(max(0, _netTotal - _previewNetPaid), currency: 'USD', decimalPlaces: _decimals('USD'))}',
+                          textAlign: TextAlign.end,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: target(
+                      3,
+                      'اختر الزبون وأدخل الدفعات في نموذج الفاتورة، ثم راجعها قبل الحفظ.',
+                      FilledButton.icon(
+                          onPressed: _submitting ? null : _reviewAndSubmit,
+                          icon: _submitting
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.receipt_long),
+                          label: Text(
+                            _submitting
+                                ? 'جارٍ الحفظ...'
+                                : _requestId == null
+                                    ? 'مراجعة وحفظ الفاتورة'
+                                    : 'إعادة المحاولة بنفس البيانات',
+                          )),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
