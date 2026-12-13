@@ -22,6 +22,7 @@ import '../utils/number_utils.dart';
 import 'screens.dart';
 import 'product_favorites_screen.dart';
 import 'image_diagnostics_screen.dart';
+import 'sales_invoice_report_screen.dart';
 
 class HomePage extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -768,6 +769,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const SalesInvoiceScreen())),
         _buildMenuOption(Icons.receipt_long, 'فواتيري ومقبوضاتي',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
+        _buildMenuOption(Icons.assessment_outlined, 'تقرير فواتيري',
+            () => _navigate(const SalesInvoiceReportScreen())),
       ]);
     }
 

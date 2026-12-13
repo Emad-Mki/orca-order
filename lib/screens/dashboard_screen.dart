@@ -111,7 +111,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       context,
       'يرجى الانتظار قليلًا قبل التحديث مجددًا'
       '${seconds > 0 ? ' (باقي $seconds ثانية)' : ''}',
-      duration: const Duration(seconds: 2),
     );
   }
 

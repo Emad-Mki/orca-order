@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
+import '../core/app_toast.dart';
 import '../services/api_service.dart';
 
 /// شاشة تسجيل الدخول
@@ -38,6 +39,13 @@ class _LoginPageState extends State<LoginPage> {
   void initState() {
     super.initState();
     _error = widget.initialNotice;
+    if (widget.initialNotice != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          AppToast.show(context, widget.initialNotice!, isError: true);
+        }
+      });
+    }
     _restoreLoginState();
     _checkBiometrics();
   }
@@ -151,23 +159,10 @@ class _LoginPageState extends State<LoginPage> {
         }
       }
       if (data['previous_sessions_revoked'] == true && mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('تم تسجيل الدخول من جهاز آخر'),
-            content: const Text(
-              'تم إنهاء الجلسات السابقة لهذا الحساب.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('متابعة'),
-              ),
-            ],
-          ),
-        );
+        AppToast.warning('تم إنهاء الجلسات السابقة لهذا الحساب.');
       }
       if (!mounted) return;
+      AppToast.success('تم تسجيل الدخول بنجاح');
       widget.onLoginSuccess(sessionData);
     } catch (e) {
       if (mounted) {
@@ -175,8 +170,13 @@ class _LoginPageState extends State<LoginPage> {
           final seconds = e.details?['remaining_seconds'];
           if (seconds is num) _startLockCountdown(seconds.ceil());
           setState(() => _error = e.message);
+          AppToast.warning(
+            'الحساب مقفل مؤقتًا',
+            seconds is num ? 'حاول مجددًا بعد ${seconds.ceil()} ثانية.' : null,
+          );
         } else {
-          setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+          setState(() => _error = AppToast.messageForError(e));
+          AppToast.show(context, AppToast.messageForError(e), isError: true);
         }
       }
     } finally {
@@ -242,21 +242,10 @@ class _LoginPageState extends State<LoginPage> {
         );
       }
       if (data['previous_sessions_revoked'] == true) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('تم تسجيل الدخول من جهاز آخر'),
-            content: const Text('تم إنهاء الجلسات السابقة لهذا الحساب.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('متابعة'),
-              ),
-            ],
-          ),
-        );
+        AppToast.warning('تم إنهاء الجلسات السابقة لهذا الحساب.');
       }
       if (!mounted) return;
+      AppToast.success('تم تسجيل الدخول بنجاح');
       widget.onLoginSuccess(session);
     } on ApiException catch (error) {
       if (error.code == 'LOCKED') {
@@ -267,9 +256,19 @@ class _LoginPageState extends State<LoginPage> {
         setState(() {
           _error = error.code == 'SESSION_REVOKED'
               ? 'تم تسجيل الدخول بحسابك من جهاز آخر. أدخل كلمة المرور للمتابعة.'
-              : error.message;
+              : AppToast.messageForError(error);
           if (error.code == 'SESSION_REVOKED') _biometricReady = false;
         });
+        if (error.code == 'LOCKED') {
+          final seconds = error.details?['remaining_seconds'];
+          AppToast.warning(
+            'الحساب مقفل مؤقتًا',
+            seconds is num ? 'حاول مجددًا بعد ${seconds.ceil()} ثانية.' : null,
+          );
+        } else {
+          AppToast.show(context, AppToast.messageForError(error),
+              isError: true);
+        }
       }
     } on PlatformException {
       await ApiService().auth.forgetBiometricData();

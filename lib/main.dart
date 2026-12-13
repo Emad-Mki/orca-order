@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:toastification/toastification.dart';
 
+import 'core/app_toast.dart';
 import 'providers/image_scan_provider.dart';
 import 'providers/notification_provider.dart';
 import 'repositories/repositories.dart';
@@ -496,106 +498,148 @@ class OrcaAppState extends State<OrcaApp>
       );
     }
 
-    return MultiProvider(
-      key: ValueKey(_sessionGeneration),
-      providers: [
-        Provider<AppDatabase>.value(value: _database),
-        ProxyProvider<AppDatabase, LocalRepository>(
-          update: (_, db, __) => LocalRepository(db),
-        ),
-        ChangeNotifierProvider(create: (_) {
-          final authProvider = AuthProvider(_authRepository);
-          final user = ApiService().currentUser;
-          if (user != null) {
-            authProvider.updateUser(User.fromJson(user));
-          }
-          return authProvider;
-        }),
-        ChangeNotifierProvider(create: (_) => OrdersProvider(_orderRepository)),
-        ChangeNotifierProvider(
-            create: (_) => OrderDetailProvider(_orderRepository)),
-        ChangeNotifierProvider(
-            create: (_) => ProductsProvider(_productRepository)),
-        ChangeNotifierProvider(
-            create: (_) => CustomerProvider(_customerRepository)),
-        ChangeNotifierProvider(
-          create: (_) => NotificationProvider(NotificationRepository()),
-        ),
-        ChangeNotifierProvider<AppUpdateService>.value(
-          value: _appUpdateService,
-        ),
-        ChangeNotifierProvider<ImageScanProvider>.value(
-          value: _imageScan,
-        ),
-        ChangeNotifierProxyProvider<LocalRepository, DraftsProvider>(
-          create: (context) => DraftsProvider(context.read<LocalRepository>()),
-          update: (context, localRepo, previous) =>
-              previous ?? DraftsProvider(localRepo),
-        ),
-      ],
-      child: Directionality(
-        textDirection: TextDirection.rtl,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            RepaintBoundary(
-              key: _appBoundaryKey,
-              child: MaterialApp(
-                navigatorKey: DeepLinkService.navigatorKey,
-                title: 'Orca Order',
-                debugShowCheckedModeBanner: false,
-                builder: (context, child) {
-                  final theme = Theme.of(context);
-                  final statusBarColor = theme.appBarTheme.backgroundColor ??
-                      theme.colorScheme.primary;
-                  final isDark = theme.brightness == Brightness.dark;
-                  return AnnotatedRegion<SystemUiOverlayStyle>(
-                    value: SystemUiOverlayStyle(
-                      statusBarColor: statusBarColor,
-                      statusBarIconBrightness: Brightness.light,
-                      statusBarBrightness:
-                          isDark ? Brightness.dark : Brightness.light,
-                      systemNavigationBarColor: theme.colorScheme.surface,
-                      systemNavigationBarIconBrightness:
-                          isDark ? Brightness.light : Brightness.dark,
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          MultiProvider(
+            key: ValueKey(_sessionGeneration),
+            providers: [
+              Provider<AppDatabase>.value(value: _database),
+              ProxyProvider<AppDatabase, LocalRepository>(
+                update: (_, db, __) => LocalRepository(db),
+              ),
+              ChangeNotifierProvider(create: (_) {
+                final authProvider = AuthProvider(_authRepository);
+                final user = ApiService().currentUser;
+                if (user != null) {
+                  authProvider.updateUser(User.fromJson(user));
+                }
+                return authProvider;
+              }),
+              ChangeNotifierProvider(
+                  create: (_) => OrdersProvider(_orderRepository)),
+              ChangeNotifierProvider(
+                  create: (_) => OrderDetailProvider(_orderRepository)),
+              ChangeNotifierProvider(
+                  create: (_) => ProductsProvider(_productRepository)),
+              ChangeNotifierProvider(
+                  create: (_) => CustomerProvider(_customerRepository)),
+              ChangeNotifierProvider(
+                  create: (_) =>
+                      NotificationProvider(NotificationRepository())),
+              ChangeNotifierProvider<AppUpdateService>.value(
+                  value: _appUpdateService),
+              ChangeNotifierProvider<ImageScanProvider>.value(
+                  value: _imageScan),
+              ChangeNotifierProxyProvider<LocalRepository, DraftsProvider>(
+                create: (context) =>
+                    DraftsProvider(context.read<LocalRepository>()),
+                update: (context, localRepo, previous) =>
+                    previous ?? DraftsProvider(localRepo),
+              ),
+            ],
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(
+                    key: _appBoundaryKey,
+                    child: ToastificationWrapper(
+                      config: AppToast.config,
+                      child: MaterialApp(
+                        navigatorKey: DeepLinkService.navigatorKey,
+                        title: 'Orca Order',
+                        debugShowCheckedModeBanner: false,
+                        builder: (context, child) {
+                          final theme = Theme.of(context);
+                          final statusBarColor =
+                              theme.appBarTheme.backgroundColor ??
+                                  theme.colorScheme.primary;
+                          final isDark = theme.brightness == Brightness.dark;
+                          return ToastificationConfigProvider(
+                            config: AppToast.config,
+                            child: AnnotatedRegion<SystemUiOverlayStyle>(
+                              value: SystemUiOverlayStyle(
+                                statusBarColor: statusBarColor,
+                                statusBarIconBrightness: Brightness.light,
+                                statusBarBrightness:
+                                    isDark ? Brightness.dark : Brightness.light,
+                                systemNavigationBarColor:
+                                    theme.colorScheme.surface,
+                                systemNavigationBarIconBrightness:
+                                    isDark ? Brightness.light : Brightness.dark,
+                              ),
+                              child: SafeArea(
+                                bottom: true,
+                                child: child ?? const SizedBox.shrink(),
+                              ),
+                            ),
+                          );
+                        },
+                        theme: AppTheme.lightTheme,
+                        darkTheme: AppTheme.darkTheme,
+                        themeMode: _themeMode,
+                        localizationsDelegates: const [
+                          GlobalMaterialLocalizations.delegate,
+                          GlobalWidgetsLocalizations.delegate,
+                          GlobalCupertinoLocalizations.delegate,
+                        ],
+                        supportedLocales: const [
+                          Locale('ar'),
+                          Locale('en'),
+                        ],
+                        locale: const Locale('ar'),
+                        home: _session == null
+                            ? LoginPage(
+                                onLoginSuccess: _saveSession,
+                                initialNotice: _sessionNotice,
+                              )
+                            : _mustChangePassword(_session!)
+                                ? ForcePasswordChangeScreen(onComplete: _logout)
+                                : HomePage(
+                                    session: _session!,
+                                    onLogout: _logout,
+                                    tutorialGate: _updateCheckSettled.future,
+                                  ),
+                      ),
                     ),
-                    child: SafeArea(
-                      bottom: true,
-                      child: child ?? const SizedBox.shrink(),
-                    ),
-                  );
-                },
-                theme: AppTheme.lightTheme,
-                darkTheme: AppTheme.darkTheme,
-                themeMode: _themeMode,
-                localizationsDelegates: const [
-                  GlobalMaterialLocalizations.delegate,
-                  GlobalWidgetsLocalizations.delegate,
-                  GlobalCupertinoLocalizations.delegate,
+                  ),
+                  if (_themeSnapshot != null)
+                    _buildThemeRevealOverlay(_themeSnapshot!),
                 ],
-                supportedLocales: const [
-                  Locale('ar'),
-                  Locale('en'),
-                ],
-                locale: const Locale('ar'),
-                home: _session == null
-                    ? LoginPage(
-                        onLoginSuccess: _saveSession,
-                        initialNotice: _sessionNotice,
-                      )
-                    : _mustChangePassword(_session!)
-                        ? ForcePasswordChangeScreen(onComplete: _logout)
-                        : HomePage(
-                            session: _session!,
-                            onLogout: _logout,
-                            tutorialGate: _updateCheckSettled.future,
-                          ),
               ),
             ),
-            if (_themeSnapshot != null)
-              _buildThemeRevealOverlay(_themeSnapshot!),
-          ],
-        ),
+          ),
+          MediaQuery.fromView(
+            view: View.of(context),
+            child: Builder(
+              builder: (context) {
+                final dark = _themeMode == ThemeMode.dark ||
+                    (_themeMode == ThemeMode.system &&
+                        MediaQuery.platformBrightnessOf(context) ==
+                            Brightness.dark);
+                return Theme(
+                  data: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
+                  child: Localizations(
+                    locale: const Locale('ar'),
+                    delegates: const [
+                      GlobalMaterialLocalizations.delegate,
+                      GlobalWidgetsLocalizations.delegate,
+                      GlobalCupertinoLocalizations.delegate,
+                    ],
+                    child: ToastificationConfigProvider(
+                      config: AppToast.config,
+                      child: Overlay(key: AppToast.overlayKey),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

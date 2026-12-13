@@ -153,7 +153,6 @@ class _ProductsScreenState extends State<ProductsScreen>
     AppToast.show(
       context,
       'يرجى الانتظار ${seconds > 0 ? '$seconds ثانية' : 'قليلًا'} قبل التحديث مجددًا',
-      duration: const Duration(seconds: 2),
     );
     Future<void>.delayed(const Duration(seconds: 2)).then((_) {
       _throttleNoticeShown = false;

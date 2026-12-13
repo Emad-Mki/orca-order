@@ -7,6 +7,7 @@ import '../models/audit_log_entry.dart';
 import '../providers/audit_log_provider.dart';
 import '../services/api_service.dart';
 import '../services/audit_export_service.dart';
+import '../core/app_toast.dart';
 import 'audit_filters_screen.dart';
 import 'audit_log_detail_screen.dart';
 
@@ -113,57 +114,49 @@ class _AuditLogViewState extends State<_AuditLogView> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => AuditLogDetailScreen(entry: entry, session: widget.session),
+        builder: (_) =>
+            AuditLogDetailScreen(entry: entry, session: widget.session),
       ),
     );
   }
 
   Future<void> _exportCsv(AuditLogProvider provider) async {
-    final messenger = ScaffoldMessenger.of(context);
     final box = context.findRenderObject() as RenderBox?;
-    final origin = box != null ? box.localToGlobal(Offset.zero) & box.size : null;
+    final origin =
+        box != null ? box.localToGlobal(Offset.zero) & box.size : null;
     try {
       final result = await provider.exportFiltered();
+      if (!mounted) return;
       if (result.logs.isEmpty) {
-        messenger.showSnackBar(const SnackBar(content: Text('لا توجد سجلات للتصدير')));
+        AppToast.info('لا توجد سجلات للتصدير');
         return;
       }
       await shareAuditCsv(buildAuditCsv(result.logs), origin: origin);
+      if (!mounted) return;
       if (result.truncated) {
-        messenger.showSnackBar(SnackBar(
-          content: Text('تم تصدير أول ${result.logs.length} سجل فقط (الحد الأقصى)'),
-        ));
+        AppToast.warning(
+            'تم تصدير أول ${result.logs.length} سجل فقط (الحد الأقصى)');
       }
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('تعذر التصدير: $e')));
+      if (mounted) AppToast.showError(e);
     }
   }
 
   Future<void> _verifyIntegrity() async {
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final res = await ApiService().admin.verifyAuditIntegrity();
       if (!mounted) return;
       final ok = res['ok'] == true;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(ok ? 'سلامة السجل سليمة' : 'تم اكتشاف تلاعب في السجل'),
-          content: Text(
-            'تم فحص ${res['checked'] ?? 0} سجل في الورقة الحالية '
-            'و${res['archive_checked'] ?? 0} سجل في الأرشيف.\n'
-            'السجلات المتلفة: ${res['broken_count'] ?? 0} (الأرشيف: ${res['archive_broken_rows'] ?? 0})',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('إغلاق'),
-            ),
-          ],
-        ),
-      );
+      final details = 'تم فحص ${res['checked'] ?? 0} سجل في الورقة الحالية '
+          'و${res['archive_checked'] ?? 0} سجل في الأرشيف.\n'
+          'السجلات المتلفة: ${res['broken_count'] ?? 0} (الأرشيف: ${res['archive_broken_rows'] ?? 0})';
+      if (ok) {
+        AppToast.success('سلامة السجل سليمة', details);
+      } else {
+        AppToast.warning('تم اكتشاف تلاعب في السجل', details);
+      }
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('تعذر فحص السلامة: $e')));
+      if (mounted) AppToast.showError(e);
     }
   }
 
@@ -215,7 +208,8 @@ class _AuditLogViewState extends State<_AuditLogView> {
       children
         ..add(_SummaryCard(summary: provider.summary))
         ..add(const SizedBox(height: 10))
-        ..add(_SearchField(controller: _searchController, onChanged: _onSearchChanged))
+        ..add(_SearchField(
+            controller: _searchController, onChanged: _onSearchChanged))
         ..add(const SizedBox(height: 8))
         ..add(_QuickFilters(provider: provider))
         ..add(const SizedBox(height: 8));
@@ -291,7 +285,9 @@ AuditVisual auditVisualFor(AuditLogEntry entry) {
   if (action.contains('STATUS')) {
     return (icon: Icons.sync_alt, color: Colors.blue);
   }
-  if (action.contains('CREATE') || action.contains('ADD') || action.contains('NEW')) {
+  if (action.contains('CREATE') ||
+      action.contains('ADD') ||
+      action.contains('NEW')) {
     return (icon: Icons.add_circle_outline, color: Colors.green);
   }
   if (action.contains('BACKUP') || action.contains('RESTORE')) {
@@ -353,15 +349,25 @@ class _SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final topUser = summary.topUsers.isEmpty ? '—' : summary.topUsers.first.user;
+    final topUser =
+        summary.topUsers.isEmpty ? '—' : summary.topUsers.first.user;
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         child: Row(
           children: [
-            _StatTile(label: 'عمليات اليوم', value: '${summary.todayCount}', color: scheme.primary),
-            _StatTile(label: 'فاشلة اليوم', value: '${summary.todayFailed}', color: scheme.error),
-            _StatTile(label: 'الأكثر نشاطاً', value: topUser, color: scheme.onSurface),
+            _StatTile(
+                label: 'عمليات اليوم',
+                value: '${summary.todayCount}',
+                color: scheme.primary),
+            _StatTile(
+                label: 'فاشلة اليوم',
+                value: '${summary.todayFailed}',
+                color: scheme.error),
+            _StatTile(
+                label: 'الأكثر نشاطاً',
+                value: topUser,
+                color: scheme.onSurface),
           ],
         ),
       ),
@@ -374,7 +380,8 @@ class _StatTile extends StatelessWidget {
   final String value;
   final Color color;
 
-  const _StatTile({required this.label, required this.value, required this.color});
+  const _StatTile(
+      {required this.label, required this.value, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -385,12 +392,15 @@ class _StatTile extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color),
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.bold, color: color),
           ),
           const SizedBox(height: 2),
           Text(
             label,
-            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -470,7 +480,8 @@ class _AuditTileState extends State<_AuditTile> {
     final entry = widget.entry;
     final scheme = Theme.of(context).colorScheme;
     final visual = auditVisualFor(entry);
-    final title = entry.description.isNotEmpty ? entry.description : entry.action;
+    final title =
+        entry.description.isNotEmpty ? entry.description : entry.action;
     final who = [
       if (entry.module.isNotEmpty) auditModuleLabel(entry.module),
       if (entry.role.isNotEmpty) auditRoleLabel(entry.role),
@@ -499,13 +510,15 @@ class _AuditTileState extends State<_AuditTile> {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(fontWeight: FontWeight.w600, height: 1.4),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, height: 1.4),
                     ),
                     const SizedBox(height: 4),
                     if (who.isNotEmpty)
                       Text(
                         who,
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant),
                       ),
                     const SizedBox(height: 4),
                     Wrap(
@@ -519,10 +532,12 @@ class _AuditTileState extends State<_AuditTile> {
                           _TagChip(text: 'فشل', color: scheme.error),
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(() => _showFullDate = !_showFullDate),
+                          onTap: () =>
+                              setState(() => _showFullDate = !_showFullDate),
                           child: Text(
                             _showFullDate ? entry.timestampDisplay : relative,
-                            style: TextStyle(fontSize: 12, color: scheme.primary),
+                            style:
+                                TextStyle(fontSize: 12, color: scheme.primary),
                           ),
                         ),
                       ],
@@ -554,7 +569,8 @@ class _TagChip extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+        style:
+            TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
       ),
     );
   }
@@ -565,7 +581,8 @@ class _SkeletonTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08);
+    final color =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08);
     return Container(
       height: 72,
       margin: const EdgeInsets.only(bottom: 8),
@@ -586,7 +603,8 @@ class _EmptyState extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 48),
       child: Column(
         children: [
-          Icon(Icons.inbox_outlined, size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          Icon(Icons.inbox_outlined,
+              size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
           const SizedBox(height: 12),
           const Text('لا توجد عمليات مطابقة للفلاتر الحالية'),
         ],
@@ -607,7 +625,8 @@ class _ErrorState extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 48),
       child: Column(
         children: [
-          Icon(Icons.error_outline, size: 56, color: Theme.of(context).colorScheme.error),
+          Icon(Icons.error_outline,
+              size: 56, color: Theme.of(context).colorScheme.error),
           const SizedBox(height: 12),
           Text(message, textAlign: TextAlign.center),
           const SizedBox(height: 16),

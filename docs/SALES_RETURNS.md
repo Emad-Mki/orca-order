@@ -61,9 +61,20 @@ as a PDF using the existing invoice template, including the original source
 reference and per-item discount/net values. Repeated creation requests reuse
 `client_request_id`; create/approval, credit allocation, quantity checks, and
 stock receipt are protected by a script lock.
+Stock receipt attempts to restore its stock, item and header snapshots and
+remove newly written movement/audit rows if a write throws. A failed
+compensation produces `SALES_RETURN_RECEIPT_ROLLBACK_FAILED` for manual review.
+This is not a transaction: abrupt termination or a rollback failure can still
+require manual reconciliation before retrying.
 
-Cash refunds in SYP require an explicit applicable exchange rate and reference;
-the system does not infer a historical rate. Excess invoice-credit value is
+Cash refunds in SYP require an explicit applicable exchange rate; the system
+does not infer a historical rate. If the refund reference is blank, the server
+uses the return ID on both the payment and return allocation; a supplied
+reference is preserved. Existing sales-invoice stock posting subtracts the
+stored line quantity without multiplying by `unit_factor`, and the current
+return receipt restores the stored return quantity. Multiplying only the return by the factor would
+overstate stock. Correct unit conversion requires a separately approved change
+to sales posting and a strategy for historical records. Excess invoice-credit value is
 issued as an explicit customer credit rather than reducing the invoice below
 zero. Credit allocation to another invoice is limited to posted USD invoices
 belonging to the same customer. Legacy invoice-less returns, manager approval thresholds, return

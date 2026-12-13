@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:shimmer/shimmer.dart';
 
 import '../models/voucher_models.dart';
+import '../core/app_toast.dart';
 import '../providers/vouchers_provider.dart';
 import '../services/api_service.dart';
 import '../services/voucher_pdf_service.dart';
@@ -78,8 +79,7 @@ String _signedAmount(VoucherItem item) {
   return '$sign$amount ${item.currency}';
 }
 
-String _fmtDate(DateTime date) =>
-    '${date.year.toString().padLeft(4, '0')}-'
+String _fmtDate(DateTime date) => '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-'
     '${date.day.toString().padLeft(2, '0')}';
 
@@ -549,8 +549,8 @@ class _VoucherCard extends StatelessWidget {
       _methodLabel(item.method.isNotEmpty ? item.method : item.paymentMethod),
       if (item.boxType.isNotEmpty) 'الصندوق ${item.boxType}',
     ].join(' · ');
-    final muted = theme.textTheme.bodySmall
-        ?.copyWith(color: scheme.onSurfaceVariant);
+    final muted =
+        theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
     final boxColor = CashBoxColors.forBox(item.boxType, item.currency) ??
         scheme.onSurfaceVariant;
     final date = _dateText(item);
@@ -651,8 +651,7 @@ class _VoucherCard extends StatelessWidget {
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                       color: color,
-                      decoration:
-                          reversed ? TextDecoration.lineThrough : null,
+                      decoration: reversed ? TextDecoration.lineThrough : null,
                     ),
                   ),
                 ),
@@ -681,7 +680,10 @@ class _VoucherDetailSheet extends StatelessWidget {
       ('الحالة', _statusLabel(item)),
       ('رقم السند', item.paymentId),
       ('الطرف', item.counterpartyName),
-      ('طريقة الدفع', _methodLabel(item.method.isNotEmpty ? item.method : item.paymentMethod)),
+      (
+        'طريقة الدفع',
+        _methodLabel(item.method.isNotEmpty ? item.method : item.paymentMethod)
+      ),
       ('الصندوق', item.boxType),
       ('العملة', item.currency),
       if (item.currency != 'USD')
@@ -728,7 +730,8 @@ class _VoucherDetailSheet extends StatelessWidget {
             textAlign: TextAlign.center,
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
-              color: item.isIn ? Colors.green.shade600 : theme.colorScheme.error,
+              color:
+                  item.isIn ? Colors.green.shade600 : theme.colorScheme.error,
               decoration: reversed ? TextDecoration.lineThrough : null,
             ),
           ),
@@ -798,7 +801,6 @@ class _VoucherDetailSheet extends StatelessWidget {
     BuildContext context, {
     required List<(String, String)> rows,
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
     final title = item.kind == 'voucher' ? 'سند دفع' : 'سند قبض';
     final amountText = _signedAmount(item);
     final now = DateTime.now();
@@ -814,9 +816,7 @@ class _VoucherDetailSheet extends StatelessWidget {
         generatedAt: generatedAt,
       );
     } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('تعذّر إنشاء ملف PDF للسند')),
-      );
+      if (context.mounted) AppToast.error('تعذّر إنشاء ملف PDF للسند');
     }
   }
 
@@ -824,23 +824,21 @@ class _VoucherDetailSheet extends StatelessWidget {
     BuildContext context,
     VouchersProvider provider,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final reason = await showDialog<String>(
       context: context,
       builder: (_) => const _CancelReasonDialog(),
     );
-    if (reason == null) return;
+    if (reason == null || !context.mounted) return;
     try {
       final message = await provider.cancelVoucher(item, reason);
+      if (!context.mounted) return;
+      AppToast.success(message);
       navigator.pop();
-      messenger.showSnackBar(SnackBar(content: Text(message)));
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(e is StateError ? e.message : 'تعذّر إلغاء السند'),
-        ),
-      );
+      if (context.mounted) {
+        AppToast.error(e is StateError ? e.message : 'تعذّر إلغاء السند');
+      }
     }
   }
 }

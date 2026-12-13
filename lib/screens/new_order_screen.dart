@@ -680,7 +680,6 @@ class _NewOrderScreenState extends State<NewOrderScreen>
               context,
               'يرجى الانتظار قليلًا قبل التحديث مجددًا'
               '${seconds > 0 ? ' (باقي $seconds ثانية)' : ''}',
-              duration: const Duration(seconds: 2),
             );
           }
         } else {
@@ -1624,8 +1623,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                 'تم إرسال الطلب، لكن تعذر حذف مسودته المحلية: ${draftsProvider.error}');
           }
         }
-        AppToast.show(context, 'تم إرسال الطلب بنجاح');
         if (mounted) {
+          AppToast.show(context, 'تم إرسال الطلب بنجاح');
           setState(() => _cart.clear());
           if (fromReviewDialog) {
             navigator.pop();
@@ -1664,13 +1663,15 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           _clientRequestId = pendingId;
         }
       }
-      AppToast.show(
+      if (mounted) {
+        AppToast.show(
           context,
           e is ApiException &&
                   (e.code == 'OFFER_CHANGED' || e.code == 'PRICE_CHANGED')
               ? 'تغير ${e.code == 'OFFER_CHANGED' ? 'العرض' : 'السعر'} قبل الإرسال ولم يُحفظ الطلب. أعد المحاولة لمراجعة الأسعار الحالية.'
-              : 'فشل الإرسال: $e',
+              : AppToast.messageForError(e),
           isError: true);
+      }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

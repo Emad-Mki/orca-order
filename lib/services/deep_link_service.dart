@@ -86,7 +86,6 @@ class DeepLinkService {
     AppToast.show(
       context,
       'جارٍ تحميل محتوى الإشعار...',
-      duration: const Duration(seconds: 20),
     );
 
     final notification = NotificationModel.fromJson(data);
@@ -221,15 +220,16 @@ class DeepLinkService {
       }
     } catch (error) {
       AppToast.hide();
-      AppToast.show(
-        context,
-        'تعذر فتح تفاصيل الإشعار: $error',
-        isError: true,
-      );
+      if (context.mounted) {
+        AppToast.show(context, AppToast.messageForError(error), isError: true);
+      }
       return;
     }
 
     AppToast.hide();
+    if (!navigator.mounted || navigatorKey.currentState != navigator || !navigationReady) {
+      return;
+    }
     navigator.push(MaterialPageRoute(
       builder: (_) => const NotificationsScreen(),
     ));

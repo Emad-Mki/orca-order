@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orca_order/core/app_toast.dart';
 import 'package:orca_order/main.dart';
 import 'package:orca_order/screens/homepage_screen.dart';
 import 'package:orca_order/screens/login_page.dart';
@@ -16,6 +17,11 @@ void main() {
     await tester.pump();
     expect(find.byType(LoginPage), findsOneWidget);
 
+    AppToast.info('إشعار الانتقال');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('إشعار الانتقال'), findsOneWidget);
     tester.widget<LoginPage>(find.byType(LoginPage)).onLoginSuccess({
       'user_id': 'customer-1',
       'role': 'customer',
@@ -25,6 +31,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(HomePage), findsOneWidget);
     expect(find.byType(LoginPage), findsNothing);
+    expect(find.text('إشعار الانتقال'), findsOneWidget);
+    AppToast.hide();
+    await tester.pump(const Duration(milliseconds: 300));
 
     final logout = tester.widget<HomePage>(find.byType(HomePage)).onLogout;
     DeepLinkService.navigatorKey.currentState!.push(MaterialPageRoute<void>(
@@ -55,7 +64,8 @@ void main() {
     await tester.pump();
     expect(find.byType(ForcePasswordChangeScreen), findsOneWidget);
     tester
-        .widget<ForcePasswordChangeScreen>(find.byType(ForcePasswordChangeScreen))
+        .widget<ForcePasswordChangeScreen>(
+            find.byType(ForcePasswordChangeScreen))
         .onComplete();
     await tester.pump();
     expect(find.byType(LoginPage), findsOneWidget);

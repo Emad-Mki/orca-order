@@ -89,6 +89,7 @@ void main() {
     expect(find.text('رمز المادة مطلوب'), findsOneWidget);
     expect(find.text('اسم المادة مطلوب'), findsOneWidget);
     expect(find.text('السعر مطلوب'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 1));
   });
 }

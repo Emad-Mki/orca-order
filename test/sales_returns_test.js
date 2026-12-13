@@ -295,6 +295,52 @@ test('return creation is idempotent and final partial returns exactly exhaust in
   assert.equal(statement.statement.filter(row => row.type === 'فاتورة مرتجع').length, 3);
 });
 
+for (const failingSheet of ['Inventory_Movements', 'Sales_Invoice_Audit']) {
+  test(`return receipt compensates if ${failingSheet} write fails after writing`, () => {
+    const backend = loadBackend();
+    const user = { role: 'accountant', username: 'test-accountant' };
+    backend._add('Products', { code: 'P-RECEIPT', quantity: 10 });
+    backend._add('Sales_Returns', {
+      return_id: 'RMA-RECEIPT', original_invoice_id: 'SIV-RECEIPT',
+      status: 'settled', received_at: '',
+    });
+    backend._add('Sales_Return_Items', {
+      return_item_id: 'RIT-RECEIPT', return_id: 'RMA-RECEIPT',
+      code: 'P-RECEIPT', quantity: 2, received_quantity: 0,
+      disposition: 'restock', unit_factor: 12,
+    });
+    backend._salesReturnSource_ = () => ({ stock_source: 'central' });
+    backend._setProductStockQuantity_ = (code, quantity) =>
+      backend._updateByField('Products', 'code', code, { quantity });
+    const originalAdd = backend._add;
+    let injected = false;
+    backend._add = (sheet, row) => {
+      const result = originalAdd(sheet, row);
+      if (sheet === failingSheet && !injected) {
+        injected = true;
+        throw new Error('injected failure');
+      }
+      return result;
+    };
+    const request = {
+      return_item_id: 'RIT-RECEIPT',
+      client_request_id: 'receipt-compensation-001',
+      quantity: 2,
+    };
+    assert.throws(() => backend._handleReceiveSalesReturn_(request, user), /injected failure/);
+    assert.equal(backend._all('Products')[0].quantity, 10);
+    assert.equal(backend._all('Sales_Return_Items')[0].received_quantity, 0);
+    assert.equal(backend._all('Sales_Returns')[0].received_at, '');
+    assert.equal(backend._all('Inventory_Movements').length, 0);
+    assert.equal(backend._all('Sales_Invoice_Audit').length, 0);
+    const result = backend._handleReceiveSalesReturn_(request, user);
+    assert.equal(backend._all('Products')[0].quantity, 12);
+    assert.equal(backend._all('Inventory_Movements').length, 1);
+    assert.equal(backend._handleReceiveSalesReturn_(request, user).movement_id, result.movement_id);
+    assert.equal(backend._all('Products')[0].quantity, 12);
+  });
+}
+
 test('posted order returns use discounted order totals and settle as customer credit', () => {
   const backend = loadBackend();
   const orderId = 'ORD-A2600000001';
@@ -518,7 +564,8 @@ test('a return whose recalculated net is zero can be approved without a money al
   assert.equal(approvedSecond.return.settlement_method, 'no_refund_due_to_discount');
 });
 
-test('cash refund settles the invoice balance first and records SYP rate and reference', () => {
+for (const reference of ['CASH-REF-701', '']) {
+test(`cash refund settles debt first and records SYP rate with ${reference ? 'supplied' : 'automatic'} reference`, () => {
   const backend = loadBackend();
   const invoice = {
     invoice_id: 'SIV-A2600000007',
@@ -574,7 +621,7 @@ test('cash refund settles the invoice balance first and records SYP rate and ref
         equivalent_usd: 20,
         exchange_rate: 10000,
         exchange_source: 'manual',
-        reference: 'CASH-REF-701',
+        reference,
       },
     ],
   }, { role: 'accountant', username: 'test-accountant' });
@@ -588,7 +635,7 @@ test('cash refund settles the invoice balance first and records SYP rate and ref
   assert.equal(payment.currency, 'SYP');
   assert.equal(payment.exchange_rate, 10000);
   assert.equal(payment.invoice_equivalent, 20);
-  assert.equal(payment.reference, 'CASH-REF-701');
+  assert.equal(payment.reference, reference || created.return.return_id);
   assert.equal(payment.order_id, '');
   const cashAllocation = backend._all('Sales_Return_Allocations').find(
     row => row.allocation_type === 'cash_refund',
@@ -596,11 +643,13 @@ test('cash refund settles the invoice balance first and records SYP rate and ref
   assert.equal(cashAllocation.amount_usd, 20);
   assert.equal(cashAllocation.amount, 200000);
   assert.equal(cashAllocation.exchange_source, 'manual');
+  assert.equal(cashAllocation.reference, reference || created.return.return_id);
   assert.equal(
     backend._all('Boxes_Balance').find(row => row.box_id === 'box_cash_box_syp').balance,
     50000,
   );
 });
+}
 
 test('invoice overpayment is separated into an unapplied receipt and later audited allocation', () => {
   const backend = loadBackend();

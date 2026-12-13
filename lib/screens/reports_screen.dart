@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/api_service.dart';
 import '../utils/app_toast.dart';
+import '../utils/permissions.dart';
+import 'sales_invoice_report_screen.dart';
 
 class ReportsScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -14,6 +16,7 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   Map<String, dynamic>? _reportData;
+  String? _reportLoadError;
   Map<String, dynamic>? _discountReportData;
   String? _discountReportError;
   DateTime? _discountFromDate;
@@ -29,11 +32,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _fetchReports() async {
     setState(() => _isLoading = true);
     try {
-      final data = await ApiService().post({
-        'action': 'getReports',
-        'username': widget.session['username'],
-        'token': widget.session['token'],
-      });
+      final role =
+          PermissionHelper.fromString(widget.session['role']?.toString() ?? '');
+      final data = role == AppRole.accountant
+          ? <String, dynamic>{}
+          : await ApiService().post({
+              'action': 'getReports',
+              'username': widget.session['username'],
+              'token': widget.session['token'],
+            });
+      _reportLoadError = null;
       try {
         _discountReportData = await ApiService().post({
           'action': 'discounts_report',
@@ -46,7 +54,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         });
         _discountReportError = null;
       } catch (error) {
-        _discountReportError = error.toString();
+        _discountReportError = AppToast.messageForError(error);
       }
       if (mounted) {
         setState(() {
@@ -55,7 +63,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _reportData = {};
+          _reportLoadError = AppToast.messageForError(e);
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -67,7 +81,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
 
     final statusStats = _reportData!['statusStats'] as List? ?? [];
-    final categorySales = _reportData!['categorySales'] as List? ?? [];
     final discountEntries =
         _discountReportData?['entries'] as List? ?? const [];
     final currencyTotals =
@@ -81,109 +94,50 @@ class _ReportsScreenState extends State<ReportsScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('حالة الطلبات',
-              style: theme.textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 16),
-          AspectRatio(
-            aspectRatio: 1.3,
-            child: PieChart(
-              PieChartData(
-                sectionsSpace: 2,
-                centerSpaceRadius: 40,
-                sections: statusStats.map((s) {
-                  final double val = (s['value'] as num).toDouble();
-                  return PieChartSectionData(
-                    color: _getStatusColor(s['name']),
-                    value: val,
-                    title: '${_getStatusTextAr(s['name'])}\n$val',
-                    radius: 60,
-                    titleStyle: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white),
-                  );
-                }).toList(),
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text('المبيعات حسب التصنيف',
-              style: theme.textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 16),
-          AspectRatio(
-            aspectRatio: 1.5,
-            child: BarChart(
-              BarChartData(
-                alignment: BarChartAlignment.spaceAround,
-                maxY: categorySales.isEmpty
-                    ? 10
-                    : categorySales
-                            .map((c) => c['value'] as num)
-                            .reduce((a, b) => a > b ? a : b)
-                            .toDouble() *
-                        1.2,
-                barGroups: categorySales.asMap().entries.map((e) {
-                  return BarChartGroupData(
-                    x: e.key,
-                    barRods: [
-                      BarChartRodData(
-                        toY: (e.value['value'] as num).toDouble(),
-                        color: theme.colorScheme.primary,
-                        width: 20,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ],
-                  );
-                }).toList(),
-                titlesData: FlTitlesData(
-                  show: true,
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      getTitlesWidget: (value, meta) {
-                        int index = value.toInt();
-                        if (index >= 0 && index < categorySales.length) {
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 8.0),
-                            child: Text(
-                              categorySales[index]['name'],
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          );
-                        }
-                        return const Text('');
-                      },
-                    ),
-                  ),
-                  leftTitles: const AxisTitles(
-                      sideTitles:
-                          SideTitles(showTitles: true, reservedSize: 40)),
-                  topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false)),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          ...categorySales.map((c) => Card(
-                child: ListTile(
-                  title: Text(c['name']),
-                  trailing: Text('\$${c['value']}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.primary,
-                      )),
-                ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.receipt_long),
+              title: const Text('تقرير فواتير المبيعات'),
+              subtitle: const Text(
+                  'الفواتير المرحلة أو الملغاة والإجماليات حسب العملة'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const SalesInvoiceReportScreen(),
               )),
-          const SizedBox(height: 24),
+            ),
+          ),
+          if (_reportLoadError != null)
+            Text('تعذر تحميل ملخص الطلبات: $_reportLoadError'),
+          if (statusStats.isNotEmpty) ...[
+            Text('حالة الطلبات',
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 16),
+            AspectRatio(
+              aspectRatio: 1.3,
+              child: PieChart(
+                PieChartData(
+                  sectionsSpace: 2,
+                  centerSpaceRadius: 40,
+                  sections: statusStats.map((s) {
+                    final double val = (s['value'] as num).toDouble();
+                    return PieChartSectionData(
+                      color: _getStatusColor(s['name']),
+                      value: val,
+                      title: '${_getStatusTextAr(s['name'])}\n$val',
+                      radius: 60,
+                      titleStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+          const Text('توزيع المبيعات حسب المجموعة غير متاح حاليًا.'),
           Row(
             children: [
               Expanded(
@@ -260,8 +214,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 final row = Map<String, dynamic>.from(entry as Map);
                 return ListTile(
                   dense: true,
-                  leading: Icon(Icons.warning_amber,
-                      color: theme.colorScheme.error),
+                  leading:
+                      Icon(Icons.warning_amber, color: theme.colorScheme.error),
                   title: Text(
                     '${row['source_id']} · ${row['amount']} ${row['currency']}',
                   ),

@@ -315,7 +315,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                   TextField(
                     controller: referenceController,
                     decoration: const InputDecoration(
-                      labelText: 'مرجع الصرف/السند *',
+                      labelText: 'مرجع الصرف/السند (اختياري)',
                     ),
                   ),
                 ],
@@ -331,11 +331,8 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                   final rate = method.endsWith('_syp')
                       ? tryParseFormattedNumber(rateController.text.trim())
                       : 1.0;
-                  if (rate == null ||
-                      rate <= 0 ||
-                      referenceController.text.trim().isEmpty) {
-                    AppToast.show(
-                        dialogContext, 'أدخل سعر صرف صالحًا ومرجعًا للعملية');
+                  if (rate == null || rate <= 0) {
+                    AppToast.show(dialogContext, 'أدخل سعر صرف صالحًا');
                     return;
                   }
                   Navigator.pop(dialogContext, {
@@ -387,7 +384,9 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
             returnId: returnId,
             allocations: allocations,
             clientRequestId: ClientRequestId.create(),
-            reason: 'رد نقدي؛ مرجع ${selection['reference']}',
+            reason: selection['reference']!.isEmpty
+                ? 'رد نقدي للمرتجع $returnId'
+                : 'رد نقدي؛ مرجع ${selection['reference']}',
           );
       if (!mounted) return;
       await _load();

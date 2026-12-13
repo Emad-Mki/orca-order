@@ -3253,6 +3253,9 @@ function doPost(e) {
       case 'discounts_report':
         result = _handleSalesDiscountsReport_(body, user);
         break;
+      case 'report_sales_invoices':
+        result = _handleReportSalesInvoices_(body, user);
+        break;
       case 'dashboard_stats':
       case 'getDashboardStats':
         result = _handleDashboardStats(body, user);
@@ -17470,11 +17473,13 @@ function _handleApproveSalesReturn_(body, user) {
         var normalized = _normalizeSalesPaymentLines_([line], {
           label: 'رد قيمة المرتجع'
         })[0];
-        if (!normalized.equivalent_usd || !String(normalized.reference || '').trim()) {
-          throw new Error('يلزم تحديد مرجع الرد النقدي وسعر صرف صالح');
+        if (!normalized.equivalent_usd) {
+          throw new Error('يلزم تحديد سعر صرف صالح للرد النقدي');
         }
+        normalized.reference = String(normalized.reference || '').trim() || returnId;
         return Object.assign({}, line, {
           amount_usd: normalized.equivalent_usd,
+          reference: normalized.reference,
           cash_line: normalized
         });
       }
@@ -17874,7 +17879,7 @@ function _handleReceiveSalesReturn_(body, user) {
     var before;
     if (String(source.stock_source || 'central') === 'central') {
       if (!product) throw new Error('المنتج المرتبط بالمرتجع غير موجود');
-      before = Number(product.quantity) || 0;
+      before = Number(product.quantity || 0);
     } else {
       var account = _salesReturnFind_('Users', 'user_id', source.seller_id);
       stockId = String(account && account.sales_stock_id || source.seller_id || '');
@@ -17882,33 +17887,86 @@ function _handleReceiveSalesReturn_(body, user) {
         return String(row.user_id) === stockId && String(row.code) === String(item.code);
       });
       if (!salesStock) throw new Error('رصيد مخزون المندوب التاريخي غير موجود');
-      before = Number(salesStock.quantity) || 0;
+      before = Number(salesStock.quantity || 0);
     }
     if (!isFinite(before)) throw new Error('رصيد المخزون الحالي غير صالح');
     var after = before + quantity;
-    if (String(source.stock_source || 'central') === 'central') {
-      _setProductStockQuantity_(item.code, after);
-    } else {
-      _setSalesStockQuantity_(stockId, item.code, after);
-    }
     var movementId = generateId('MOV', 1, true);
-    _add('Inventory_Movements', {
-      movement_id: movementId, code: item.code, type: 'sales_return',
-      quantity: quantity, note: 'مرتجع ' + ret.return_id + ' (' + before + ' → ' + after + ')',
-      reference_id: ret.return_id,
-      return_item_id: itemId,
-      client_request_id: requestId,
-      created_by: user && (user.username || user.user_id) || '', created_at: new Date().toISOString(),
-    });
-    item.received_quantity = (Number(item.received_quantity) || 0) + quantity;
-    _updateByField(sheet, 'return_item_id', itemId, { received_quantity: item.received_quantity });
-    if (item.quantity - item.received_quantity <= 0.000001) {
-      ret.received_at = new Date().toISOString();
-      _updateByField('Sales_Returns', 'return_id', ret.return_id, { received_at: ret.received_at });
+    var auditId = generateId('AIA', 1, true);
+    var previousReceived = item.received_quantity;
+    var previousReceivedAt = ret.received_at;
+    var stockAttempted = false;
+    var movementAttempted = false;
+    var itemAttempted = false;
+    var headerAttempted = false;
+    var auditAttempted = false;
+    try {
+      stockAttempted = true;
+      if (String(source.stock_source || 'central') === 'central') {
+        _setProductStockQuantity_(item.code, after);
+      } else {
+        _setSalesStockQuantity_(stockId, item.code, after);
+      }
+      movementAttempted = true;
+      _add('Inventory_Movements', {
+        movement_id: movementId, code: item.code, type: 'sales_return',
+        quantity: quantity, note: 'مرتجع ' + ret.return_id + ' (' + before + ' → ' + after + ')',
+        reference_id: ret.return_id,
+        return_item_id: itemId,
+        client_request_id: requestId,
+        created_by: user && (user.username || user.user_id) || '', created_at: new Date().toISOString(),
+      });
+      item.received_quantity = (Number(previousReceived) || 0) + quantity;
+      itemAttempted = true;
+      if (!_updateByField(sheet, 'return_item_id', itemId, { received_quantity: item.received_quantity })) {
+        throw new Error('تعذر تحديث كمية الاستلام');
+      }
+      if (item.quantity - item.received_quantity <= 0.000001) {
+        ret.received_at = new Date().toISOString();
+        headerAttempted = true;
+        if (!_updateByField('Sales_Returns', 'return_id', ret.return_id, { received_at: ret.received_at })) {
+          throw new Error('تعذر تحديث تاريخ الاستلام');
+        }
+      }
+      auditAttempted = true;
+      _salesReturnAppendAudit_(user, ret.original_invoice_id, ret.return_id, 'return_stock_received',
+        { received_quantity: Number(previousReceived) || 0 }, { received_quantity: item.received_quantity },
+        String(body.reason || ''), auditId);
+    } catch (error) {
+      var rollbackErrors = [];
+      function rollback(action) {
+        try { action(); } catch (rollbackError) { rollbackErrors.push(String(rollbackError)); }
+      }
+      if (auditAttempted) rollback(function() {
+        _deleteRowsByField_('Sales_Invoice_Audit', 'audit_id', auditId);
+      });
+      if (headerAttempted) rollback(function() {
+        if (!_updateByField('Sales_Returns', 'return_id', ret.return_id, { received_at: previousReceivedAt })) {
+          throw new Error('تعذر استعادة تاريخ الاستلام');
+        }
+      });
+      if (itemAttempted) rollback(function() {
+        if (!_updateByField(sheet, 'return_item_id', itemId, { received_quantity: previousReceived })) {
+          throw new Error('تعذر استعادة كمية الاستلام');
+        }
+      });
+      if (movementAttempted) rollback(function() {
+        _deleteRowsByField_('Inventory_Movements', 'movement_id', movementId);
+      });
+      if (stockAttempted) rollback(function() {
+        if (String(source.stock_source || 'central') === 'central') {
+          _setProductStockQuantity_(item.code, before);
+        } else {
+          _setSalesStockQuantity_(stockId, item.code, before);
+        }
+      });
+      if (rollbackErrors.length) {
+        Logger.log('Sales return receipt rollback failed for ' + itemId + ': ' + rollbackErrors.join('; '));
+        throw _apiError('SALES_RETURN_RECEIPT_ROLLBACK_FAILED',
+          'تعذر التراجع الكامل عن استلام المرتجع. يلزم مراجعة البند: ' + itemId, false);
+      }
+      throw error;
     }
-    _salesReturnAppendAudit_(user, ret.original_invoice_id, ret.return_id, 'return_stock_received',
-      { received_quantity: item.received_quantity - quantity }, { received_quantity: item.received_quantity },
-      String(body.reason || ''));
     return { success: true, item: item, movement_id: movementId };
   } finally {
     lock.releaseLock();
@@ -20029,6 +20087,130 @@ function _handleSalesDiscountsReport_(body, user) {
     legacy_unposted: filteredLegacyUnposted,
     from_date: body.from_date || '',
     to_date: body.to_date || '',
+  };
+}
+
+function _handleReportSalesInvoices_(body, user) {
+  _needRole(user, ['admin', 'manager', 'accountant', 'salesperson']);
+  const role = _normalizeRole(user.role);
+  if (role === 'salesperson' && !String(user.user_id || '').trim()) {
+    throw _apiError('FORBIDDEN', 'لا يمكن تحديد حساب المندوب', false);
+  }
+  const zone = Session.getScriptTimeZone();
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const from = String(body.from_date || '');
+  const to = String(body.to_date || '');
+  function validDate(value) {
+    if (!value) return true;
+    if (!datePattern.test(value)) return false;
+    const parsed = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(parsed.getTime()) &&
+      parsed.toISOString().slice(0, 10) === value;
+  }
+  if (!validDate(from) || !validDate(to) || (from && to && from > to)) {
+    throw _apiError('INVALID_DATE_RANGE', 'نطاق التاريخ غير صالح', false);
+  }
+  const page = Number(body.page === undefined ? 1 : body.page);
+  const pageSize = Number(body.page_size === undefined ? 25 : body.page_size);
+  if (!Number.isInteger(page) || page < 1 ||
+      !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    throw _apiError('INVALID_REQUEST', 'رقم الصفحة أو حجمها غير صالح', false);
+  }
+  const status = String(body.status || 'posted');
+  if (!['posted', 'voided'].includes(status)) {
+    throw _apiError('INVALID_REQUEST', 'حالة الفاتورة غير صالحة', false);
+  }
+  const query = String(body.query || '').trim().toLowerCase().slice(0, 100);
+  const customerId = String(body.customer_id || '').trim();
+  const sellerId = String(body.seller_id || '').trim();
+  const currency = String(body.currency || '').trim().toUpperCase();
+  if (currency && !['USD', 'SYP'].includes(currency)) {
+    throw _apiError('INVALID_REQUEST', 'العملة غير صالحة', false);
+  }
+  const invoices = _all('Sales_Invoices').filter(invoice => {
+    if (String(invoice.status || '').toLowerCase() !== status) return false;
+    if (role === 'salesperson' &&
+        String(invoice.seller_id || '') !== String(user.user_id || '')) return false;
+    if (customerId && String(invoice.customer_id || '') !== customerId) return false;
+    if (sellerId && String(invoice.seller_id || '') !== sellerId) return false;
+    if (currency && String(invoice.currency || 'USD').toUpperCase() !== currency) return false;
+    const rawDate = invoice.invoice_date || invoice.created_at;
+    const date = rawDate instanceof Date ? rawDate : new Date(rawDate);
+    if (!Number.isFinite(date.getTime())) return false;
+    const day = Utilities.formatDate(date, zone, 'yyyy-MM-dd');
+    if ((from && day < from) || (to && day > to)) return false;
+    return !query || [invoice.invoice_number, invoice.invoice_id,
+      invoice.customer_name, invoice.buyer_name]
+      .join(' ').toLowerCase().includes(query);
+  });
+  invoices.sort((a, b) => {
+    const difference = new Date(b.invoice_date || b.created_at).getTime() -
+      new Date(a.invoice_date || a.created_at).getTime();
+    return difference || String(a.invoice_id).localeCompare(String(b.invoice_id));
+  });
+  const totals = {};
+  invoices.forEach(invoice => {
+    const curr = String(invoice.currency || 'USD').toUpperCase();
+    if (!totals[curr]) totals[curr] = { count: 0, subtotal: 0, discount: 0, net_total: 0 };
+    const total = totals[curr];
+    total.count++;
+    ['subtotal', 'discount', 'net_total'].forEach(key => {
+      const amount = Number(invoice[key] || 0);
+      if (!Number.isFinite(amount)) {
+        throw _apiError('INVALID_REPORT_DATA', 'توجد بيانات فاتورة غير صالحة؛ يرجى مراجعتها', false);
+      }
+      total[key] += amount;
+    });
+  });
+  Object.keys(totals).forEach(curr => {
+    ['subtotal', 'discount', 'net_total'].forEach(key => {
+      totals[curr][key] = _roundSalesAmount_(totals[curr][key], curr);
+    });
+  });
+  const pageInvoices = invoices.slice((page - 1) * pageSize, page * pageSize);
+  const pageIds = new Set(pageInvoices.map(invoice => String(invoice.invoice_id)));
+  const paymentsByInvoice = {};
+  const allocationsByInvoice = {};
+  _all('Payments').forEach(payment => {
+    const id = String(payment.order_id || '');
+    if (!pageIds.has(id)) return;
+    (paymentsByInvoice[id] || (paymentsByInvoice[id] = [])).push(payment);
+  });
+  _all('Sales_Invoice_Allocations').forEach(allocation => {
+    const id = String(allocation.invoice_id || '');
+    if (!pageIds.has(id)) return;
+    (allocationsByInvoice[id] || (allocationsByInvoice[id] = [])).push(allocation);
+  });
+  const rows = pageInvoices.map(invoice => {
+    const curr = String(invoice.currency || 'USD').toUpperCase();
+    const financial = curr === 'USD' && status === 'posted'
+      ? _salesInvoicePaymentSummary_(invoice, {
+          Payments: paymentsByInvoice[String(invoice.invoice_id)] || [],
+          Sales_Invoice_Allocations: allocationsByInvoice[String(invoice.invoice_id)] || [],
+        })
+      : null;
+    const rawDate = invoice.invoice_date || invoice.created_at;
+    return {
+      invoice_id: String(invoice.invoice_id || ''),
+      invoice_number: String(invoice.invoice_number || ''),
+      date: Utilities.formatDate(new Date(rawDate), zone, 'yyyy-MM-dd'),
+      customer_name: String(invoice.customer_name || invoice.buyer_name || ''),
+      currency: curr,
+      subtotal: Number(invoice.subtotal || 0),
+      discount: Number(invoice.discount || 0),
+      net_total: Number(invoice.net_total || 0),
+      paid_usd: financial ? financial.total_paid_usd : null,
+      balance_due_usd: financial ? financial.balance_due_usd : null,
+      needs_financial_review: financial ? financial.needs_financial_review : false,
+    };
+  });
+  _writeAuditAfterUnlock_({
+    action: 'REPORT_VIEW', module: 'reports', entity: 'sales_invoice_report',
+    notes: 'status=' + status + '; from=' + from + '; to=' + to,
+  }, user);
+  return {
+    rows: rows, totals: totals, count: invoices.length, page: page,
+    page_size: pageSize, time_zone: zone, status: status,
   };
 }
 
