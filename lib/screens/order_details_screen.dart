@@ -286,7 +286,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     if (success) {
       final orders = context.read<OrdersProvider>();
-      AppToast.show(context, 'تم تحديث حالة الطلب إلى: ${_getStatusText(newStatus)}');
+      AppToast.show(
+          context, 'تم تحديث حالة الطلب إلى: ${_getStatusText(newStatus)}');
       await _fetchDetails();
       await orders.syncAfterMutation(
           orderId: widget.orderId, status: newStatus);
@@ -771,7 +772,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         await persistDraft();
       } catch (error) {
         if (mounted) {
-          AppToast.show(context, 'تعذر حفظ المسودة المحلية: $error', isError: true);
+          AppToast.show(context, 'تعذر حفظ المسودة المحلية: $error',
+              isError: true);
         }
       }
     }
@@ -874,16 +876,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             appBar: AppBar(
               title: Text('طلب #${order.orderNumber}'),
               actions: [
-                IconButton(
-                  tooltip: 'نسخ رقم الطلب',
-                  icon: const Icon(Icons.copy),
-                  onPressed: () async {
-                    await Clipboard.setData(
-                        ClipboardData(text: order.orderNumber));
-                    if (!context.mounted) return;
-                    AppToast.show(context, 'تم نسخ رقم الطلب');
-                  },
-                ),
+                if (userRole != AppRole.customer)
+                  IconButton(
+                    tooltip: 'نسخ رقم الطلب',
+                    icon: const Icon(Icons.copy),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          ClipboardData(text: order.orderNumber));
+                      if (!context.mounted) return;
+                      AppToast.show(context, 'تم نسخ رقم الطلب');
+                    },
+                  ),
                 IconButton(
                   icon: const Icon(Icons.picture_as_pdf),
                   onPressed: () => _exportOrderPdf(provider),
@@ -894,12 +897,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   onPressed: _fetchDetails,
                   tooltip: 'تحديث',
                 ),
-                EntityAuditButton(
-                  entity: 'Orders',
-                  entityId: widget.orderId,
-                  title: 'سجل الطلب #${order.orderNumber}',
-                  session: widget.session,
-                ),
+                if (userRole != AppRole.customer)
+                  EntityAuditButton(
+                    entity: 'Orders',
+                    entityId: widget.orderId,
+                    title: 'سجل الطلب #${order.orderNumber}',
+                    session: widget.session,
+                  ),
                 if (canPrice && !provider.isStale && !provider.isLoading)
                   PopupMenuButton<String>(
                     onSelected: (value) {
@@ -980,7 +984,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ),
                         ],
                       ),
-                      if (order.createdByRole?.isNotEmpty == true) ...[
+                      if (userRole != AppRole.customer &&
+                          order.createdByRole?.isNotEmpty == true) ...[
                         const SizedBox(height: 4),
                         Row(
                           children: [
@@ -1050,7 +1055,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         OrderShippingWidget(
                             shipmentData: provider.shipmentData!,
                             role: _role ?? 'user'),
-                      if (canSeeFinancials)
+                      if (canSeeFinancials || userRole == AppRole.customer)
                         _buildOrderFinancialSummary(provider),
                     ],
                   ),
@@ -1157,6 +1162,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final order = provider.currentOrder;
     if (order == null) return const SizedBox.shrink();
 
+    final isCustomer =
+        PermissionHelper.fromString(_role ?? '') == AppRole.customer;
     final hasPricing = OrderStatusMapper.hasPricing(order.status);
 
     // Initial total based on requested quantities
@@ -1204,139 +1211,258 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            if (order.preorderAccepted) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.inventory_2_outlined, size: 18),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'طلب مسبق بسبب نقص المخزون؛ لم تُخصم الكمية غير المتاحة.',
+            if (isCustomer)
+              ..._customerInvoiceSummaryRows(order, theme)
+            else ...[
+              if (order.preorderAccepted) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.inventory_2_outlined, size: 18),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'طلب مسبق بسبب نقص المخزون؛ لم تُخصم الكمية غير المتاحة.',
+                        ),
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (_canEditAccountingInvoiceNo) ...[
+                _buildAccountingInvoiceNumber(order, provider),
+                const Divider(height: 24),
+              ],
+              if (hasHistoricalPrices)
+                _summaryRow(
+                  hasPricing
+                      ? 'المجموع الكلي قبل الحسم'
+                      : 'المجموع التقديري للطلب',
+                  '${grossTotal.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
+                )
+              else if (provider.items.isNotEmpty)
+                Text(
+                  'لا تتوفر أسعار محفوظة لبعض البنود.',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              const SizedBox(height: 6),
+              _summaryRow(
+                discountLabel,
+                '-${discount.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
+                color: discount > 0 ? theme.colorScheme.error : null,
+              ),
+              if (_canApproveOrderDiscount &&
+                  order.discountStatus == 'pending_approval') ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: () => _decideOrderDiscount('approve'),
+                      icon: const Icon(Icons.verified_outlined),
+                      label: const Text('اعتماد الحسم'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _decideOrderDiscount('reject'),
+                      icon: const Icon(Icons.block_outlined),
+                      label: const Text('رفض الحسم'),
                     ),
                   ],
                 ),
-              ),
+              ],
+              if (shipping > 0) ...[
+                const SizedBox(height: 6),
+                _summaryRow(
+                  'تكلفة الشحن',
+                  '+${shipping.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
+                ),
+              ],
               const SizedBox(height: 12),
-            ],
-            if (_canEditAccountingInvoiceNo) ...[
-              _buildAccountingInvoiceNumber(order, provider),
-              const Divider(height: 24),
-            ],
-            if (hasHistoricalPrices)
-              _summaryRow(
-                hasPricing
-                    ? 'المجموع الكلي قبل الحسم'
-                    : 'المجموع التقديري للطلب',
-                '${grossTotal.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
-              )
-            else if (provider.items.isNotEmpty)
-              Text(
-                'لا تتوفر أسعار محفوظة لبعض البنود.',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
-            const SizedBox(height: 6),
-            _summaryRow(
-              discountLabel,
-              '-${discount.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
-              color: discount > 0 ? theme.colorScheme.error : null,
-            ),
-            if (_canApproveOrderDiscount &&
-                order.discountStatus == 'pending_approval') ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: () => _decideOrderDiscount('approve'),
-                    icon: const Icon(Icons.verified_outlined),
-                    label: const Text('اعتماد الحسم'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _decideOrderDiscount('reject'),
-                    icon: const Icon(Icons.block_outlined),
-                    label: const Text('رفض الحسم'),
-                  ),
-                ],
-              ),
-            ],
-            if (shipping > 0) ...[
-              const SizedBox(height: 6),
-              _summaryRow(
-                'تكلفة الشحن',
-                '+${shipping.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
-              ),
-            ],
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'الصافي النهائي',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.onPrimaryContainer,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  Text(
+              _buildNetTotalBar(
+                theme,
+                label: 'الصافي النهائي',
+                amount:
                     '${finalAmount.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onPrimaryContainer,
-                      fontWeight: FontWeight.w800,
-                    ),
+              ),
+              if (order.financialPostingStatus == 'pending')
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    'سيُرحّل المبلغ إلى حساب العميل عند الشحن، ويُحدد تاريخ الاستحقاق وفق مدة السداد المسجلة له.',
+                    style: TextStyle(color: theme.colorScheme.tertiary),
                   ),
-                ],
-              ),
-            ),
-            if (order.financialPostingStatus == 'pending')
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  'سيُرحّل المبلغ إلى حساب العميل عند الشحن، ويُحدد تاريخ الاستحقاق وفق مدة السداد المسجلة له.',
-                  style: TextStyle(color: theme.colorScheme.tertiary),
+                )
+              else if (order.dueDate?.isNotEmpty == true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    'تاريخ الاستحقاق: ${order.dueDate}'
+                    ' · مدة السداد: ${order.paymentTermDays ?? 0} يوم',
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ),
-              )
-            else if (order.dueDate?.isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  'تاريخ الاستحقاق: ${order.dueDate}'
-                  ' · مدة السداد: ${order.paymentTermDays ?? 0} يوم',
-                  style: theme.textTheme.bodySmall,
+              if (order.previousBalance != null &&
+                  order.financialPostingStatus != 'pending') ...[
+                const SizedBox(height: 12),
+                _summaryRow(
+                  'رصيد الحساب السابق',
+                  '${order.previousBalance!.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
                 ),
-              ),
-            if (order.previousBalance != null &&
-                order.financialPostingStatus != 'pending') ...[
-              const SizedBox(height: 12),
-              _summaryRow(
-                'رصيد الحساب السابق',
-                '${order.previousBalance!.toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
-              ),
-              const SizedBox(height: 6),
-              _summaryRow(
-                'الرصيد النهائي المتوقع',
-                '${(order.previousBalance! + finalAmount).toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
-                isBold: true,
-                color: theme.colorScheme.primary,
-              ),
+                const SizedBox(height: 6),
+                _summaryRow(
+                  'الرصيد النهائي المتوقع',
+                  '${(order.previousBalance! + finalAmount).toStringAsFixed(order.currencyDecimals ?? 2)} ${order.currency}',
+                  isBold: true,
+                  color: theme.colorScheme.primary,
+                ),
+              ],
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  List<Widget> _customerInvoiceSummaryRows(Order order, ThemeData theme) {
+    final subtotal = order.invoiceSubtotal;
+    final discount = order.invoiceDiscount;
+    final netTotal = order.invoiceNetTotal;
+    if (subtotal == null || discount == null || netTotal == null) {
+      return [
+        Text(
+          'لم يتم إصدار الفاتورة بعد',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ];
+    }
+
+    final rows = <Widget>[
+      _summaryRow(
+        'المجموع الكلي قبل الحسم',
+        _formatCustomerMoney(subtotal, order.currency),
+      ),
+      _summaryRow(
+        'الحسم',
+        '-${_formatCustomerMoney(discount, order.currency)}',
+        color: theme.colorScheme.error,
+      ),
+      const SizedBox(height: 12),
+      _buildNetTotalBar(
+        theme,
+        label: 'الصافي النهائي',
+        amount: _formatCustomerMoney(netTotal, order.currency),
+      ),
+    ];
+
+    final dueDate = _formatDueDate(order.dueDate);
+    if (dueDate != null) {
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            'تاريخ الاستحقاق: $dueDate'
+            '${order.paymentTermDays != null ? ' · مدة السداد: ${order.paymentTermDays} يوم' : ''}',
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      );
+    }
+
+    if (order.previousBalance != null &&
+        order.currentBalance != null &&
+        order.financialPostingStatus != 'pending') {
+      rows
+        ..add(const SizedBox(height: 12))
+        ..add(_summaryRow(
+          'رصيد الحساب السابق',
+          _formatCustomerMoney(order.previousBalance!, 'USD'),
+        ))
+        ..add(const SizedBox(height: 6))
+        ..add(_summaryRow(
+          'الرصيد النهائي المتوقع',
+          _formatCustomerMoney(order.currentBalance!, 'USD'),
+          isBold: true,
+          color: theme.colorScheme.primary,
+        ));
+    }
+    return rows;
+  }
+
+  String _formatCustomerMoney(num amount, String currency) =>
+      '$currency ${formatGroupedNumber(amount, decimals: 2)}';
+
+  String? _formatDueDate(String? value) {
+    if (value == null || value.trim().isEmpty) return null;
+    final date = DateTime.tryParse(value);
+    if (date != null) return DateFormat('yyyy/MM/dd').format(date);
+
+    final match = RegExp(
+      r'\b([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})\b',
+    ).firstMatch(value);
+    if (match == null) return null;
+    final month = const {
+      'Jan': '01',
+      'Feb': '02',
+      'Mar': '03',
+      'Apr': '04',
+      'May': '05',
+      'Jun': '06',
+      'Jul': '07',
+      'Aug': '08',
+      'Sep': '09',
+      'Oct': '10',
+      'Nov': '11',
+      'Dec': '12',
+    }[match.group(1)];
+    if (month == null) return null;
+    return '${match.group(3)}/$month/${match.group(2)!.padLeft(2, '0')}';
+  }
+
+  Widget _buildNetTotalBar(
+    ThemeData theme, {
+    required String label,
+    required String amount,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.onPrimaryContainer,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              amount,
+              textAlign: TextAlign.end,
+              softWrap: true,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.onPrimaryContainer,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1531,15 +1657,26 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label,
+          Expanded(
+            child: Text(
+              label,
               style: TextStyle(
-                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
-          Text(value,
+                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              softWrap: true,
               style: TextStyle(
-                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-                  color: color)),
+                fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+                color: color,
+              ),
+            ),
+          ),
         ],
       ),
     );

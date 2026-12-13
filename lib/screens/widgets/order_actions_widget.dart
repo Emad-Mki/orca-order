@@ -46,7 +46,8 @@ class OrderActionsWidget extends StatelessWidget {
         PermissionHelper.hasPermission(userRole, AppPermission.shipOrder);
     final canCancel =
         PermissionHelper.hasPermission(userRole, AppPermission.cancelOrder);
-    final canEdit = OrderEditPolicy.canEdit(userRole, status) &&
+    final canEdit = userRole != AppRole.customer &&
+        OrderEditPolicy.canEdit(userRole, status) &&
         (userRole == AppRole.warehouse ||
             PermissionHelper.hasPermission(userRole, AppPermission.editOrder));
 

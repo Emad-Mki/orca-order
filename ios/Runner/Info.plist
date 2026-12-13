@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>تُستخدم الكاميرا لاختيار صورة رمز QR لإعدادات شام كاش.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>يُستخدم Face ID لتأكيد الدخول إلى Orca Order.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>تُستخدم مكتبة الصور لاختيار صورة رمز QR لإعدادات شام كاش.</string>
 	<key>UIBackgroundModes</key>

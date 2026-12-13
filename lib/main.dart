@@ -39,6 +39,7 @@ class _Startup extends StatefulWidget {
 class _StartupState extends State<_Startup>
     with SingleTickerProviderStateMixin {
   ThemeMode? _theme;
+  String? _startupNotice;
   Object? _error;
   late final AnimationController _logoFadeController;
   late final Animation<double> _logoFade;
@@ -63,6 +64,14 @@ class _StartupState extends State<_Startup>
     setState(() => _error = null);
     try {
       await ApiService().init();
+      if (ApiService().currentUser != null) {
+        try {
+          await ApiService().auth.validateSession();
+        } on ApiException {
+          // ApiService handles revoked sessions; transport failures preserve offline access.
+          _startupNotice = ApiService().lastSessionExpiredMessage;
+        }
+      }
       _preloadHomeData();
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.portraitUp,
@@ -118,7 +127,12 @@ class _StartupState extends State<_Startup>
 
   @override
   Widget build(BuildContext context) {
-    if (_theme != null) return OrcaApp(initialThemeMode: _theme!);
+    if (_theme != null) {
+      return OrcaApp(
+        initialThemeMode: _theme!,
+        initialSessionNotice: _startupNotice,
+      );
+    }
     return MaterialApp(
       locale: const Locale('ar'),
       localizationsDelegates: const [
@@ -187,10 +201,12 @@ Future<void> _initializeFirebaseNotifications() async {
 /// تطبيق Orca Order الرئيسي
 class OrcaApp extends StatefulWidget {
   final ThemeMode initialThemeMode;
+  final String? initialSessionNotice;
 
   const OrcaApp({
     super.key,
     this.initialThemeMode = ThemeMode.system,
+    this.initialSessionNotice,
   });
 
   @override
@@ -201,6 +217,8 @@ class OrcaAppState extends State<OrcaApp>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   Map<String, dynamic>? _session;
   int _sessionGeneration = 0;
+  String? _sessionNotice;
+  bool _sessionValidationInProgress = false;
   bool _isLoading = true;
   late ThemeMode _themeMode;
   late final AppDatabase _database;
@@ -336,6 +354,7 @@ class OrcaAppState extends State<OrcaApp>
     _imageScan = ImageScanProvider();
     unawaited(_imageScan.ensureLoaded());
     _themeMode = widget.initialThemeMode;
+    _sessionNotice = widget.initialSessionNotice;
     _themeRevealController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
@@ -377,6 +396,19 @@ class OrcaAppState extends State<OrcaApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_appUpdateService.onAppResumed());
+      unawaited(_validateSessionOnResume());
+    }
+  }
+
+  Future<void> _validateSessionOnResume() async {
+    if (_sessionValidationInProgress || ApiService().token == null) return;
+    _sessionValidationInProgress = true;
+    try {
+      await ApiService().auth.validateSession();
+    } on ApiException {
+      // ApiService handles revoked sessions and their navigation.
+    } finally {
+      _sessionValidationInProgress = false;
     }
   }
 
@@ -395,6 +427,7 @@ class OrcaAppState extends State<OrcaApp>
     FcmService.instance.clearUserSession();
     unawaited(_imageScan.clearAll());
     if (!mounted || _session == null) return;
+    final expiredMessage = ApiService().lastSessionExpiredMessage;
     DeepLinkService.clearSession();
     DeepLinkService.navigatorKey.currentState
         ?.popUntil((route) => route.isFirst);
@@ -402,6 +435,7 @@ class OrcaAppState extends State<OrcaApp>
     setState(() {
       _sessionGeneration++;
       _session = null;
+      _sessionNotice = expiredMessage;
     });
   }
 
@@ -426,6 +460,7 @@ class OrcaAppState extends State<OrcaApp>
       setState(() {
         _sessionGeneration++;
         _session = session;
+        _sessionNotice = null;
       });
     }
   }
@@ -446,6 +481,7 @@ class OrcaAppState extends State<OrcaApp>
       setState(() {
         _sessionGeneration++;
         _session = null;
+        _sessionNotice = null;
       });
     }
   }
@@ -543,7 +579,10 @@ class OrcaAppState extends State<OrcaApp>
                 ],
                 locale: const Locale('ar'),
                 home: _session == null
-                    ? LoginPage(onLoginSuccess: _saveSession)
+                    ? LoginPage(
+                        onLoginSuccess: _saveSession,
+                        initialNotice: _sessionNotice,
+                      )
                     : _mustChangePassword(_session!)
                         ? ForcePasswordChangeScreen(onComplete: _logout)
                         : HomePage(

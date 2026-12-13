@@ -24,7 +24,9 @@ const H = {
   Notifications: ['notification_id','event_id','event_type','title','body','target_role','target_user_id','customer_id','order_id','invoice_id','product_id','deep_link','created_at','sent_at','read_at','is_read','status','created_by','retry_count','last_error','last_attempt_at','delivered_device_ids','user_id','type','entity_type','entity_id','recipient_type','recipient_count'],
   User_Devices: ['device_id','user_id','fcm_token','fcm_target_type','platform','app_version','last_active_at','is_active','enabled','created_at','updated_at'],
   Audit_Log: ['log_id','user_id','action','entity','entity_id','details','created_at'],
-  Sessions: ['token','user_id','expires_at'],
+  Sessions: ['session_id','user_id','token_hash','device_id','device_name','created_at','last_seen','revoked_at','version','session_type','revoked_reason','token','expires_at','active','ip','login_at','last_activity'],
+  LoginAttempts: ['key','type','failed_count','first_failed_at','locked_until','last_device_id','notified','version'],
+  SecurityLog: ['event_id','time','event','username','user_id','device_id','details','is_read','read_by','read_at'],
   Product_Images: ['image_name', 'normalized_name', 'file_id', 'image_url', 'mime_type', 'last_checked', 'status', 'modified_time'],
   New_Products: ['code','name','description','unit','price','image_url','show_in_new','created_at'],
   Sales_Stock: ['user_id','code','quantity','updated_at','updated_by'],
@@ -490,7 +492,11 @@ function _apiResponse(data, error = null, requestId = null) {
       message: message,
       retryable: error.retryable === true
     };
+    res.code = error.code || 'SERVER_ERROR';
     if (error.details) res.error.details = error.details;
+    if (error.details && error.details.remaining_seconds !== undefined) {
+      res.remaining_seconds = error.details.remaining_seconds;
+    }
     res.message = message;
   } else {
     res.data = data;
@@ -653,33 +659,250 @@ function _verifyPassword_(password, user) {
     const rounds = Number(parts[1]);
     if (!Number.isInteger(rounds) || rounds < 10000 || rounds > 250000 ||
         !parts[2]) return false;
-    return _passwordHash_(password, user.salt, rounds) === stored;
-  }
-  return _digest(String(password) + String(user.salt || '')) === stored;
-}
-
-function _checkLoginRateLimit_(username) {
-  const cache = CacheService.getScriptCache();
-  const key = 'login-attempts:' + _digest(String(username).toLowerCase()).slice(0, 32);
-  const attempts = Number(cache.get(key) || 0);
-  if (attempts >= 8) {
-    throw _apiError(
-      'LOGIN_RATE_LIMITED',
-      'محاولات دخول كثيرة. حاول بعد 15 دقيقة',
-      false
+    return _secureStringEquals_(
+      _passwordHash_(password, user.salt, rounds),
+      stored
     );
   }
-  return key;
+  return _secureStringEquals_(
+    _digest(String(password) + String(user.salt || '')),
+    stored
+  );
 }
 
-function _recordLoginAttempt_(key, failed) {
-  const cache = CacheService.getScriptCache();
-  if (!failed) {
-    cache.remove(key);
+const LOGIN_FAILURE_WINDOW_MS_ = 10 * 60 * 1000;
+const LOGIN_LOCK_DURATION_MS_ = 7 * 60 * 1000;
+const LOGIN_ACCOUNT_FAILURE_LIMIT_ = 5;
+const LOGIN_DEVICE_FAILURE_LIMIT_ = 20;
+const LOGIN_LOCK_MESSAGE_ = 'تعذر تسجيل الدخول؛ حاول مجددًا بعد انتهاء مهلة الحماية';
+const LOGIN_RATE_WINDOW_SECONDS_ = 60;
+const LOGIN_RATE_LIMIT_ = 12;
+const LOGIN_RATE_DELAY_MS_ = 200;
+
+function _securityTable_(name) {
+  const sheet = _ss().getSheetByName(name);
+  if (!sheet || sheet.getLastRow() < 1) return { sheet: sheet, headers: [], rows: [] };
+  const values = sheet.getDataRange().getValues();
+  return {
+    sheet: sheet,
+    headers: values[0].map(value => String(value).trim()),
+    rows: values.slice(1).map(row => {
+      const record = {};
+      values[0].forEach((header, index) => {
+        record[String(header).trim()] = row[index];
+      });
+      return record;
+    }),
+  };
+}
+
+function _securityRecord_(table, type, key) {
+  return table.rows.find(row =>
+    String(row.type || '') === type && String(row.key || '') === key
+  ) || null;
+}
+
+function _writeSecurityRecord_(table, record) {
+  const values = table.headers.map(header =>
+    record[header] === undefined || record[header] === null ? '' : record[header]
+  );
+  const existingIndex = table.rows.findIndex(row =>
+    String(row.type || '') === String(record.type || '') &&
+    String(row.key || '') === String(record.key || '')
+  );
+  if (existingIndex < 0) {
+    table.sheet.getRange(table.rows.length + 2, 1, 1, values.length)
+      .setValues([values]);
+    table.rows.push(record);
     return;
   }
-  const attempts = Number(cache.get(key) || 0) + 1;
-  cache.put(key, String(attempts), 900);
+  table.sheet.getRange(existingIndex + 2, 1, 1, values.length).setValues([values]);
+  table.rows[existingIndex] = record;
+}
+
+function _loginLockRemaining_(record, now) {
+  const until = record ? Date.parse(String(record.locked_until || '')) : NaN;
+  return Number.isFinite(until) && until > now
+      ? Math.ceil((until - now) / 1000)
+      : 0;
+}
+
+function _loginStatus_(username, deviceId) {
+  const now = Date.now();
+  const table = _securityTable_('LoginAttempts');
+  const account = _securityRecord_(table, 'username', String(username || '').trim().toLowerCase());
+  const device = deviceId
+      ? _securityRecord_(table, 'device_id', String(deviceId))
+      : null;
+  const remaining = Math.max(
+    _loginLockRemaining_(account, now),
+    _loginLockRemaining_(device, now)
+  );
+  return {
+    locked: remaining > 0,
+    remaining_seconds: remaining,
+    message: remaining > 0 ? LOGIN_LOCK_MESSAGE_ : '',
+  };
+}
+
+function _resetLoginAttempt_(table, type, key, now) {
+  const record = _securityRecord_(table, type, key);
+  if (!record) return;
+  _writeSecurityRecord_(table, Object.assign({}, record, {
+    failed_count: 0,
+    first_failed_at: '',
+    locked_until: '',
+    notified: false,
+    version: Number(record.version || 0) + 1,
+  }));
+}
+
+function _recordLoginFailure_(table, type, key, deviceId, now) {
+  let existing = _securityRecord_(table, type, key);
+  const existingFirst = existing ? Date.parse(String(existing.first_failed_at || '')) : NaN;
+  const withinWindow = Number.isFinite(existingFirst) &&
+      now - existingFirst >= 0 &&
+      now - existingFirst < LOGIN_FAILURE_WINDOW_MS_;
+  const count = withinWindow ? Number(existing.failed_count || 0) + 1 : 1;
+  const firstFailedAt = withinWindow
+      ? String(existing.first_failed_at)
+      : new Date(now).toISOString();
+  const locked = count >= (type === 'username'
+      ? LOGIN_ACCOUNT_FAILURE_LIMIT_
+      : LOGIN_DEVICE_FAILURE_LIMIT_);
+  const lockedUntil = locked
+      ? new Date(now + LOGIN_LOCK_DURATION_MS_).toISOString()
+      : '';
+  const fields = Object.assign({}, existing || {}, {
+    key: key,
+    type: type,
+    failed_count: count,
+    first_failed_at: firstFailedAt,
+    locked_until: lockedUntil,
+    last_device_id: deviceId || '',
+    notified: locked ? false : Boolean(existing && existing.notified),
+    version: Number(existing && existing.version || 0) + 1,
+  });
+  _writeSecurityRecord_(table, fields);
+  return { locked: locked, count: count, record: fields };
+}
+
+function _securityLog_(event, username, userId, deviceId, details) {
+  const table = _securityTable_('SecurityLog');
+  if (!table.sheet) return;
+  const record = {
+    event_id: Utilities.getUuid(),
+    time: new Date().toISOString(),
+    event: String(event || ''),
+    username: String(username || ''),
+    user_id: String(userId || ''),
+    device_id: String(deviceId || ''),
+    details: String(details || '').slice(0, 1000),
+    is_read: false,
+    read_by: '',
+    read_at: '',
+  };
+  const values = table.headers.map(header => record[header] ?? '');
+  table.sheet.getRange(table.rows.length + 2, 1, 1, values.length).setValues([values]);
+}
+
+function _consumeGlobalLoginRequest_() {
+  const cache = CacheService.getScriptCache();
+  const bucket = Math.floor(Date.now() / (LOGIN_RATE_WINDOW_SECONDS_ * 1000));
+  const key = 'login-requests:' + bucket;
+  const count = Number(cache.get(key) || 0) + 1;
+  cache.put(key, String(count), LOGIN_RATE_WINDOW_SECONDS_ + 5);
+  return count > LOGIN_RATE_LIMIT_;
+}
+
+function _secureStringEquals_(left, right) {
+  const a = String(left || '');
+  const b = String(right || '');
+  let difference = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return difference === 0;
+}
+
+function _sessionTokenHash_(token) {
+  return _digest(String(token || ''));
+}
+
+function _sessionIsActive_(session) {
+  const sessionType = String(session.session_type || 'session');
+  const activeValue = session.active;
+  const active = activeValue === '' || activeValue === undefined ||
+      activeValue === null || _isTrue_(activeValue);
+  return active &&
+      sessionType === 'session' &&
+      !session.revoked_at;
+}
+
+function _revokeUserSessions_(userId, reason, exceptTokenHash) {
+  const table = _securityTable_('Sessions');
+  let revoked = 0;
+  const now = new Date().toISOString();
+  const values = table.sheet.getDataRange().getValues();
+  const headers = values[0].map(value => String(value).trim());
+  let changed = false;
+  for (let i = 1; i < values.length; i++) {
+    const session = {};
+    headers.forEach((header, index) => { session[header] = values[i][index]; });
+    const tokenHash = String(session.token_hash || '') ||
+        _sessionTokenHash_(session.token);
+    if (String(session.user_id) !== String(userId) ||
+        tokenHash === String(exceptTokenHash || '') ||
+        session.revoked_at) continue;
+    const indexOf = field => headers.indexOf(field);
+    const revokeIndex = indexOf('revoked_at');
+    const versionIndex = indexOf('version');
+    const reasonIndex = indexOf('revoked_reason');
+    const tokenIndex = indexOf('token');
+    if (revokeIndex >= 0) values[i][revokeIndex] = now;
+    if (versionIndex >= 0) values[i][versionIndex] = Number(session.version || 0) + 1;
+    if (reasonIndex >= 0) values[i][reasonIndex] = reason || 'revoked';
+    if (tokenIndex >= 0) values[i][tokenIndex] = '';
+    changed = true;
+    revoked++;
+  }
+  if (changed) {
+    table.sheet.getRange(1, 1, values.length, headers.length).setValues(values);
+  }
+  return revoked;
+}
+
+function _enforceSingleActiveSession_(userId, keepTokenHash) {
+  const table = _securityTable_('Sessions');
+  if (!table.sheet || table.sheet.getLastRow() < 3) return;
+  const data = table.sheet.getDataRange().getValues();
+  const headers = data[0].map(value => String(value).trim());
+  const indexes = {};
+  headers.forEach((header, index) => { indexes[header] = index; });
+  const now = new Date().toISOString();
+  let changed = false;
+  for (let i = 1; i < data.length; i++) {
+    const row = {};
+    headers.forEach((header, index) => { row[header] = data[i][index]; });
+    const hash = String(row.token_hash || '') ||
+        _sessionTokenHash_(row.token);
+    if (String(row.user_id || '') !== String(userId) ||
+        !_sessionIsActive_(row) ||
+        hash === String(keepTokenHash || '')) continue;
+    if (indexes.revoked_at !== undefined) data[i][indexes.revoked_at] = now;
+    if (indexes.revoked_reason !== undefined) {
+      data[i][indexes.revoked_reason] = 'new_device_login';
+    }
+    if (indexes.version !== undefined) {
+      data[i][indexes.version] = Number(row.version || 0) + 1;
+    }
+    if (indexes.token !== undefined) data[i][indexes.token] = '';
+    changed = true;
+  }
+  if (changed) {
+    table.sheet.getRange(1, 1, data.length, headers.length).setValues(data);
+  }
 }
 
 function _passwordChangeAttemptKey_(userId) {
@@ -707,26 +930,74 @@ function _recordPasswordChangeAttempt_(key, failed) {
 }
 
 function _removeSessionsForUser_(userId) {
-  const sheet = _ss().getSheetByName('Sessions');
-  if (!sheet) return;
-  const rows = _all('Sessions');
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (String(rows[i].user_id) === String(userId)) sheet.deleteRow(i + 2);
+  _revokeUserSessions_(userId, 'credentials_changed');
+}
+
+function _touchSessionLastSeen_(token, tokenHash) {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'session-last-seen:' + tokenHash;
+  if (cache.get(cacheKey)) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  try {
+    if (cache.get(cacheKey)) return;
+    const session = _all('Sessions').find(row =>
+      String(row.token_hash || '') === tokenHash ||
+      (!row.token_hash && String(row.token || '') === String(token || ''))
+    );
+    if (!session || !_sessionIsActive_(session)) {
+      throw _apiError(
+        'SESSION_REVOKED',
+        'تم إنهاء الجلسة؛ يرجى تسجيل الدخول مجددًا',
+        false
+      );
+    }
+    const lastSeen = Date.parse(String(session.last_seen || session.last_activity || ''));
+    const now = Date.now();
+    if (!Number.isFinite(lastSeen) || now - lastSeen >= 60 * 1000) {
+      const timestamp = new Date(now).toISOString();
+      _updateByField(
+        'Sessions',
+        session.token_hash ? 'token_hash' : 'token',
+        session.token_hash || session.token,
+        {
+          last_seen: timestamp,
+          last_activity: timestamp,
+          version: Number(session.version || 0) + 1,
+        }
+      );
+    }
+    cache.put(cacheKey, '1', 60);
+  } finally {
+    lock.releaseLock();
   }
 }
 
-function _auth(token) {
+function _auth(token, skipLastSeenUpdate) {
   const normalizedToken = String(token || '').trim();
   if (!normalizedToken) {
     throw _apiError('AUTH_REQUIRED', 'يجب تسجيل الدخول أولاً', false);
   }
   const sessions = _all('Sessions');
-  const now = Date.now();
-  const s = sessions.find((x) => String(x.token || '') === normalizedToken);
-  if (!s || !Number.isFinite(Date.parse(s.expires_at)) ||
-      Date.parse(s.expires_at) <= now) {
-    if (s && s.user_id) _deactivateAllUserDevices_(s.user_id);
-    throw _apiError('SESSION_EXPIRED', 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً', false);
+  const tokenHash = _sessionTokenHash_(normalizedToken);
+  const s = sessions.find(x =>
+    (String(x.token_hash || '') === tokenHash) ||
+    (!x.token_hash && String(x.token || '') === normalizedToken)
+  );
+  if (!s) {
+    throw _apiError('SESSION_REVOKED', 'تم إنهاء الجلسة؛ يرجى تسجيل الدخول مجددًا', false);
+  }
+  if (!_sessionIsActive_(s)) {
+    const replaced = String(s.revoked_reason || '') === 'new_device_login';
+    throw _apiError(
+      'SESSION_REVOKED',
+      replaced
+          ? 'تم تسجيل الدخول بحسابك من جهاز آخر'
+          : 'تم إنهاء الجلسة؛ يرجى تسجيل الدخول مجددًا',
+      false
+    );
   }
   const users = _all('Users');
   const u = users.find((x) =>
@@ -734,6 +1005,7 @@ function _auth(token) {
     _isActiveStatus_(x.status)
   );
   if (!u) {
+    _revokeUserSessions_(s.user_id, 'account_inactive');
     _deactivateAllUserDevices_(s.user_id);
     throw _apiError('ACCOUNT_INACTIVE', 'الحساب غير نشط', false);
   }
@@ -741,6 +1013,7 @@ function _auth(token) {
   if (!role) {
     throw _apiError('ROLE_NOT_ALLOWED', 'الدور غير معروف أو غير مفعل', false);
   }
+  if (!skipLastSeenUpdate) _touchSessionLastSeen_(normalizedToken, tokenHash);
   return Object.assign({}, u, { role: role, original_role: u.role });
 }
 
@@ -748,13 +1021,33 @@ function _handleLogout(token, deviceId, user) {
   if (deviceId && user) {
     _handleDeactivateUserDevice({ device_id: deviceId }, user);
   }
-  const sessions = _all('Sessions');
-  const index = sessions.findIndex(s => s.token === token);
-  if (index >= 0) {
-    // إزالة الجلسة من التخزين (حذف الصف في جدول Sessions)
-    const sheet = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID')).getSheetByName('Sessions');
-    sheet.deleteRow(index + 2); // +2 لأن الـ headers في صف 1 و findIndex تبدأ بـ 0
+  const tokenHash = _sessionTokenHash_(token);
+  const session = _all('Sessions').find(row =>
+    String(row.token_hash || '') === tokenHash ||
+    (!row.token_hash && String(row.token || '') === String(token))
+  );
+  if (session) {
+    _updateByField(
+      'Sessions',
+      session.token_hash ? 'token_hash' : 'token',
+      session.token_hash || session.token,
+      {
+        token: '',
+        token: '',
+        active: false,
+        revoked_at: new Date().toISOString(),
+        revoked_reason: 'manual_logout',
+        version: Number(session.version || 0) + 1,
+      }
+    );
   }
+  _securityLog_(
+    'LOGOUT',
+    user ? user.username : '',
+    user ? user.user_id : '',
+    deviceId || '',
+    'manual_logout'
+  );
   writeAudit({
     action: 'LOGOUT',
     entity: 'Sessions',
@@ -1115,20 +1408,6 @@ function _auditAlertIfNeeded_(row) {
   ].join('\n');
 
   if (action === 'LOGIN_FAILED') {
-    const who = String(row.entity_label || row.user_name || '');
-    const since = Date.now() - AUDIT_LOGIN_FAIL_WINDOW_MS_;
-    const failures = _auditTailRows_(AUDIT_ALERT_TAIL_ROWS_).filter(item =>
-      String(item.action || '').trim() === 'LOGIN_FAILED' &&
-      String(item.entity_label || '') === who &&
-      Date.parse(_auditTimeText_(item.created_at)) >= since
-    ).length;
-    if (failures < AUDIT_LOGIN_FAIL_LIMIT_) return;
-    const cache = CacheService.getScriptCache();
-    const key = 'audit_alert_login_' + _digest(who);
-    if (cache.get(key)) return;
-    cache.put(key, '1', 900);
-    MailApp.sendEmail(email, 'تنبيه: محاولات دخول فاشلة متكررة - Orca',
-      'عدد محاولات الدخول الفاشلة خلال 15 دقيقة: ' + failures + '\n' + detail);
     return;
   }
 
@@ -2287,8 +2566,18 @@ function setupSystem() {
       });
     }
     sheet.setFrozenRows(1);
+    if (['Sessions', 'LoginAttempts', 'SecurityLog'].includes(name)) {
+      _protectSecuritySheet_(sheet);
+    }
   });
 
+  _migrateSessionTokens_();
+  PropertiesService.getScriptProperties()
+    .setProperty('ORCA_SECURITY_SCHEMA_VERSION', '1');
+  ['Sessions', 'LoginAttempts', 'SecurityLog'].forEach(name => {
+    const sheet = ss.getSheetByName(name);
+    if (sheet && !sheet.isSheetHidden()) sheet.hideSheet();
+  });
   _ensureShopCustomer_();
   try {
     installNotificationRetryTrigger();
@@ -2300,6 +2589,163 @@ function setupSystem() {
   } catch (error) {
     Logger.log('Weekly balance trigger setup failed: ' + String(error));
   }
+}
+
+function _protectSecuritySheet_(sheet) {
+  const protections = sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET);
+  const protection = protections.length
+      ? protections[0]
+      : sheet.protect().setDescription('Orca security data; owner-managed');
+  protection.setWarningOnly(false);
+  const editors = protection.getEditors();
+  if (editors.length) protection.removeEditors(editors);
+  if (protection.canDomainEdit()) protection.setDomainEdit(false);
+}
+
+function _ensureSecuritySheets_() {
+  const ss = _ss();
+  const props = PropertiesService.getScriptProperties();
+  const names = ['Sessions', 'LoginAttempts', 'SecurityLog'];
+  let migrationNeeded =
+      props.getProperty('ORCA_SECURITY_SCHEMA_VERSION') !== '1';
+  let setupNeeded = false;
+  names.forEach(name => {
+    const sheet = ss.getSheetByName(name);
+    if (!sheet) {
+      setupNeeded = true;
+      migrationNeeded = true;
+      return;
+    }
+    const existing = sheet.getLastColumn()
+        ? sheet.getRange(1, 1, 1, sheet.getLastColumn())
+          .getValues()[0].map(value => String(value).trim())
+        : [];
+    if (H[name].some(header => !existing.includes(header))) {
+      setupNeeded = true;
+      migrationNeeded = true;
+    }
+  });
+  if (setupNeeded) {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(10000)) {
+      throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+    }
+    try {
+      names.forEach(name => {
+        let sheet = ss.getSheetByName(name);
+        if (!sheet) sheet = ss.insertSheet(name);
+        if (!sheet.getLastRow()) {
+          sheet.getRange(1, 1, 1, H[name].length).setValues([H[name]]);
+        } else {
+          const existing = sheet.getRange(1, 1, 1, sheet.getLastColumn())
+            .getValues()[0].map(value => String(value).trim());
+          const missing = H[name].filter(header => !existing.includes(header));
+          if (missing.length) {
+            sheet.getRange(1, existing.length + 1, 1, missing.length)
+              .setValues([missing]);
+          }
+        }
+        sheet.setFrozenRows(1);
+        _protectSecuritySheet_(sheet);
+        if (!sheet.isSheetHidden()) sheet.hideSheet();
+      });
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  if (migrationNeeded) {
+    _migrateSessionTokens_();
+    props.setProperty('ORCA_SECURITY_SCHEMA_VERSION', '1');
+  }
+}
+
+function _migrateSessionTokens_() {
+  const sheet = _ss().getSheetByName('Sessions');
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const data = sheet.getDataRange().getValues();
+    const headers = data[0].map(value => String(value).trim());
+    const columns = {};
+    headers.forEach((header, index) => { columns[header] = index; });
+    const cell = (row, field) =>
+      columns[field] === undefined ? '' : row[columns[field]];
+    for (let i = 1; i < data.length; i++) {
+      const row = data[i];
+      const legacyToken = String(cell(row, 'token') || '');
+      let createdAt = cell(row, 'created_at') || cell(row, 'login_at') || '';
+      if (!createdAt && cell(row, 'expires_at')) {
+        const oldExpiry = Date.parse(String(cell(row, 'expires_at')));
+        if (Number.isFinite(oldExpiry)) {
+          createdAt = new Date(oldExpiry - 86400000).toISOString();
+        }
+      }
+      if (legacyToken && !cell(row, 'token_hash')) {
+        row[columns.token_hash] = _sessionTokenHash_(legacyToken);
+      }
+      if (columns.token !== undefined) row[columns.token] = '';
+      if (columns.session_id !== undefined && !cell(row, 'session_id')) {
+        row[columns.session_id] = Utilities.getUuid();
+      }
+      if (columns.session_type !== undefined && !cell(row, 'session_type')) {
+        row[columns.session_type] = 'session';
+      }
+      if (columns.version !== undefined && !cell(row, 'version')) {
+        row[columns.version] = 1;
+      }
+      if (columns.expires_at !== undefined) row[columns.expires_at] = '';
+      if (columns.active !== undefined && !cell(row, 'active')) {
+        row[columns.active] = true;
+      }
+      if (columns.created_at !== undefined) row[columns.created_at] = createdAt;
+      if (columns.last_seen !== undefined) {
+        row[columns.last_seen] = cell(row, 'last_seen') ||
+            cell(row, 'last_activity') || createdAt;
+      }
+    }
+    const sessionsByUser = {};
+    for (let i = 1; i < data.length; i++) {
+      const row = data[i];
+      const session = {};
+      headers.forEach((header, index) => { session[header] = row[index]; });
+      if (!_sessionIsActive_(session)) continue;
+      const userId = String(session.user_id || '');
+      if (!userId) continue;
+      if (!sessionsByUser[userId]) sessionsByUser[userId] = [];
+      sessionsByUser[userId].push({ row: row, session: session });
+    }
+    Object.keys(sessionsByUser).forEach(userId => {
+      const entries = sessionsByUser[userId];
+      const sessions = entries.map(entry => entry.session);
+      if (sessions.length < 2) return;
+      entries.sort((a, b) =>
+        _sessionCreatedAt_(b.session) - _sessionCreatedAt_(a.session)
+      );
+      entries.slice(1).forEach(entry => {
+        const row = entry.row;
+        if (columns.revoked_at !== undefined) {
+          row[columns.revoked_at] = new Date().toISOString();
+        }
+        if (columns.revoked_reason !== undefined) {
+          row[columns.revoked_reason] = 'new_device_login';
+        }
+        if (columns.version !== undefined) {
+          row[columns.version] = Number(row[columns.version] || 0) + 1;
+        }
+      });
+    });
+    sheet.getRange(1, 1, data.length, headers.length).setValues(data);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _sessionCreatedAt_(session) {
+  const loginAt = Date.parse(String(session.login_at || session.created_at || ''));
+  if (Number.isFinite(loginAt)) return loginAt;
+  const expiresAt = Date.parse(String(session.expires_at || ''));
+  return Number.isFinite(expiresAt) ? expiresAt - 86400000 : 0;
 }
 
 function _ensureShopCustomer_() {
@@ -2346,6 +2792,17 @@ function doGet(e) {
   return _apiResponse({ message: 'Orca API is running' });
 }
 
+function _validateApplicationSecret_(body) {
+  const expected = String(
+    PropertiesService.getScriptProperties().getProperty('ORCA_APP_SECRET') || ''
+  );
+  if (!expected) return;
+  const supplied = String(body.application_secret || '');
+  if (!_secureStringEquals_(supplied, expected)) {
+    throw _apiError('APP_INVALID', 'تعذر التحقق من التطبيق', false);
+  }
+}
+
 function doPost(e) {
   const requestId = Utilities.getUuid();
   try {
@@ -2361,9 +2818,23 @@ function doPost(e) {
     if (!action) {
       throw _apiError('INVALID_REQUEST', 'حقل action مطلوب', false);
     }
+    _validateApplicationSecret_(body);
+    _ensureSecuritySheets_();
+
+    if (action === 'login_status') {
+      result = _loginStatus_(
+        String(body.username || '').trim().toLowerCase(),
+        String(body.device_id || '')
+      );
+      return _apiResponse(result, null, requestId);
+    }
 
     if (action === 'login') {
       result = _handleLogin(body);
+      return _apiResponse(result, null, requestId);
+    }
+    if (action === 'biometric_login') {
+      result = _handleBiometricLogin_(body);
       return _apiResponse(result, null, requestId);
     }
 
@@ -2391,11 +2862,17 @@ function doPost(e) {
     if (action === 'invoice_template_update') _invoiceTemplateRejectDuplicateJsonKeys_(rawBody);
 
     // تسجيل النشاط (Audit Log)
-    Logger.log('Action: ' + action + ' by User: ' + user.username);
+    Logger.log('Action: ' + action);
 
     switch (action) {
       case 'logout':
         result = _handleLogout(token, body.device_id, user);
+        break;
+      case 'biometric_credential_register':
+        result = _handleBiometricCredentialRegister_(body, user, token);
+        break;
+      case 'biometric_credential_forget':
+        result = _handleBiometricCredentialForget_(body, user);
         break;
       case 'getAuditLogs':
         result = _handleGetAuditLogs(body, user);
@@ -2796,6 +3273,21 @@ function doPost(e) {
       case 'users_list':
         result = _handleListUsers(body, user);
         break;
+      case 'security_sessions_list':
+        result = _handleSecuritySessionsList_(user);
+        break;
+      case 'security_events_list':
+        result = _handleSecurityEventsList_(user);
+        break;
+      case 'security_events_mark_read':
+        result = _handleSecurityEventsMarkRead_(body, user);
+        break;
+      case 'security_unlock_user':
+        result = _handleSecurityUnlockUser_(body, user);
+        break;
+      case 'security_revoke_session':
+        result = _handleSecurityRevokeSession_(body, user);
+        break;
       case 'user_create':
         result = _handleCreateManagedUser(body, user);
         break;
@@ -2923,63 +3415,187 @@ function _canonicalizeApiAction_(action) {
 // 5. المصادقة (Authentication)
 // ============================================================
 function _handleLogin(body) {
-  const loginStartedAt = Date.now();
-  const users = _all('Users');
   const username = String(body.username || '').trim().toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
+  const deviceId = String(body.device_id || '').trim().slice(0, 200);
+  const deviceName = String(body.device_name || '').trim().slice(0, 200);
   if (!username || !password) {
-    throw _apiError('AUTH_INVALID_CREDENTIALS', 'اسم المستخدم وكلمة المرور مطلوبان', false);
+    throw _apiError('BAD_CREDENTIALS', 'اسم المستخدم أو كلمة المرور غير صحيح', false);
   }
-  const attemptKey = _checkLoginRateLimit_(username);
-  const u = users.find(x =>
+
+  const gate = LockService.getScriptLock();
+  let globallyLimited = false;
+  if (!gate.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  try {
+    const status = _loginStatus_(username, deviceId);
+    if (status.locked) {
+      throw _apiError('LOCKED', LOGIN_LOCK_MESSAGE_, false, {
+        remaining_seconds: status.remaining_seconds,
+      });
+    }
+    globallyLimited = _consumeGlobalLoginRequest_();
+  } finally {
+    gate.releaseLock();
+  }
+  if (globallyLimited) {
+    Utilities.sleep(LOGIN_RATE_DELAY_MS_);
+    throw _apiError('RATE_LIMITED', 'محاولات كثيرة، أعد المحاولة بعد قليل', true);
+  }
+
+  let u = _all('Users').find(x =>
     String(x.username || '').trim().toLowerCase() === username
   );
-  if (!u || !u.salt || !u.password_hash) {
-    _recordLoginAttempt_(attemptKey, true);
-    _auditLoginFailed_(username, u, 'unknown_user_or_missing_credentials');
-    throw _apiError('AUTH_INVALID_CREDENTIALS', 'بيانات تسجيل الدخول غير صحيحة', false);
-  }
-
-  const verificationStartedAt = Date.now();
-  const passwordValid = _verifyPassword_(password, u);
-  Logger.log('login_password_verify_ms=' + (Date.now() - verificationStartedAt));
+  if (!u) _passwordHash_(password, 'unknown-user-timing-salt');
+  const passwordValid = Boolean(
+    u && u.salt && u.password_hash &&
+    _verifyPassword_(password, u) &&
+    _isActiveStatus_(u.status)
+  );
   if (!passwordValid) {
-    _recordLoginAttempt_(attemptKey, true);
-    _auditLoginFailed_(username, u, 'wrong_password');
-    throw _apiError('AUTH_INVALID_CREDENTIALS', 'بيانات تسجيل الدخول غير صحيحة', false);
-  }
-  if (!_isActiveStatus_(u.status)) {
-    _recordLoginAttempt_(attemptKey, true);
-    _auditLoginFailed_(username, u, 'inactive_account');
-    throw _apiError('ACCOUNT_INACTIVE', 'الحساب غير مفعل', false);
+    let remaining = 0;
+    let accountLocked = false;
+    let deviceLocked = false;
+    let sendLockNotification = false;
+    let lockedCount = 0;
+    try {
+      if (!gate.tryLock(10000)) {
+        throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+      }
+      const currentStatus = _loginStatus_(username, deviceId);
+      if (currentStatus.locked) {
+        remaining = currentStatus.remaining_seconds;
+      } else {
+        const now = Date.now();
+        const attempts = _securityTable_('LoginAttempts');
+        const account = _recordLoginFailure_(
+          attempts, 'username', username, deviceId, now
+        );
+        const device = deviceId
+            ? _recordLoginFailure_(attempts, 'device_id', deviceId, deviceId, now)
+            : { locked: false, count: 0 };
+        accountLocked = account.locked;
+        deviceLocked = device.locked;
+        lockedCount = accountLocked
+            ? account.count
+            : (deviceLocked ? device.count : 0);
+        remaining = Math.max(
+          _loginLockRemaining_(account.record, now),
+          _loginLockRemaining_(device.record, now)
+        );
+        sendLockNotification = accountLocked &&
+            !_isTrue_(account.record.notified);
+        if (accountLocked) {
+          account.record.notified = true;
+          _writeSecurityRecord_(attempts, account.record);
+        }
+        if (deviceLocked) {
+          device.record.notified = true;
+          _writeSecurityRecord_(attempts, device.record);
+        }
+        _securityLog_(
+          accountLocked || deviceLocked ? 'LOGIN_LOCKED' : 'LOGIN_FAILED',
+          username,
+          u && u.user_id,
+          deviceId,
+          'attempts=' + (account.count || device.count) +
+            '; lock_seconds=' + remaining
+        );
+      }
+    } finally {
+      if (gate.hasLock()) gate.releaseLock();
+    }
+    if (remaining > 0) {
+      if (sendLockNotification) {
+        _notifyLoginLock_(username, u, deviceId, deviceName, lockedCount);
+      }
+      throw _apiError('LOCKED', LOGIN_LOCK_MESSAGE_, false, {
+        remaining_seconds: remaining,
+      });
+    }
+    _auditLoginFailed_(username, u, 'invalid_credentials');
+    throw _apiError('BAD_CREDENTIALS', 'اسم المستخدم أو كلمة المرور غير صحيح', false);
   }
 
-  const loginUpdates = { last_login: _now() };
+  let role = _normalizeRole(u.role);
+  if (!role) {
+    throw _apiError('ROLE_NOT_ALLOWED', 'الدور غير معروف أو غير مفعل', false);
+  }
+  const token = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+  const now = Date.now();
+  const loginAt = new Date(now).toISOString();
   const storedPasswordHash = String(u.password_hash);
   const storedRounds = storedPasswordHash.indexOf('pbkdf2-sha256$') === 0
     ? Number(storedPasswordHash.split('$')[1])
     : 0;
+  const loginUpdates = { last_login: loginAt };
   if (storedRounds !== _PASSWORD_HASH_ITERATIONS_) {
-    loginUpdates.password_hash = _passwordHash_(password, u.salt);
-    loginUpdates.status = 'active';
-    loginUpdates.updated_at = _now();
+    const migratedSalt = Utilities.getUuid();
+    loginUpdates.password_hash = _passwordHash_(password, migratedSalt);
+    loginUpdates.salt = migratedSalt;
     loginUpdates.updated_by = 'password_migration';
-  }
-  _updateByField('Users', 'user_id', u.user_id, loginUpdates);
-  _recordLoginAttempt_(attemptKey, false);
-
-  const role = _normalizeRole(u.role);
-  if (!role) {
-    throw _apiError('ROLE_NOT_ALLOWED', 'الدور غير معروف أو غير مفعل', false);
+    loginUpdates.updated_at = loginAt;
   }
 
-  const token = Utilities.getUuid() + Utilities.getUuid();
-  const sessionStartedAt = Date.now();
-  _add('Sessions', {
-    token: token,
-    user_id: u.user_id,
-    expires_at: new Date(Date.now() + 86400000).toISOString()
-  });
+  let revokedSessions = 0;
+  if (!gate.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  try {
+    const status = _loginStatus_(username, deviceId);
+    if (status.locked) {
+      throw _apiError('LOCKED', LOGIN_LOCK_MESSAGE_, false, {
+        remaining_seconds: status.remaining_seconds,
+      });
+    }
+    const latestUser = _all('Users').find(account =>
+      String(account.user_id || '') === String(u.user_id || '')
+    );
+    if (!latestUser ||
+        !_isActiveStatus_(latestUser.status) ||
+        String(latestUser.password_hash || '') !== String(u.password_hash || '') ||
+        String(latestUser.salt || '') !== String(u.salt || '') ||
+        String(latestUser.role || '') !== String(u.role || '')) {
+      throw _apiError('BAD_CREDENTIALS', 'اسم المستخدم أو كلمة المرور غير صحيح', false);
+    }
+    u = latestUser;
+    role = _normalizeRole(u.role);
+    if (!role) {
+      throw _apiError('ROLE_NOT_ALLOWED', 'الدور غير معروف أو غير مفعل', false);
+    }
+    revokedSessions = _revokeUserSessions_(u.user_id, 'new_device_login');
+    const attempts = _securityTable_('LoginAttempts');
+    _resetLoginAttempt_(attempts, 'username', username, now);
+    if (deviceId) _resetLoginAttempt_(attempts, 'device_id', deviceId, now);
+    _updateByField('Users', 'user_id', u.user_id, loginUpdates);
+    _appendSession_({
+      session_id: Utilities.getUuid(),
+      user_id: u.user_id,
+      device_id: deviceId,
+      device_name: deviceName,
+      token_hash: _sessionTokenHash_(token),
+      created_at: loginAt,
+      last_seen: loginAt,
+      version: 1,
+      session_type: 'session',
+      revoked_at: '',
+      revoked_reason: '',
+    });
+    _enforceSingleActiveSession_(u.user_id, _sessionTokenHash_(token));
+    if (revokedSessions > 0) {
+      _securityLog_(
+        'SESSION_REPLACED',
+        username,
+        u.user_id,
+        deviceId,
+        'previous_sessions=' + revokedSessions
+      );
+    }
+    _securityLog_('LOGIN_SUCCESS', username, u.user_id, deviceId, 'session_created');
+  } finally {
+    gate.releaseLock();
+  }
   writeAudit({
     action: 'LOGIN',
     entity: 'Sessions',
@@ -2987,10 +3603,8 @@ function _handleLogin(body) {
     entity_label: String(u.username || ''),
     status: 'success',
   }, Object.assign({}, u, { role: role }));
-  Logger.log('login_session_write_ms=' + (Date.now() - sessionStartedAt));
-  Logger.log('login_total_server_ms=' + (Date.now() - loginStartedAt));
-
   return {
+    previous_sessions_revoked: revokedSessions > 0,
     session: {
       token: token,
       user_id: u.user_id,
@@ -2998,7 +3612,7 @@ function _handleLogin(body) {
       full_name: u.full_name,
       role: role,
       customer_id: u.customer_id,
-      last_login: loginUpdates.last_login,
+      last_login: loginAt,
       must_change_password: _isTrue_(u.must_change_password),
       can_view_wholesale_price: _isTrue_(u.can_view_wholesale_price),
       id: u.user_id,
@@ -3014,11 +3628,476 @@ function _handleLogin(body) {
       phone: _ownPhoneText_(u.user_id),
       role: role,
       customer_id: u.customer_id,
-      last_login: loginUpdates.last_login,
+      last_login: loginAt,
       must_change_password: _isTrue_(u.must_change_password),
       can_view_wholesale_price: _isTrue_(u.can_view_wholesale_price),
     },
   };
+}
+
+function _appendSession_(record) {
+  const table = _securityTable_('Sessions');
+  if (!table.sheet) throw _apiError('SERVER_ERROR', 'جدول الجلسات غير مهيأ', false);
+  const values = table.headers.map(header =>
+    record[header] === undefined || record[header] === null ? '' : record[header]
+  );
+  table.sheet.getRange(table.rows.length + 2, 1, 1, values.length).setValues([values]);
+}
+
+function _notifyLoginLock_(username, user, deviceId, deviceName, failedCount) {
+  try {
+    const email = String(
+      PropertiesService.getScriptProperties()
+        .getProperty('ORCA_SECURITY_ADMIN_EMAIL') || ''
+    ).trim();
+    if (!email || !user) return;
+    MailApp.sendEmail({
+      to: email,
+      subject: 'تنبيه أمني: قفل تسجيل الدخول',
+      body: [
+        'الحساب: ' + username,
+        'الوقت: ' + new Date().toISOString(),
+        'عدد المحاولات: ' + failedCount,
+        'device_id: ' + (deviceId || 'غير متاح'),
+        'الجهاز: ' + (deviceName || 'غير معروف'),
+      ].join('\n'),
+    });
+  } catch (error) {
+    Logger.log('Security lock notification failed.');
+  }
+}
+
+function _handleBiometricLogin_(body) {
+  const credential = String(body.biometric_token || '');
+  const deviceId = String(body.device_id || '').trim().slice(0, 200);
+  const deviceName = String(body.device_name || '').trim().slice(0, 200);
+  if (!credential || !deviceId) {
+    throw _apiError('BAD_CREDENTIALS', 'الدخول المحفوظ غير صالح', false);
+  }
+  const credentialHash = _sessionTokenHash_(credential);
+  const sessions = _all('Sessions');
+  let biometric = sessions.find(row =>
+    String(row.session_type || '') === 'biometric' &&
+    String(row.token_hash || '') === credentialHash &&
+    String(row.device_id || '') === deviceId &&
+    !row.revoked_at
+  );
+  if (!biometric) {
+    throw _apiError('SESSION_REVOKED', 'انتهت صلاحية الدخول بالبصمة؛ أدخل كلمة المرور', false);
+  }
+  let user = _all('Users').find(row =>
+    String(row.user_id || '') === String(biometric.user_id || '') &&
+    _isActiveStatus_(row.status)
+  );
+  if (!user) {
+    throw _apiError('SESSION_REVOKED', 'انتهت صلاحية الدخول بالبصمة؛ أدخل كلمة المرور', false);
+  }
+  let role = _normalizeRole(user.role);
+  if (!role) throw _apiError('ROLE_NOT_ALLOWED', 'الدور غير معروف أو غير مفعل', false);
+
+  const sessionToken = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+  const nextBiometricToken = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+  const now = new Date().toISOString();
+  const gate = LockService.getScriptLock();
+  if (!gate.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  let revokedSessions = 0;
+  try {
+    const latestBiometric = _all('Sessions').find(row =>
+      String(row.session_type || '') === 'biometric' &&
+      String(row.token_hash || '') === credentialHash &&
+      String(row.device_id || '') === deviceId &&
+      !row.revoked_at
+    );
+    const latestUser = _all('Users').find(row =>
+      String(row.user_id || '') === String(user.user_id || '') &&
+      _isActiveStatus_(row.status)
+    );
+    if (!latestBiometric || !latestUser ||
+        String(latestUser.password_hash || '') !== String(user.password_hash || '') ||
+        String(latestUser.salt || '') !== String(user.salt || '')) {
+      throw _apiError(
+        'SESSION_REVOKED',
+        'انتهت صلاحية الدخول بالبصمة؛ أدخل كلمة المرور',
+        false
+      );
+    }
+    biometric = latestBiometric;
+    user = latestUser;
+    role = _normalizeRole(user.role);
+    if (!role) {
+      throw _apiError('ROLE_NOT_ALLOWED', 'الدور غير معروف أو غير مفعل', false);
+    }
+    const status = _loginStatus_(user.username, deviceId);
+    if (status.locked) {
+      throw _apiError('LOCKED', LOGIN_LOCK_MESSAGE_, false, {
+        remaining_seconds: status.remaining_seconds,
+      });
+    }
+    const attempts = _securityTable_('LoginAttempts');
+    _resetLoginAttempt_(attempts, 'username', user.username.toLowerCase(), Date.now());
+    if (deviceId) _resetLoginAttempt_(attempts, 'device_id', deviceId, Date.now());
+    _updateByField('Users', 'user_id', user.user_id, { last_login: now });
+    revokedSessions = _revokeUserSessions_(
+      user.user_id,
+      'new_device_login',
+      credentialHash
+    );
+    _appendSession_({
+      session_id: Utilities.getUuid(),
+      user_id: user.user_id,
+      token_hash: _sessionTokenHash_(sessionToken),
+      device_id: deviceId,
+      device_name: deviceName,
+      created_at: now,
+      last_seen: now,
+      revoked_at: '',
+      version: 1,
+      session_type: 'session',
+      revoked_reason: '',
+    });
+    _enforceSingleActiveSession_(
+      user.user_id,
+      _sessionTokenHash_(sessionToken)
+    );
+    _updateByField('Sessions', 'token_hash', credentialHash, {
+      token_hash: _sessionTokenHash_(nextBiometricToken),
+      device_name: deviceName,
+      version: Number(biometric.version || 0) + 1,
+    });
+    if (revokedSessions > 0) {
+      _securityLog_(
+        'SESSION_REPLACED',
+        user.username,
+        user.user_id,
+        deviceId,
+        'previous_sessions=' + revokedSessions
+      );
+    }
+    _securityLog_('BIOMETRIC_LOGIN', user.username, user.user_id, deviceId, 'session_created');
+  } finally {
+    gate.releaseLock();
+  }
+  return {
+    previous_sessions_revoked: revokedSessions > 0,
+    biometric_token: nextBiometricToken,
+    session: _loginSessionPayload_(user, role, sessionToken, now),
+  };
+}
+
+function _loginSessionPayload_(user, role, token, loginAt) {
+  return {
+    token: token,
+    user_id: user.user_id,
+    username: user.username,
+    full_name: user.full_name,
+    role: role,
+    customer_id: user.customer_id,
+    last_login: loginAt,
+    must_change_password: _isTrue_(user.must_change_password),
+    can_view_wholesale_price: _isTrue_(user.can_view_wholesale_price),
+    id: user.user_id,
+    name: user.full_name,
+    phone: _ownPhoneText_(user.user_id),
+  };
+}
+
+function _handleBiometricCredentialRegister_(body, user, sessionToken) {
+  const deviceId = String(body.device_id || '').trim().slice(0, 200);
+  const deviceName = String(body.device_name || '').trim().slice(0, 200);
+  if (!deviceId) throw _apiError('INVALID_REQUEST', 'معرف الجهاز مطلوب', false);
+  const token = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+  const gate = LockService.getScriptLock();
+  if (!gate.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  try {
+    user = _auth(sessionToken, true);
+    const activeSession = _all('Sessions').find(session =>
+      String(session.token_hash || '') === _sessionTokenHash_(sessionToken) &&
+      _sessionIsActive_(session)
+    );
+    if (!activeSession || String(activeSession.device_id || '') !== deviceId) {
+      throw _apiError(
+        'DEVICE_MISMATCH',
+        'لا يمكن تفعيل الدخول بالبصمة لهذا الجهاز',
+        false
+      );
+    }
+    _revokeBiometricCredentials_(user.user_id, null);
+    _appendSession_({
+      session_id: Utilities.getUuid(),
+      user_id: user.user_id,
+      token_hash: _sessionTokenHash_(token),
+      device_id: deviceId,
+      device_name: deviceName,
+      created_at: new Date().toISOString(),
+      last_seen: '',
+      revoked_at: '',
+      version: 1,
+      session_type: 'biometric',
+      revoked_reason: '',
+    });
+  } finally {
+    gate.releaseLock();
+  }
+  _securityLog_('BIOMETRIC_ENABLED', user.username, user.user_id, deviceId, 'credential_registered');
+  return { biometric_token: token };
+}
+
+function _revokeBiometricCredentials_(userId, exceptHash) {
+  const table = _securityTable_('Sessions');
+  if (!table.sheet || table.rows.length === 0) return;
+  const headers = table.headers;
+  const data = table.sheet.getDataRange().getValues();
+  const typeIndex = headers.indexOf('session_type');
+  const userIndex = headers.indexOf('user_id');
+  const hashIndex = headers.indexOf('token_hash');
+  const revokedIndex = headers.indexOf('revoked_at');
+  const reasonIndex = headers.indexOf('revoked_reason');
+  const versionIndex = headers.indexOf('version');
+  const tokenIndex = headers.indexOf('token');
+  const now = new Date().toISOString();
+  let changed = false;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][userIndex]) !== String(userId) ||
+        String(data[i][typeIndex] || '') !== 'biometric' ||
+        data[i][revokedIndex] ||
+        String(data[i][hashIndex] || '') === String(exceptHash || '')) continue;
+    data[i][revokedIndex] = now;
+    if (reasonIndex >= 0) data[i][reasonIndex] = 'credential_replaced';
+    if (versionIndex >= 0) data[i][versionIndex] = Number(data[i][versionIndex] || 0) + 1;
+    if (tokenIndex >= 0) data[i][tokenIndex] = '';
+    changed = true;
+  }
+  if (changed) table.sheet.getRange(1, 1, data.length, headers.length).setValues(data);
+}
+
+function _handleBiometricCredentialForget_(body, user) {
+  const deviceId = String(body.device_id || '').trim();
+  const table = _securityTable_('Sessions');
+  if (!table.sheet) return { success: true };
+  const headers = table.headers;
+  const data = table.sheet.getDataRange().getValues();
+  const typeIndex = headers.indexOf('session_type');
+  const userIndex = headers.indexOf('user_id');
+  const deviceIndex = headers.indexOf('device_id');
+  const revokedIndex = headers.indexOf('revoked_at');
+  const reasonIndex = headers.indexOf('revoked_reason');
+  const versionIndex = headers.indexOf('version');
+  const tokenIndex = headers.indexOf('token');
+  let changed = false;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][userIndex]) !== String(user.user_id) ||
+        String(data[i][typeIndex] || '') !== 'biometric' ||
+        (deviceId && String(data[i][deviceIndex] || '') !== deviceId) ||
+        data[i][revokedIndex]) continue;
+    data[i][revokedIndex] = new Date().toISOString();
+    if (reasonIndex >= 0) data[i][reasonIndex] = 'forgot_device';
+    if (versionIndex >= 0) data[i][versionIndex] = Number(data[i][versionIndex] || 0) + 1;
+    if (tokenIndex >= 0) data[i][tokenIndex] = '';
+    changed = true;
+  }
+  if (changed) table.sheet.getRange(1, 1, data.length, headers.length).setValues(data);
+  _securityLog_('BIOMETRIC_FORGOT', user.username, user.user_id, deviceId, 'credential_revoked');
+  return { success: true };
+}
+
+function _requireSecurityAdmin_(user) {
+  if (_normalizeRole(user && user.role) !== 'admin') {
+    throw _apiError('PERMISSION_DENIED', 'هذه العملية متاحة للمدير العام فقط', false);
+  }
+}
+
+function _handleSecuritySessionsList_(user) {
+  _requireSecurityAdmin_(user);
+  const users = _all('Users');
+  const now = Date.now();
+  const activeSessions = _all('Sessions').filter(_sessionIsActive_);
+  const sessionsByUser = {};
+  activeSessions.forEach(session => {
+    const userId = String(session.user_id || '');
+    if (!sessionsByUser[userId]) sessionsByUser[userId] = [];
+    sessionsByUser[userId].push({
+      session_id: String(session.session_id || ''),
+      device_id: String(session.device_id || ''),
+      device_name: String(session.device_name || ''),
+      created_at: String(session.created_at || session.login_at || ''),
+      last_seen: String(session.last_seen || session.last_activity || ''),
+    });
+  });
+  const attempts = _securityTable_('LoginAttempts');
+  return {
+    users: users.map(account => {
+      const security = _securityRecord_(
+        attempts,
+        'username',
+        String(account.username || '').trim().toLowerCase()
+      );
+      return {
+        user_id: String(account.user_id || ''),
+        username: String(account.username || ''),
+        full_name: String(account.full_name || ''),
+        role: String(account.role || ''),
+        status: String(account.status || ''),
+        last_login: String(account.last_login || ''),
+        locked_remaining_seconds: _loginLockRemaining_(security, now),
+        failed_count: Number(security && security.failed_count || 0),
+        sessions: sessionsByUser[String(account.user_id || '')] || [],
+      };
+    }),
+  };
+}
+
+function _handleSecurityUnlockUser_(body, user) {
+  _requireSecurityAdmin_(user);
+  const target = _all('Users').find(account =>
+    String(account.user_id || '') === String(body.user_id || '') ||
+    String(account.username || '').toLowerCase() ===
+        String(body.username || '').trim().toLowerCase()
+  );
+  if (!target) throw _apiError('USER_NOT_FOUND', 'الحساب غير موجود', false);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  try {
+    const attempts = _securityTable_('LoginAttempts');
+    const username = String(target.username || '').trim().toLowerCase();
+    const security = _securityRecord_(attempts, 'username', username);
+    _resetLoginAttempt_(attempts, 'username', username, Date.now());
+    if (security && security.last_device_id) {
+      _resetLoginAttempt_(
+        attempts,
+        'device_id',
+        String(security.last_device_id),
+        Date.now()
+      );
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  _securityLog_(
+    'LOGIN_UNLOCKED',
+    target.username,
+    target.user_id,
+    '',
+    'administrator=' + String(user.user_id || '')
+  );
+  writeAudit({
+    action: 'LOGIN_UNLOCKED',
+    entity: 'LoginAttempts',
+    entity_id: String(target.user_id || ''),
+    entity_label: String(target.username || ''),
+    status: 'success',
+  }, user);
+  return { success: true };
+}
+
+function _handleSecurityRevokeSession_(body, user) {
+  _requireSecurityAdmin_(user);
+  const sessionId = String(body.session_id || '').trim();
+  if (!sessionId) {
+    throw _apiError('INVALID_REQUEST', 'معرف الجلسة مطلوب', false);
+  }
+  const session = _all('Sessions').find(row =>
+    String(row.session_id || '') === sessionId &&
+    _sessionIsActive_(row)
+  );
+  if (!session) throw _apiError('SESSION_NOT_FOUND', 'الجلسة غير موجودة', false);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+  }
+  try {
+    _updateByField(
+      'Sessions',
+      'session_id',
+      session.session_id,
+      {
+        token: '',
+        active: false,
+        revoked_at: new Date().toISOString(),
+        revoked_reason: 'admin_terminated',
+        version: Number(session.version || 0) + 1,
+      }
+    );
+  } finally {
+    lock.releaseLock();
+  }
+  const targetUser = _all('Users').find(row =>
+    String(row.user_id || '') === String(session.user_id || '')
+  );
+  _securityLog_(
+    'SESSION_TERMINATED',
+    targetUser && targetUser.username,
+    session.user_id,
+    session.device_id,
+    'administrator=' + String(user.user_id || '')
+  );
+  writeAudit({
+    action: 'SESSION_TERMINATED',
+    entity: 'Sessions',
+    entity_id: String(session.user_id || ''),
+    entity_label: String(session.device_name || ''),
+    status: 'success',
+  }, user);
+  return { success: true };
+}
+
+function _handleSecurityEventsList_(user) {
+  _requireSecurityAdmin_(user);
+  const sheet = _ss().getSheetByName('SecurityLog');
+  if (!sheet || sheet.getLastRow() < 2) {
+    return { events: [], unread_count: 0 };
+  }
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn())
+    .getValues()[0].map(value => String(value).trim());
+  const start = Math.max(2, sheet.getLastRow() - 49);
+  const values = sheet.getRange(
+    start,
+    1,
+    sheet.getLastRow() - start + 1,
+    headers.length
+  ).getValues();
+  const events = values.map(row => {
+    const event = {};
+    headers.forEach((header, index) => { event[header] = row[index]; });
+    return event;
+  }).reverse();
+  return {
+    events: events,
+    unread_count: events.filter(event => !_isTrue_(event.is_read)).length,
+  };
+}
+
+function _handleSecurityEventsMarkRead_(body, user) {
+  _requireSecurityAdmin_(user);
+  const ids = Array.isArray(body.event_ids)
+      ? body.event_ids.map(value => String(value))
+      : [];
+  if (!ids.length) return { success: true };
+  const sheet = _ss().getSheetByName('SecurityLog');
+  if (!sheet || sheet.getLastRow() < 2) return { success: true };
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(value => String(value).trim());
+  const eventIndex = headers.indexOf('event_id');
+  const readIndex = headers.indexOf('is_read');
+  const readByIndex = headers.indexOf('read_by');
+  const readAtIndex = headers.indexOf('read_at');
+  if (eventIndex < 0 || readIndex < 0) return { success: true };
+  const allowed = new Set(ids);
+  let changed = false;
+  for (let i = 1; i < values.length; i++) {
+    if (!allowed.has(String(values[i][eventIndex]))) continue;
+    values[i][readIndex] = true;
+    if (readByIndex >= 0) values[i][readByIndex] = String(user.user_id || '');
+    if (readAtIndex >= 0) values[i][readAtIndex] = new Date().toISOString();
+    changed = true;
+  }
+  if (changed) sheet.getRange(1, 1, values.length, headers.length).setValues(values);
+  return { success: true };
 }
 
 function _handleUpdateUser(body, user) {
@@ -3113,61 +4192,83 @@ function _handleUpdateUser(body, user) {
           ? { full_name: linkedCustomer.full_name, phone: linkedCustomer.phone }
           : null;
         let linkedCustomerUpdated = false;
-        const updated = _updateByField('Users', 'user_id', user.user_id, updates);
-        if (!updated) throw new Error('فشل تحديث كلمة المرور');
+        const auditLogId = generateId('AUD');
+        const passwordLock = LockService.getScriptLock();
+        if (!passwordLock.tryLock(10000)) {
+          throw _apiError('BUSY', 'الخادم مشغول، أعد المحاولة بعد قليل', true);
+        }
         try {
-          if (linkedCustomer &&
-              (updates.full_name !== undefined || updates.phone !== undefined)) {
-            const customerUpdates = {};
-            if (updates.full_name !== undefined) {
-              customerUpdates.full_name = updates.full_name;
-            }
-            if (updates.phone !== undefined) customerUpdates.phone = updates.phone;
-            linkedCustomerUpdated = _updateByField(
-              'Customers',
-              'customer_id',
-              user.customer_id,
-              customerUpdates
+          const currentUser = _all('Users').find(account =>
+            String(account.user_id || '') === String(user.user_id || '')
+          );
+          if (!currentUser || !_isActiveStatus_(currentUser.status) ||
+              String(currentUser.password_hash || '') !==
+                  String(passwordUser.password_hash || '') ||
+              String(currentUser.salt || '') !== String(passwordUser.salt || '')) {
+            throw _apiError(
+              'SESSION_REVOKED',
+              'تغيرت بيانات الحساب؛ أعد تسجيل الدخول ثم حاول مجددًا',
+              false
             );
-            if (!linkedCustomerUpdated) {
-              throw new Error('فشل تحديث بيانات الزبون المرتبط بالحساب');
-            }
           }
-          _add('Audit_Log', {
-            log_id: generateId('AUD'),
-            user_id: user.user_id,
-            action: updates.full_name !== undefined && updates.full_name !== previousName
-              ? 'CHANGE_PASSWORD_AND_NAME'
-              : 'CHANGE_PASSWORD',
-            entity: 'Users',
-            entity_id: user.user_id,
-            details: JSON.stringify({
-              password_changed: true,
-              ...(updates.full_name !== undefined && updates.full_name !== previousName
-                ? { previous_name: previousName, new_name: updates.full_name }
-                : {})
-            }),
-            created_at: _now(),
-          });
-        } catch (error) {
-          _updateByField('Users', 'user_id', user.user_id, previousValues);
-          if (linkedCustomerUpdated && previousCustomerProfile) {
-            _updateByField(
+          const updated = _updateByField('Users', 'user_id', user.user_id, updates);
+          if (!updated) throw new Error('فشل تحديث كلمة المرور');
+          try {
+            if (linkedCustomer &&
+                (updates.full_name !== undefined || updates.phone !== undefined)) {
+              const customerUpdates = {};
+              if (updates.full_name !== undefined) {
+                customerUpdates.full_name = updates.full_name;
+              }
+              if (updates.phone !== undefined) customerUpdates.phone = updates.phone;
+              linkedCustomerUpdated = _updateByField(
+                'Customers',
+                'customer_id',
+                user.customer_id,
+                customerUpdates
+              );
+              if (!linkedCustomerUpdated) {
+                throw new Error('فشل تحديث بيانات الزبون المرتبط بالحساب');
+              }
+            }
+            _add('Audit_Log', {
+              log_id: auditLogId,
+              user_id: user.user_id,
+              action: updates.full_name !== undefined && updates.full_name !== previousName
+                ? 'CHANGE_PASSWORD_AND_NAME'
+                : 'CHANGE_PASSWORD',
+              entity: 'Users',
+              entity_id: user.user_id,
+              details: JSON.stringify({
+                password_changed: true,
+                ...(updates.full_name !== undefined && updates.full_name !== previousName
+                  ? { previous_name: previousName, new_name: updates.full_name }
+                  : {})
+              }),
+              created_at: _now(),
+            });
+          } catch (error) {
+            _updateByField('Users', 'user_id', user.user_id, previousValues);
+            if (linkedCustomerUpdated && previousCustomerProfile) {
+              _updateByField(
               'Customers',
               'customer_id',
               user.customer_id,
               previousCustomerProfile
-            );
+              );
+            }
+            throw error;
           }
-          throw error;
+          _removeSessionsForUser_(user.user_id);
+          _deactivateAllUserDevices_(user.user_id);
+          return {
+            success: true,
+            message: 'تم تغيير كلمة المرور، سجّل الدخول من جديد',
+            session_revoked: true
+          };
+        } finally {
+          passwordLock.releaseLock();
         }
-        _removeSessionsForUser_(user.user_id);
-        _deactivateAllUserDevices_(user.user_id);
-        return {
-          success: true,
-          message: 'تم تغيير كلمة المرور، سجّل الدخول من جديد',
-          session_revoked: true
-        };
       }
       const previousPhoneIndex = headers.indexOf('phone');
       const previousProfile = {
@@ -3264,7 +4365,12 @@ function _publicAppSettings_() {
 const BACKUP_FOLDER_NAME_ = 'Orca_Backups';
 const BACKUP_APP_VERSION_ = '1.3.0';
 const BACKUP_MAINTENANCE_TTL_MS_ = 15 * 60 * 1000;
-const BACKUP_EXCLUDED_SHEETS_ = ['Sessions', 'Audit_Log'];
+const BACKUP_EXCLUDED_SHEETS_ = [
+  'Sessions',
+  'LoginAttempts',
+  'SecurityLog',
+  'Audit_Log',
+];
 const BACKUP_KEEP_DAILY_ = 14;
 const BACKUP_KEEP_WEEKLY_ = 8;
 const BACKUP_KEEP_SAFETY_ = 5;
@@ -3442,8 +4548,12 @@ function _backupCreateLocked_(type, actorId) {
       Logger.log('Could not restrict backup copy sharing');
     }
     const copySs = SpreadsheetApp.openById(copy.getId());
-    const sessions = copySs.getSheetByName('Sessions');
-    if (sessions && sessions.getLastRow() > 1) sessions.deleteRows(2, sessions.getLastRow() - 1);
+    ['Sessions', 'LoginAttempts', 'SecurityLog'].forEach(name => {
+      const sheet = copySs.getSheetByName(name);
+      if (sheet && sheet.getLastRow() > 1) {
+        sheet.deleteRows(2, sheet.getLastRow() - 1);
+      }
+    });
     const stats = _backupSheetStats_(copySs);
     _backupWriteMeta_(folder, {
       backup_id: folder.getId(),
@@ -8605,6 +9715,35 @@ function _handleOrderDetailsWithRealId(order, orderId, user) {
     delete orderResponse.discount_type;
     delete orderResponse.discount_input;
     delete orderResponse.discount_reason;
+
+    const invoiceStatuses = [
+      'priced', 'customer_confirmed', 'approved', 'preparing', 'prepared',
+      'ready_for_shipping', 'shipping', 'shipped', 'delivered', 'completed'
+    ];
+    if (invoiceStatuses.includes(String(order.status || '').toLowerCase())) {
+      const invoiceDiscount = Number(order.discount || 0);
+      const storedSubtotal = order.subtotal === '' || order.subtotal == null
+        ? null
+        : Number(order.subtotal);
+      const invoiceNetTotal = _orderNetTotalInCurrency_(order, allOrderItems);
+      const invoiceSubtotal = storedSubtotal != null &&
+          Number.isFinite(storedSubtotal)
+        ? storedSubtotal
+        : (invoiceNetTotal != null && Number.isFinite(invoiceDiscount)
+            ? _roundOrderCurrencyAmount_(
+                invoiceNetTotal + invoiceDiscount,
+                order.currency || 'USD'
+              )
+            : null);
+
+      if (invoiceSubtotal != null &&
+          Number.isFinite(invoiceDiscount) &&
+          invoiceNetTotal != null) {
+        orderResponse.invoice_subtotal = invoiceSubtotal;
+        orderResponse.invoice_discount = invoiceDiscount;
+        orderResponse.invoice_net_total = invoiceNetTotal;
+      }
+    }
   }
   if (!['admin', 'manager', 'accountant'].includes(userRole)) {
     delete orderResponse.accounting_invoice_no;

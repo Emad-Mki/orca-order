@@ -268,6 +268,9 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
 
       _discount = calculatedDiscount.amount;
       _currentOrder = _currentOrder!.copyWith(
+        invoiceSubtotal: calculatedDiscount.subtotal,
+        invoiceDiscount: calculatedDiscount.amount,
+        invoiceNetTotal: calculatedDiscount.netTotal,
         discount: calculatedDiscount.amount,
         discountType: calculatedDiscount.type,
         discountInput: calculatedDiscount.input,

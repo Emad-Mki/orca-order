@@ -119,7 +119,7 @@ void main() {
       status: 'approved',
       role: AppRole.warehouse,
     ));
-    expect(find.text('بدء التجهيز'), findsOneWidget);
+    expect(find.text('متابعة التعبئة'), findsOneWidget);
 
     await tester.pumpWidget(buildActions(
       status: 'preparing',
@@ -128,13 +128,13 @@ void main() {
     expect(find.text('متابعة التعبئة'), findsOneWidget);
   });
 
-  testWidgets('edit action appears only for eligible role and status',
+  testWidgets('customer edit action stays hidden and staff edits by policy',
       (tester) async {
     await tester.pumpWidget(buildActions(
       status: 'priced',
       role: AppRole.customer,
     ));
-    expect(find.text('تعديل الطلب'), findsOneWidget);
+    expect(find.text('تعديل الطلب'), findsNothing);
 
     await tester.pumpWidget(buildActions(
       status: 'approved',

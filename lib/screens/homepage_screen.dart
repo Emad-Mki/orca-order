@@ -638,6 +638,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         'الإعدادات',
         () => _openSettings(),
       ),
+      _buildMenuOption(
+        Icons.fingerprint,
+        'الأمان والدخول بالبصمة',
+        () => _navigate(const BiometricSettingsScreen()),
+      ),
       _buildMenuSection('إدارة العمل'),
     ];
 
@@ -675,6 +680,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(ReportsScreen(session: widget.session))),
         _buildMenuOption(Icons.manage_accounts, 'إدارة المستخدمين',
             () => _navigate(UserManagementScreen(session: widget.session))),
+        _buildMenuOption(Icons.notification_important, 'التنبيهات الأمنية',
+            () => _navigate(const SecurityNotificationsScreen())),
+        _buildMenuOption(Icons.security, 'الجلسات النشطة',
+            () => _navigate(const SecuritySessionsScreen())),
         _buildMenuOption(Icons.history, 'سجل العمليات',
             () => _navigate(AuditLogScreen(session: widget.session))),
         _buildMenuOption(Icons.backup, 'النسخ الاحتياطي',
@@ -859,50 +868,61 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _confirmLogout() {
     Navigator.pop(context);
-    showDialog(
+    showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('تسجيل الخروج'),
         content: const Text(
-            'هل أنت متأكد من رغبتك في الخروج؟ سيتم مسح البيانات المحلية المؤقتة.'),
+            'هل تريد إبقاء الدخول بالبصمة مفعّلًا على هذا الجهاز أم نسيانه؟'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(context, null),
               child: const Text('إلغاء')),
-          ElevatedButton(
-              onPressed: () async {
-                final navigator = Navigator.of(context);
-                final notificationProvider =
-                    context.read<NotificationProvider>();
-                navigator.pop();
-                String? logoutError;
-                String? deviceId;
-                try {
-                  deviceId = await FcmService.instance.getDeviceId();
-                  await FcmService.instance.unbindUser();
-                } catch (error) {
-                  FcmService.instance.clearUserSession();
-                  logoutError = 'تعذر تعطيل إشعارات هذا الجهاز: $error';
-                }
-                notificationProvider.reset();
-                try {
-                  await ApiService().auth.logout(deviceId: deviceId);
-                } catch (error) {
-                  logoutError =
-                      'تم إنهاء الجلسة محلياً، وتعذر تأكيد الإبطال على الخادم: $error';
-                }
-                if (mounted && logoutError != null) {
-                  AppToast.show(context, logoutError, isError: true);
-                }
-                if (mounted) {
-                  navigator.popUntil((route) => route.isFirst);
-                  widget.onLogout();
-                }
-              },
-              child: const Text('خروج')),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('خروج مع إبقاء البصمة'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('نسيان الجهاز والخروج'),
+          ),
         ],
       ),
-    );
+    ).then((keepBiometrics) {
+      if (keepBiometrics != null) {
+        unawaited(_performLogout(keepBiometrics));
+      }
+    });
+  }
+
+  Future<void> _performLogout(bool keepBiometrics) async {
+    final navigator = Navigator.of(context);
+    final notificationProvider = context.read<NotificationProvider>();
+    String? logoutError;
+    String? deviceId;
+    try {
+      deviceId = await FcmService.instance.getDeviceId();
+      await FcmService.instance.unbindUser();
+    } catch (error) {
+      FcmService.instance.clearUserSession();
+      logoutError = 'تعذر تعطيل إشعارات هذا الجهاز: $error';
+    }
+    notificationProvider.reset();
+    try {
+      await ApiService()
+          .auth
+          .logout(deviceId: deviceId, keepBiometrics: keepBiometrics);
+    } catch (error) {
+      logoutError =
+          'تم إنهاء الجلسة محلياً، وتعذر تأكيد الإبطال على الخادم: $error';
+    }
+    if (mounted && logoutError != null) {
+      AppToast.show(context, logoutError, isError: true);
+    }
+    if (mounted) {
+      navigator.popUntil((route) => route.isFirst);
+      widget.onLogout();
+    }
   }
 
   @override

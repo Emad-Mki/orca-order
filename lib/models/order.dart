@@ -28,6 +28,9 @@ class Order {
   final bool isNew;
   final bool isRead;
   final bool preorderAccepted;
+  final double? invoiceSubtotal;
+  final double? invoiceDiscount;
+  final double? invoiceNetTotal;
   final double? totalAmount;
   final double? previousBalance;
   final double? currentBalance;
@@ -69,6 +72,9 @@ class Order {
     this.isNew = false,
     this.isRead = false,
     this.preorderAccepted = false,
+    this.invoiceSubtotal,
+    this.invoiceDiscount,
+    this.invoiceNetTotal,
     this.totalAmount,
     this.previousBalance,
     this.currentBalance,
@@ -174,6 +180,9 @@ class Order {
       isNew: _parseBool(json['is_new']) || _parseBool(json['is_read']) == false,
       isRead: _parseBool(json['is_read']),
       preorderAccepted: _parseBool(json['preorder_accepted']),
+      invoiceSubtotal: parseNullablePrice(json['invoice_subtotal']),
+      invoiceDiscount: parseNullablePrice(json['invoice_discount']),
+      invoiceNetTotal: parseNullablePrice(json['invoice_net_total']),
       totalAmount: parseNullablePrice(
           json['total_amount'] ?? json['total'] ?? json['grand_total']),
       previousBalance: parseNullablePrice(json['previous_balance']),
@@ -224,6 +233,9 @@ class Order {
     bool? isNew,
     bool? isRead,
     bool? preorderAccepted,
+    double? invoiceSubtotal,
+    double? invoiceDiscount,
+    double? invoiceNetTotal,
     double? totalAmount,
     double? previousBalance,
     double? currentBalance,
@@ -267,6 +279,9 @@ class Order {
       isNew: isNew ?? this.isNew,
       isRead: isRead ?? this.isRead,
       preorderAccepted: preorderAccepted ?? this.preorderAccepted,
+      invoiceSubtotal: invoiceSubtotal ?? this.invoiceSubtotal,
+      invoiceDiscount: invoiceDiscount ?? this.invoiceDiscount,
+      invoiceNetTotal: invoiceNetTotal ?? this.invoiceNetTotal,
       totalAmount: totalAmount ?? this.totalAmount,
       previousBalance: previousBalance ?? this.previousBalance,
       currentBalance: currentBalance ?? this.currentBalance,
@@ -330,6 +345,9 @@ class Order {
         'is_new': isNew,
         'is_read': isRead,
         'preorder_accepted': preorderAccepted,
+        'invoice_subtotal': invoiceSubtotal,
+        'invoice_discount': invoiceDiscount,
+        'invoice_net_total': invoiceNetTotal,
         'total_amount': totalAmount,
         'previous_balance': previousBalance,
         'current_balance': currentBalance,

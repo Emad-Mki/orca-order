@@ -1,6 +1,7 @@
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'dart:io';
@@ -473,11 +474,25 @@ class AuthApiService {
     final requestTimer = Stopwatch()..start();
     late final Map<String, dynamic> data;
     try {
-      data = await _apiService.post({
-        'action': 'login',
-        'username': username,
-        'password': password,
-      });
+      final deviceId = await _apiService._stableDeviceId();
+      var attempt = 0;
+      while (true) {
+        try {
+          data = await _apiService.post({
+            'action': 'login',
+            'username': username,
+            'password': password,
+            'device_id': deviceId,
+            'device_name': _deviceName,
+          });
+          break;
+        } on ApiException catch (error) {
+          if (error.code != 'BUSY' || attempt >= 2) rethrow;
+          await Future<void>.delayed(
+              Duration(milliseconds: 350 * (attempt + 1)));
+          attempt++;
+        }
+      }
     } finally {
       if (kDebugMode) {
         debugPrint('login_api_request_ms=${requestTimer.elapsedMilliseconds}');
@@ -494,26 +509,249 @@ class AuthApiService {
           message: 'استجابة تسجيل الدخول لا تحتوي على جلسة صالحة',
         );
       }
-      final session = Map<String, dynamic>.from(rawSession)
-        ..['user_id'] = rawSession['user_id'] ?? rawSession['id']
-        ..['id'] = rawSession['id'] ?? rawSession['user_id']
-        ..['full_name'] = rawSession['full_name'] ?? rawSession['name']
-        ..['name'] = rawSession['name'] ?? rawSession['full_name'];
-      final sessionTimer = Stopwatch()..start();
-      await _apiService.setSession(session['token'] as String, session);
-      if (kDebugMode) {
-        debugPrint(
-            'login_session_persist_ms=${sessionTimer.elapsedMilliseconds}');
-      }
+      final session = await _persistLogin(
+        Map<String, dynamic>.from(rawSession),
+        username.trim(),
+        data['biometric_token']?.toString(),
+      );
       data['session'] = session;
       data['user'] = data['user'] ?? session;
     }
     return data;
   }
 
+  String get _deviceName {
+    if (Platform.isAndroid) return 'Android';
+    if (Platform.isIOS) return 'iOS';
+    if (Platform.isWindows) return 'Windows';
+    if (Platform.isMacOS) return 'macOS';
+    if (Platform.isLinux) return 'Linux';
+    return 'unknown';
+  }
+
+  Future<Map<String, dynamic>> _persistLogin(
+    Map<String, dynamic> rawSession,
+    String username,
+    String? rotatedBiometricToken,
+  ) async {
+    final session = Map<String, dynamic>.from(rawSession)
+      ..['user_id'] = rawSession['user_id'] ?? rawSession['id']
+      ..['id'] = rawSession['id'] ?? rawSession['user_id']
+      ..['full_name'] = rawSession['full_name'] ?? rawSession['name']
+      ..['name'] = rawSession['name'] ?? rawSession['full_name'];
+    await _apiService.setSession(session['token'] as String, session);
+    await _apiService._secureStorage.write(
+      key: 'orca_last_username',
+      value: username,
+    );
+    if (rotatedBiometricToken != null) {
+      try {
+        await _writeBiometricCredentials(username, rotatedBiometricToken);
+      } on PlatformException {
+        await forgetBiometricData();
+      }
+    }
+    return session;
+  }
+
+  Future<Map<String, dynamic>> loginStatus(String username) async {
+    final deviceId = await _apiService._stableDeviceId();
+    return _apiService.post({
+      'action': 'login_status',
+      'username': username.trim(),
+      'device_id': deviceId,
+    });
+  }
+
+  Future<String?> savedLoginUsername() =>
+      _apiService._secureStorage.read(key: 'orca_last_username');
+
+  Future<bool> biometricEnabled() async =>
+      await _apiService._secureStorage.read(key: 'orca_biometric_enabled') ==
+      'true';
+
+  Future<bool> biometricPrompted() async =>
+      await _apiService._secureStorage.read(key: 'orca_biometric_prompted') ==
+      'true';
+
+  Future<void> markBiometricPrompted() => _apiService._secureStorage.write(
+        key: 'orca_biometric_prompted',
+        value: 'true',
+      );
+
+  Future<String?> biometricUsername() =>
+      _apiService._secureStorage.read(key: 'orca_biometric_username');
+
+  Future<void> enableBiometricLogin() async {
+    final deviceId = await _apiService._stableDeviceId();
+    final response = await _apiService.post({
+      'action': 'biometric_credential_register',
+      'device_id': deviceId,
+      'device_name': _deviceName,
+    });
+    final token = response['biometric_token'];
+    if (token is! String || token.isEmpty) {
+      throw const ApiException(
+        code: 'INVALID_RESPONSE',
+        message: 'تعذر تفعيل الدخول بالبصمة',
+      );
+    }
+    final username = _apiService._currentUser?['username']?.toString() ?? '';
+    try {
+      await _writeBiometricCredentials(username, token);
+      await _apiService._secureStorage.write(
+        key: 'orca_biometric_enabled',
+        value: 'true',
+      );
+      await _apiService._secureStorage.write(
+        key: 'orca_biometric_username',
+        value: username,
+      );
+    } on PlatformException {
+      await _apiService.post({
+        'action': 'biometric_credential_forget',
+        'device_id': deviceId,
+      });
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> biometricLogin() async {
+    Map<String, dynamic>? stored;
+    try {
+      stored = await _readBiometricCredentials();
+    } on PlatformException {
+      await forgetBiometricData();
+    } on FormatException {
+      await forgetBiometricData();
+    }
+    if (stored == null) {
+      await forgetBiometricData();
+      throw const ApiException(
+        code: 'BIOMETRIC_DATA_UNAVAILABLE',
+        message: 'تعذر قراءة بيانات الدخول المحفوظة؛ استخدم كلمة المرور',
+      );
+    }
+    final deviceId = await _apiService._stableDeviceId();
+    late final Map<String, dynamic> response;
+    var attempt = 0;
+    while (true) {
+      try {
+        response = await _apiService.post({
+          'action': 'biometric_login',
+          'biometric_token': stored['token'],
+          'device_id': deviceId,
+          'device_name': _deviceName,
+        });
+        break;
+      } on ApiException catch (error) {
+        if (error.code == 'BUSY' && attempt < 2) {
+          await Future<void>.delayed(
+            Duration(milliseconds: 350 * (attempt + 1)),
+          );
+          attempt++;
+          continue;
+        }
+        if (error.code == 'SESSION_REVOKED' ||
+            error.code == 'BAD_CREDENTIALS') {
+          await forgetBiometricData();
+        }
+        rethrow;
+      }
+    }
+    final rawSession = response['session'];
+    if (rawSession is! Map ||
+        rawSession['token'] is! String ||
+        (rawSession['token'] as String).isEmpty) {
+      throw const ApiException(
+        code: 'INVALID_RESPONSE',
+        message: 'استجابة الدخول بالبصمة غير صالحة',
+      );
+    }
+    final session = await _persistLogin(
+      Map<String, dynamic>.from(rawSession),
+      stored['username']?.toString() ?? '',
+      response['biometric_token']?.toString(),
+    );
+    response['session'] = session;
+    response['user'] = session;
+    return response;
+  }
+
+  Future<Map<String, dynamic>?> _readBiometricCredentials() async {
+    final value =
+        await _biometricStorage.read(key: 'orca_biometric_credentials');
+    if (value == null) return null;
+    final decoded = jsonDecode(value);
+    if (decoded is! Map ||
+        decoded['token'] is! String ||
+        decoded['username'] is! String) {
+      throw const FormatException('Stored biometric credentials are invalid');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  Future<void> _writeBiometricCredentials(
+    String username,
+    String token,
+  ) async {
+    await _biometricStorage.write(
+      key: 'orca_biometric_credentials',
+      value: jsonEncode({'username': username, 'token': token}),
+    );
+  }
+
+  Future<void> forgetBiometricData() async {
+    try {
+      await _biometricStorage.deleteAll();
+    } on PlatformException {
+      // The biometric-protected key may already have been invalidated.
+    }
+    await _apiService._secureStorage.delete(key: 'orca_biometric_enabled');
+    await _apiService._secureStorage.delete(key: 'orca_biometric_username');
+    await _apiService._secureStorage.delete(key: 'orca_biometric_prompted');
+  }
+
+  Future<void> forgetBiometricCredential() async {
+    final deviceId = await _apiService._stableDeviceId();
+    if (_apiService.token != null) {
+      await _apiService.post({
+        'action': 'biometric_credential_forget',
+        'device_id': deviceId,
+      });
+    }
+    await forgetBiometricData();
+  }
+
+  static const FlutterSecureStorage _biometricStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions.biometric(
+      enforceBiometrics: true,
+      requireBiometricsPerOperation: true,
+      biometricPromptTitle: 'تأكيد الدخول بالبصمة',
+    ),
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.unlocked,
+      accessControlFlags: [AccessControlFlag.biometryCurrentSet],
+    ),
+  );
+
   /// تسجيل الخروج
-  Future<Map<String, dynamic>> logout({String? deviceId}) async {
+  Future<Map<String, dynamic>> logout({
+    String? deviceId,
+    bool keepBiometrics = false,
+  }) async {
     Object? logoutError;
+    final biometricDeviceId = await _apiService._stableDeviceId();
+    if (_apiService.token != null && !keepBiometrics) {
+      try {
+        await _apiService.post({
+          'action': 'biometric_credential_forget',
+          'device_id': biometricDeviceId,
+        });
+      } catch (error) {
+        logoutError = error;
+      }
+    }
     try {
       if (_apiService.token != null) {
         await _apiService.post({
@@ -522,10 +760,11 @@ class AuthApiService {
         });
       }
     } catch (error) {
-      logoutError = error;
+      logoutError ??= error;
     }
 
     await _apiService.setSession(null);
+    if (!keepBiometrics) await forgetBiometricData();
     await ApiService._cacheManager.emptyCache();
     if (logoutError != null) throw logoutError;
     return {'success': true};
@@ -557,6 +796,29 @@ class AdminApiService {
   final ApiService _apiService;
 
   AdminApiService(this._apiService);
+
+  Future<Map<String, dynamic>> getSecuritySessions() =>
+      _apiService.post({'action': 'security_sessions_list'}, useCache: false);
+
+  Future<Map<String, dynamic>> getSecurityEvents() =>
+      _apiService.post({'action': 'security_events_list'}, useCache: false);
+
+  Future<Map<String, dynamic>> markSecurityEventsRead(List<String> eventIds) =>
+      _apiService.post({
+        'action': 'security_events_mark_read',
+        'event_ids': eventIds,
+      });
+
+  Future<Map<String, dynamic>> unlockUser(String userId) => _apiService.post({
+        'action': 'security_unlock_user',
+        'user_id': userId,
+      });
+
+  Future<Map<String, dynamic>> revokeSession(String sessionHash) =>
+      _apiService.post({
+        'action': 'security_revoke_session',
+        'session_id': sessionHash,
+      });
 
   /// جلب سجل التدقيق مع الفلاتر والصفحات
   Future<Map<String, dynamic>> getAuditLogs({
@@ -626,14 +888,19 @@ class AdminApiService {
     required String entityId,
   }) async {
     return _apiService.post(
-      {'action': 'getEntityAuditHistory', 'entity': entity, 'entity_id': entityId},
+      {
+        'action': 'getEntityAuditHistory',
+        'entity': entity,
+        'entity_id': entityId
+      },
       useCache: false,
     );
   }
 
   /// التحقق من سلامة سلسلة السجل (المدير العام فقط)
   Future<Map<String, dynamic>> verifyAuditIntegrity() async {
-    return _apiService.post({'action': 'verifyAuditIntegrity'}, useCache: false);
+    return _apiService
+        .post({'action': 'verifyAuditIntegrity'}, useCache: false);
   }
 
   /// تنفيذ نسخة احتياطية
@@ -1152,8 +1419,12 @@ class ApiService {
   InvoiceTemplateStore? _invoiceTemplateStore;
   int _invoiceTemplateGeneration = 0;
   StreamSubscription<List<ConnectivityResult>>? _invoiceConnectivity;
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(),
+  );
+  Future<String>? _deviceIdFuture;
   void Function()? onSessionExpired;
+  String? lastSessionExpiredMessage;
   static const Duration _requestTimeout = Duration(seconds: 30);
   static const Duration _loginRequestTimeout = Duration(seconds: 90);
 
@@ -1383,6 +1654,21 @@ class ApiService {
   String? get token => _sessionToken;
   Map<String, dynamic>? get currentUser => _currentUser;
 
+  Future<String> _stableDeviceId() {
+    return _deviceIdFuture ??= _loadOrCreateDeviceId();
+  }
+
+  Future<String> _loadOrCreateDeviceId() async {
+    const key = 'orca_device_id';
+    final existing = await _secureStorage.read(key: key);
+    if (existing != null && existing.length >= 32) return existing;
+    final random = Random.secure();
+    final bytes = List<int>.generate(32, (_) => random.nextInt(256));
+    final value = base64Url.encode(bytes).replaceAll('=', '');
+    await _secureStorage.write(key: key, value: value);
+    return value;
+  }
+
   // Cache manager for product images and data
   static final CacheManager _cacheManager = CacheManager(
     Config(
@@ -1473,7 +1759,10 @@ class ApiService {
     final action = _actionAliases[requestedAction] ?? requestedAction;
     final requestTimeout = _timeoutForAction(action);
     final requestBody = Map<String, dynamic>.from(body)..['action'] = action;
-    const publicActions = {'login'};
+    if (AppConfig.appSecret.isNotEmpty) {
+      requestBody['application_secret'] = AppConfig.appSecret;
+    }
+    const publicActions = {'login', 'login_status', 'biometric_login'};
     if (!publicActions.contains(action)) {
       final token = _sessionToken;
       if (token == null || token.isEmpty) {
@@ -1504,12 +1793,10 @@ class ApiService {
       client = http.Client();
       final uri = Uri.parse(cleanUrl);
       final requestStartedAt = DateTime.now();
-      if (!uri.hasScheme ||
-          !uri.hasAuthority ||
-          !{'https', 'http'}.contains(uri.scheme)) {
+      if (!uri.hasScheme || !uri.hasAuthority || uri.scheme != 'https') {
         throw const ApiException(
           code: 'API_NOT_CONFIGURED',
-          message: 'رابط API غير صالح',
+          message: 'يجب استخدام رابط API آمن عبر HTTPS',
         );
       }
 
@@ -1707,6 +1994,7 @@ class ApiService {
       final rawError = data['error'];
       final error = rawError is Map ? rawError : const <String, dynamic>{};
       final code = error['code']?.toString() ??
+          data['code']?.toString() ??
           (rawError is String ? 'SERVER_ERROR' : 'SERVER_ERROR');
       final message = error['message']?.toString() ??
           (rawError is String ? rawError : data['message']?.toString()) ??
@@ -1714,11 +2002,14 @@ class ApiService {
       if (const {
             'AUTH_REQUIRED',
             'SESSION_EXPIRED',
+            'SESSION_REPLACED',
+            'SESSION_REVOKED',
             'ACCOUNT_INACTIVE',
             'ROLE_NOT_ALLOWED',
           }.contains(code) &&
           body['token'] != null &&
           body['token'] == _sessionToken) {
+        lastSessionExpiredMessage = message;
         try {
           await setSession(null);
         } finally {
@@ -1732,7 +2023,9 @@ class ApiService {
         requestId: requestId,
         details: error['details'] is Map
             ? Map<String, dynamic>.from(error['details'] as Map)
-            : null,
+            : data['remaining_seconds'] is num
+                ? {'remaining_seconds': data['remaining_seconds']}
+                : null,
       );
     }
 

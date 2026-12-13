@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../utils/app_toast.dart';
+import 'security_sessions_screen.dart';
 
 class UserManagementScreen extends StatefulWidget {
   final Map<String, dynamic> session;
@@ -82,11 +83,10 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     var role = user?['role']?.toString() ?? 'customer';
     var customerType = user?['customer_type']?.toString() ?? '';
     var active = user?['status'] == 'active';
-    var canViewWholesalePrice =
-        user?['can_view_wholesale_price'] == true ||
-            user?['can_view_wholesale_price'] == 1 ||
-            user?['can_view_wholesale_price'] == '1' ||
-            user?['can_view_wholesale_price'] == 'true';
+    var canViewWholesalePrice = user?['can_view_wholesale_price'] == true ||
+        user?['can_view_wholesale_price'] == 1 ||
+        user?['can_view_wholesale_price'] == '1' ||
+        user?['can_view_wholesale_price'] == 'true';
     final canManageWholesalePrice =
         widget.session['role']?.toString().toLowerCase() == 'admin';
     var saving = false;
@@ -379,6 +379,16 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       appBar: AppBar(
         title: const Text('إدارة الحسابات'),
         actions: [
+          if (widget.session['role']?.toString().toLowerCase() == 'admin')
+            IconButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const SecuritySessionsScreen(),
+                ),
+              ),
+              tooltip: 'الجلسات والأمان',
+              icon: const Icon(Icons.security),
+            ),
           IconButton(
             onPressed: _fetchUsers,
             tooltip: 'تحديث',

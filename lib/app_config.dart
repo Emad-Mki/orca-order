@@ -6,6 +6,7 @@ class AppConfig {
   static const String _testingApiUrl = String.fromEnvironment(
     'ORCA_TEST_API_URL',
   );
+  static const String appSecret = String.fromEnvironment('ORCA_APP_SECRET');
   static const String updateManifestUrl = String.fromEnvironment(
     'ORCA_UPDATE_MANIFEST_URL',
     defaultValue:
