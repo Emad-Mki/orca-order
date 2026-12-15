@@ -63,6 +63,13 @@ class ProductCardWidget extends StatelessWidget {
                       productCode: product.code,
                       fit: BoxFit.contain,
                       heroTag: heroTag,
+                      onTapImage: () => showProductImageViewer(
+                        context,
+                        imageUrl: product.imageUrl,
+                        productName: product.name,
+                        productCode: product.code,
+                        heroTag: heroTag,
+                      ),
                     ),
                   ),
                 ),

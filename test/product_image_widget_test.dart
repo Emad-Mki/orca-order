@@ -98,7 +98,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('image zoom icon is absent while tap behavior remains',
+  testWidgets('image remains tappable without an inline zoom icon',
       (tester) async {
     var taps = 0;
     await tester.pumpWidget(MaterialApp(
@@ -119,6 +119,47 @@ void main() {
     expect(find.byTooltip('تكبير صورة قطعة اختبار'), findsNothing);
     await tester.tap(find.byType(ProductImageWidget));
     expect(taps, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('opened product image supports pinch zoom', (tester) async {
+    final png = Uint8List.fromList(
+      img.encodePng(img.Image(width: 1, height: 1, numChannels: 4)),
+    );
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    showProductImageViewer(
+      tester.element(find.byType(Scaffold)),
+      imageUrl: null,
+      imageBytes: png,
+      productName: 'قطعة اختبار',
+    );
+    await tester.pumpAndSettle();
+
+    final viewerFinder = find.byType(InteractiveViewer);
+    final viewer = tester.widget<InteractiveViewer>(viewerFinder);
+    expect(viewer.minScale, 1);
+    expect(viewer.maxScale, greaterThan(1));
+    final bounds = tester.getRect(viewerFinder);
+    final center = bounds.center;
+    final first = await tester.startGesture(
+      Offset(center.dx - 40, center.dy),
+      pointer: 1,
+    );
+    final second = await tester.startGesture(
+      Offset(center.dx + 40, center.dy),
+      pointer: 2,
+    );
+    await first.moveTo(Offset(center.dx - 90, center.dy));
+    await second.moveTo(Offset(center.dx + 90, center.dy));
+    await tester.pump();
+
+    final transformedViewer = tester.widget<InteractiveViewer>(viewerFinder);
+    expect(
+      transformedViewer.transformationController!.value.getMaxScaleOnAxis(),
+      greaterThan(1),
+    );
+    await first.up();
+    await second.up();
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -187,6 +228,7 @@ void main() {
       );
       expect(surface.color, background);
       expect(surface.color.a, 1);
+      expect(surface.color.computeLuminance(), greaterThan(0.5));
       actualBackgrounds.add(surface.color);
     }
     expect(actualBackgrounds[0], isNot(actualBackgrounds[1]));

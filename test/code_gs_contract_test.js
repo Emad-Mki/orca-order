@@ -226,12 +226,14 @@ test('notification preference categories are role-scoped and enforced on server'
   );
 });
 
-test('notification send uses a privacy-safe FCM payload and stable recipient identity', () => {
+test('notification send preserves its message and uses immediate priority', () => {
   const backend = loadBackend({ role: 'manager' });
   const notification = {
     notification_id: 'NTF-1',
-    event_id: 'order.created:ORD-1',
-    event_type: 'order.created',
+    event_id: 'general.notice:NTF-1',
+    event_type: 'general.notice',
+    title: 'إعلان مهم',
+    body: 'سيتم إيقاف الخدمة للصيانة الساعة 10.',
     target_user_id: 'user-1',
     target_role: 'customer',
     created_at: new Date().toISOString(),
@@ -255,6 +257,7 @@ test('notification send uses a privacy-safe FCM payload and stable recipient ide
   };
   let payload;
   let priority;
+  let ttlSeconds;
   let finalUpdate;
   let lockReleased = false;
   backend._all = name => name === 'Notifications'
@@ -265,9 +268,16 @@ test('notification send uses a privacy-safe FCM payload and stable recipient ide
     if (sheet === 'Notifications') finalUpdate = updates;
     return true;
   };
-  backend._sendFcmMessage_ = (_token, message, highPriority, targetType) => {
+  backend._sendFcmMessage_ = (
+    _token,
+    message,
+    highPriority,
+    targetType,
+    ttl,
+  ) => {
     payload = message;
     priority = { highPriority, targetType };
+    ttlSeconds = ttl;
   };
   backend.LockService = {
     getScriptLock: () => ({
@@ -277,10 +287,11 @@ test('notification send uses a privacy-safe FCM payload and stable recipient ide
   };
   assert.equal(backend._attemptNotificationSend_(notification.notification_id), true);
   assert.deepEqual(priority, { highPriority: true, targetType: 'fid' });
-  assert.equal(payload.title, 'تحديث جديد');
-  assert.equal(payload.body, 'لديك تحديث جديد. افتح Orca Order للاطلاع على التفاصيل.');
+  assert.equal(payload.title, 'إعلان مهم');
+  assert.equal(payload.body, 'سيتم إيقاف الخدمة للصيانة الساعة 10.');
   assert.equal(payload.target_user_id, 'user-1');
   assert.equal(payload.target_role, 'customer');
+  assert.equal(ttlSeconds, 21600);
   assert.equal(finalUpdate.status, 'sent');
   assert.equal(lockReleased, true);
 });
@@ -2901,6 +2912,15 @@ test('FCM HTTP v1 sends display text and keeps routing data separate', () => {
   assert.equal('title' in message.data, false);
   assert.equal('body' in message.data, false);
   assert.equal(message.android.notification.channel_id, 'orders');
+  assert.equal(message.android.priority, 'HIGH');
+  assert.equal(message.android.ttl, '3600s');
+  assert.equal(message.apns.headers['apns-push-type'], 'alert');
+  assert.equal(message.apns.headers['apns-priority'], '10');
+  assert.equal(
+    Number(message.apns.headers['apns-expiration']) >
+      Math.floor(Date.now() / 1000),
+    true,
+  );
 });
 
 test('FCM HTTP v1 preserves legacy registration-token targeting', () => {

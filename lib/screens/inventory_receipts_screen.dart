@@ -5,6 +5,7 @@ import '../models/product.dart';
 import '../services/api_service.dart';
 import '../services/inventory_snapshot_store.dart';
 import '../utils/entity_ids.dart';
+import '../utils/product_duplicate_check.dart';
 import '../utils/permissions.dart';
 import '../utils/app_toast.dart';
 import '../widgets/async_action_button.dart';
@@ -150,6 +151,8 @@ class _InventoryReceiptsScreenState extends State<InventoryReceiptsScreen> {
       return;
     }
     Product selected = _products.first;
+    final productSearchController = TextEditingController();
+    final productSearchFocusNode = FocusNode();
     final quantityController = TextEditingController();
     final noteController = TextEditingController();
     var saving = false;
@@ -164,26 +167,66 @@ class _InventoryReceiptsScreenState extends State<InventoryReceiptsScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  DropdownButtonFormField<Product>(
-                    initialValue: selected,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'المادة'),
-                    items: _products
-                        .map((product) => DropdownMenuItem(
-                              value: product,
-                              child: Text(
-                                '${product.name} (${product.code})',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ))
-                        .toList(),
-                    onChanged: saving
-                        ? null
-                        : (value) {
-                            if (value != null) {
-                              setDialogState(() => selected = value);
-                            }
-                          },
+                  RawAutocomplete<Product>(
+                    textEditingController: productSearchController,
+                    focusNode: productSearchFocusNode,
+                    displayStringForOption: (product) =>
+                        '${product.name} (${product.code})',
+                    optionsBuilder: (value) {
+                      final query = normalizeProductKey(value.text);
+                      if (query.isEmpty) return const <Product>[];
+                      return _products.where((product) =>
+                          normalizeProductKey('${product.name} ${product.code}')
+                              .contains(query));
+                    },
+                    onSelected: (product) {
+                      setDialogState(() => selected = product);
+                    },
+                    fieldViewBuilder:
+                        (context, controller, focusNode, onSubmitted) =>
+                            TextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      enabled: !saving,
+                      decoration: const InputDecoration(
+                        labelText: 'ابحث عن المادة',
+                        hintText: 'اكتب رمز المادة أو اسمها',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onSubmitted: (_) => onSubmitted(),
+                    ),
+                    optionsViewBuilder: (context, onSelected, options) => Align(
+                      alignment: Alignment.topLeft,
+                      child: Material(
+                        elevation: 4,
+                        borderRadius: BorderRadius.circular(8),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: 220,
+                            maxWidth: MediaQuery.sizeOf(context).width - 48,
+                          ),
+                          child: ListView.builder(
+                            padding: EdgeInsets.zero,
+                            shrinkWrap: true,
+                            itemCount: options.length,
+                            itemBuilder: (context, index) {
+                              final product = options.elementAt(index);
+                              return ListTile(
+                                dense: true,
+                                title: Text(product.name),
+                                subtitle: Text(product.code),
+                                onTap: () => onSelected(product),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(selected.name),
+                    subtitle: Text('الرمز: ${selected.code}'),
                   ),
                   TextField(
                     controller: quantityController,
@@ -310,6 +353,8 @@ class _InventoryReceiptsScreenState extends State<InventoryReceiptsScreen> {
         ),
       );
     } finally {
+      productSearchController.dispose();
+      productSearchFocusNode.dispose();
       quantityController.dispose();
       noteController.dispose();
     }

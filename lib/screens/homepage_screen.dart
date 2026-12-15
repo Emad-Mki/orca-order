@@ -738,8 +738,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.input, 'الاستلامات',
             () => _navigate(InventoryReceiptsScreen(session: widget.session))),
-        _buildMenuOption(Icons.fact_check, 'الجرد',
-            () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.local_shipping, 'الشحن',
             () => _navigate(const ShippingScreen())),
         _buildMenuOption(Icons.history, 'سجل العمليات',

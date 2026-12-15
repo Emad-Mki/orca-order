@@ -347,14 +347,13 @@ class _ProductImageViewer extends StatefulWidget {
 }
 
 class _ProductImageViewerState extends State<_ProductImageViewer> {
-  double _dragOffset = 0;
+  final TransformationController _transformationController =
+      TransformationController();
 
-  void _closeIfDragged(DragEndDetails details) {
-    if (_dragOffset > 100 && mounted) {
-      Navigator.of(context).maybePop();
-      return;
-    }
-    setState(() => _dragOffset = 0);
+  @override
+  void dispose() {
+    _transformationController.dispose();
+    super.dispose();
   }
 
   @override
@@ -362,9 +361,7 @@ class _ProductImageViewerState extends State<_ProductImageViewer> {
     final tag = widget.heroTag ??
         'product_image_preview_${widget.imageUrl.hashCode}_${widget.imageBytes.hashCode}';
     return Scaffold(
-      backgroundColor: Colors.black.withValues(
-        alpha: (1 - (_dragOffset / 500).clamp(0, 0.65)).toDouble(),
-      ),
+      backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
@@ -401,32 +398,20 @@ class _ProductImageViewerState extends State<_ProductImageViewer> {
           ),
         ],
       ),
-      body: GestureDetector(
-        onVerticalDragUpdate: (details) {
-          if (details.delta.dy > 0) {
-            setState(() => _dragOffset += details.delta.dy);
-          }
-        },
-        onVerticalDragEnd: _closeIfDragged,
-        child: Transform.translate(
-          offset: Offset(0, _dragOffset),
-          child: Center(
-            child: InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 5,
-              boundaryMargin: const EdgeInsets.all(48),
-              child: SizedBox.expand(
-                child: ProductImageWidget(
-                  imageUrl: widget.imageUrl,
-                  imageBytes: widget.imageBytes,
-                  productName: widget.productName,
-                  productCode: widget.productCode,
-                  imageWidth: 1800,
-                  fit: BoxFit.contain,
-                  heroTag: tag,
-                ),
-              ),
-            ),
+      body: InteractiveViewer(
+        transformationController: _transformationController,
+        minScale: 1,
+        maxScale: 5,
+        boundaryMargin: const EdgeInsets.all(48),
+        child: SizedBox.expand(
+          child: ProductImageWidget(
+            imageUrl: widget.imageUrl,
+            imageBytes: widget.imageBytes,
+            productName: widget.productName,
+            productCode: widget.productCode,
+            imageWidth: 1800,
+            fit: BoxFit.contain,
+            heroTag: tag,
           ),
         ),
       ),

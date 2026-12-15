@@ -19,7 +19,7 @@ class AppTheme {
   static const Color _darkSurface = Color(0xFF111827);
   static const Color _darkSurfaceVariant = Color(0xFF1E293B);
   static const Color _lightImageSurface = Color(0xFFE8EAED);
-  static const Color _darkImageSurface = Color(0xFF3A4149);
+  static const Color _darkImageSurface = Color(0xFFD1D5DB);
   static const Color darkActionButton = Color(0xFF475569);
 
   static Color imageSurface(Brightness brightness) =>

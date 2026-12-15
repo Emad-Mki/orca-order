@@ -4,6 +4,54 @@
 * ============================================================
 */
 
+function setupSystem() {
+  const ss = _ss();
+
+  // ضبط Folder ID للصور إذا لم يكن موجوداً
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PRODUCT_IMAGES_FOLDER_ID')) {
+    props.setProperty('PRODUCT_IMAGES_FOLDER_ID', '1H9KGBPTnZYE8bQHOWUih39zUwB0Hk9ds');
+  }
+
+  Object.keys(H).forEach((name) => {
+    let sheet = ss.getSheetByName(name);
+    if (!sheet) sheet = ss.insertSheet(name);
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(H[name]);
+    } else {
+      // تحديث الأعمدة الناقصة
+      const existingHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+      const missingCols = H[name].filter(h => !existingHeaders.includes(h));
+      missingCols.forEach(col => {
+        sheet.getRange(1, existingHeaders.length + missingCols.indexOf(col) + 1).setValue(col);
+      });
+    }
+    sheet.setFrozenRows(1);
+    if (['Sessions', 'LoginAttempts', 'SecurityLog'].includes(name)) {
+      _protectSecuritySheet_(sheet);
+    }
+  });
+
+  _migrateSessionTokens_();
+  PropertiesService.getScriptProperties()
+    .setProperty('ORCA_SECURITY_SCHEMA_VERSION', '1');
+  ['Sessions', 'LoginAttempts', 'SecurityLog'].forEach(name => {
+    const sheet = ss.getSheetByName(name);
+    if (sheet && !sheet.isSheetHidden()) sheet.hideSheet();
+  });
+  _ensureShopCustomer_();
+  try {
+    installNotificationRetryTrigger();
+  } catch (error) {
+    Logger.log('Notification retry trigger setup failed: ' + String(error));
+  }
+  try {
+    installWeeklyCustomerBalanceTrigger();
+  } catch (error) {
+    Logger.log('Weekly balance trigger setup failed: ' + String(error));
+  }
+}
+
 // ============================================================
 // 1. مخطط الجداول (Schema)
 // ============================================================
@@ -2772,54 +2820,6 @@ function _creditLimitOverride_(customer, additionalDueUsd, user, reason) {
 // ============================================================
 // 3. تهيئة النظام (Setup)
 // ============================================================
-function setupSystem() {
-  const ss = _ss();
-
-  // ضبط Folder ID للصور إذا لم يكن موجوداً
-  const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('PRODUCT_IMAGES_FOLDER_ID')) {
-    props.setProperty('PRODUCT_IMAGES_FOLDER_ID', '1H9KGBPTnZYE8bQHOWUih39zUwB0Hk9ds');
-  }
-
-  Object.keys(H).forEach((name) => {
-    let sheet = ss.getSheetByName(name);
-    if (!sheet) sheet = ss.insertSheet(name);
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(H[name]);
-    } else {
-      // تحديث الأعمدة الناقصة
-      const existingHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
-      const missingCols = H[name].filter(h => !existingHeaders.includes(h));
-      missingCols.forEach(col => {
-        sheet.getRange(1, existingHeaders.length + missingCols.indexOf(col) + 1).setValue(col);
-      });
-    }
-    sheet.setFrozenRows(1);
-    if (['Sessions', 'LoginAttempts', 'SecurityLog'].includes(name)) {
-      _protectSecuritySheet_(sheet);
-    }
-  });
-
-  _migrateSessionTokens_();
-  PropertiesService.getScriptProperties()
-    .setProperty('ORCA_SECURITY_SCHEMA_VERSION', '1');
-  ['Sessions', 'LoginAttempts', 'SecurityLog'].forEach(name => {
-    const sheet = ss.getSheetByName(name);
-    if (sheet && !sheet.isSheetHidden()) sheet.hideSheet();
-  });
-  _ensureShopCustomer_();
-  try {
-    installNotificationRetryTrigger();
-  } catch (error) {
-    Logger.log('Notification retry trigger setup failed: ' + String(error));
-  }
-  try {
-    installWeeklyCustomerBalanceTrigger();
-  } catch (error) {
-    Logger.log('Weekly balance trigger setup failed: ' + String(error));
-  }
-}
-
 function _protectSecuritySheet_(sheet) {
   const protections = sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET);
   const protection = protections.length
@@ -20678,13 +20678,13 @@ function _attemptNotificationSendLocked_(notificationId) {
       notificationId);
     return true;
   }
-  const highPriority = [
+  const shortTtl = [
     'order.created',
     'order.ready_for_preparation',
     'shipping.shipped',
     'alert.low_stock'
   ].includes(String(notification.event_type || ''));
-  const ttlMs = highPriority ? 60 * 60 * 1000 : 6 * 60 * 60 * 1000;
+  const ttlMs = shortTtl ? 60 * 60 * 1000 : 6 * 60 * 60 * 1000;
   const createdAt = Date.parse(notification.created_at || 0);
   if (Number.isFinite(createdAt) && createdAt > 0 &&
       Date.now() - createdAt > ttlMs) {
@@ -20750,8 +20750,8 @@ function _attemptNotificationSendLocked_(notificationId) {
     event_time: String(notification.created_at || now),
     channel_id: channelId,
     deep_link: String(notification.deep_link || '/notifications'),
-    title: 'تحديث جديد',
-    body: 'لديك تحديث جديد. افتح Orca Order للاطلاع على التفاصيل.',
+    title: String(notification.title || 'إشعار جديد'),
+    body: String(notification.body || 'لديك إشعار جديد في Orca Order.'),
     entity_type: String(notification.entity_type || ''),
     entity_id: String(notification.entity_id || '')
   };
@@ -20763,8 +20763,9 @@ function _attemptNotificationSendLocked_(notificationId) {
       _sendFcmMessage_(
         device.fcm_token,
         payload,
-        highPriority,
-        String(device.fcm_target_type || 'token').toLowerCase()
+        true,
+        String(device.fcm_target_type || 'token').toLowerCase(),
+        ttlMs / 1000
       );
       delivered.add(String(device.device_id));
       _updateByField('Notifications', 'notification_id', notificationId, {
@@ -20851,7 +20852,7 @@ function sendFCMNotification(topic, title, body, screenRoute, orderId) {
   return { success: true, queued: recipients.length };
 }
 
-function _sendFcmMessage_(fcmToken, payload, highPriority, targetType) {
+function _sendFcmMessage_(fcmToken, payload, highPriority, targetType, ttlSeconds) {
   const properties = PropertiesService.getScriptProperties();
   const serviceAccountText = properties.getProperty('FCM_SERVICE_ACCOUNT_JSON');
   if (!serviceAccountText) throw new Error('FCM_SERVICE_ACCOUNT_JSON is not configured');
@@ -20860,6 +20861,7 @@ function _sendFcmMessage_(fcmToken, payload, highPriority, targetType) {
   const targetField = String(targetType || 'token').toLowerCase() === 'fid'
     ? 'fid'
     : 'token';
+  const ttl = ttlSeconds || (highPriority ? 3600 : 21600);
   const messageTarget = {};
   messageTarget[targetField] = fcmToken;
   const message = {
@@ -20872,7 +20874,7 @@ function _sendFcmMessage_(fcmToken, payload, highPriority, targetType) {
       ),
       android: {
         priority: highPriority ? 'HIGH' : 'NORMAL',
-        ttl: (highPriority ? 3600 : 21600) + 's',
+        ttl: ttl + 's',
         notification: {
           channel_id: payload.channel_id,
           tag: String(payload.notification_id),
@@ -20882,10 +20884,10 @@ function _sendFcmMessage_(fcmToken, payload, highPriority, targetType) {
       },
       apns: {
         headers: {
+          'apns-push-type': 'alert',
+          'apns-priority': '10',
           'apns-collapse-id': String(payload.notification_id),
-          'apns-expiration': String(
-            Math.floor(Date.now() / 1000) + (highPriority ? 3600 : 21600)
-          )
+          'apns-expiration': String(Math.floor(Date.now() / 1000) + ttl)
         }
       }
     }, messageTarget)
