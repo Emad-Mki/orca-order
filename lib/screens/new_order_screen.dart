@@ -16,7 +16,7 @@ import '../utils/smart_product_search.dart';
 import '../utils/number_utils.dart';
 import '../utils/order_preview_policy.dart';
 import '../utils/product_sorting.dart';
-import 'order_preview_screen.dart';
+import 'customer_statement_screen.dart';
 import 'product_detail_screen.dart';
 import '../widgets/product_sort_bar.dart';
 import '../widgets/widgets.dart';
@@ -48,6 +48,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
   final List<OrderItem> _cart = [];
   List<Product> _allProducts = [];
   List<Product> _filteredProducts = [];
+  final Set<String> _selectedProductGroups = {};
+  String? _selectedProductSubGroup;
   OrderProductSort _productSort = OrderProductSort.defaultOrder;
   SortDirection _productSortDirection = SortDirection.ascending;
   SmartProductSearchIndex _productSearchIndex =
@@ -88,13 +90,6 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           AppPermission.viewSellingPriceOnly,
         },
       );
-
-  String? get _selectedCustomerPhone {
-    for (final customer in _customers) {
-      if (customer.id == _customerId) return customer.phone;
-    }
-    return null;
-  }
 
   @override
   void initState() {
@@ -651,8 +646,208 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     _searchDebounce = Timer(const Duration(milliseconds: 220), () {
       if (!mounted) return;
       setState(() {
-        _filteredProducts = _productSearchIndex.search(_searchCtrl.text);
+        _filteredProducts = _filterBySelectedGroups(
+          _productSearchIndex.search(_searchCtrl.text),
+        );
       });
+    });
+  }
+
+  List<Product> _filterBySelectedGroups(Iterable<Product> products) {
+    final provider = context.read<ProductsProvider>();
+    return products.where((product) {
+      final group = provider.normalizeGroupName(product.group).toLowerCase();
+      if (_selectedProductGroups.isNotEmpty &&
+          !_selectedProductGroups.contains(group)) {
+        return false;
+      }
+      if (_selectedProductSubGroup == null) return true;
+      return provider.normalizeGroupName(product.subGroup).toLowerCase() ==
+          _selectedProductSubGroup;
+    }).toList();
+  }
+
+  Future<void> _showProductGroupFilter() async {
+    final provider = context.read<ProductsProvider>();
+    final groups = provider.categories;
+    if (groups.isEmpty) return;
+
+    final searchController = TextEditingController();
+    final selected = Set<String>.from(_selectedProductGroups);
+    var selectedSubGroup = _selectedProductSubGroup ?? '';
+    List<MapEntry<String, String>> availableSubGroups(Set<String> groupKeys) {
+      final values = <String, String>{};
+      for (final product in _allProducts) {
+        final groupKey =
+            provider.normalizeGroupName(product.group).toLowerCase();
+        final subGroup = provider.normalizeGroupName(product.subGroup).trim();
+        if ((groupKeys.isEmpty || groupKeys.contains(groupKey)) &&
+            subGroup.isNotEmpty) {
+          values.putIfAbsent(subGroup.toLowerCase(), () => subGroup);
+        }
+      }
+      return values.entries.toList()
+        ..sort((a, b) => a.value.compareTo(b.value));
+    }
+
+    final result =
+        await showModalBottomSheet<({Set<String> groups, String subGroup})>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final query =
+              provider.normalizeGroupName(searchController.text).toLowerCase();
+          final visibleGroups = groups.where((group) {
+            return query.isEmpty ||
+                provider
+                    .normalizeGroupName(group)
+                    .toLowerCase()
+                    .contains(query);
+          }).toList();
+          final subGroups = availableSubGroups(selected);
+          if (selectedSubGroup.isNotEmpty &&
+              !subGroups.any((entry) => entry.key == selectedSubGroup)) {
+            selectedSubGroup = '';
+          }
+          final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'تصفية حسب المجموعة',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: selected.isEmpty
+                              ? selectedSubGroup.isEmpty
+                                  ? null
+                                  : () => setSheetState(() {
+                                        selectedSubGroup = '';
+                                      })
+                              : () => setSheetState(() {
+                                    selected.clear();
+                                    selectedSubGroup = '';
+                                  }),
+                          child: const Text('مسح الفلتر'),
+                        ),
+                      ],
+                    ),
+                    TextField(
+                      controller: searchController,
+                      decoration: const InputDecoration(
+                        hintText: 'ابحث عن مجموعة',
+                        prefixIcon: Icon(Icons.search),
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setSheetState(() {}),
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: visibleGroups.isEmpty
+                          ? const Center(child: Text('لا توجد مجموعات مطابقة'))
+                          : ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: visibleGroups.length,
+                              itemBuilder: (context, index) {
+                                final group = visibleGroups[index];
+                                final key = provider
+                                    .normalizeGroupName(group)
+                                    .toLowerCase();
+                                final checked = selected.contains(key);
+                                return CheckboxListTile(
+                                  value: checked,
+                                  dense: true,
+                                  controlAffinity:
+                                      ListTileControlAffinity.leading,
+                                  title: Text(group),
+                                  onChanged: (value) => setSheetState(() {
+                                    if (value == true) {
+                                      selected.add(key);
+                                    } else {
+                                      selected.remove(key);
+                                    }
+                                    final validSubGroups =
+                                        availableSubGroups(selected);
+                                    if (!validSubGroups.any((entry) =>
+                                        entry.key == selectedSubGroup)) {
+                                      selectedSubGroup = '';
+                                    }
+                                  }),
+                                );
+                              },
+                            ),
+                    ),
+                    if (subGroups.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String>(
+                        value: selectedSubGroup,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'المجموعة الفرعية',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: '',
+                            child: Text('كل المجموعات الفرعية'),
+                          ),
+                          for (final entry in subGroups)
+                            DropdownMenuItem(
+                              value: entry.key,
+                              child: Text(entry.value),
+                            ),
+                        ],
+                        onChanged: (value) =>
+                            setSheetState(() => selectedSubGroup = value ?? ''),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(sheetContext).pop((
+                          groups: Set<String>.from(selected),
+                          subGroup: selectedSubGroup,
+                        )),
+                        child: Text(
+                          selected.isEmpty && selectedSubGroup.isEmpty
+                              ? 'عرض كل المجموعات'
+                              : 'تطبيق (${selected.length})',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    searchController.dispose();
+    if (result == null || !mounted) return;
+    setState(() {
+      _selectedProductGroups
+        ..clear()
+        ..addAll(result.groups);
+      _selectedProductSubGroup =
+          result.subGroup.isEmpty ? null : result.subGroup;
+      _filteredProducts = _filterBySelectedGroups(
+        _productSearchIndex.search(_searchCtrl.text),
+      );
     });
   }
 
@@ -669,7 +864,9 @@ class _NewOrderScreenState extends State<NewOrderScreen>
         setState(() {
           _allProducts = productsProvider.allProducts;
           _productSearchIndex = SmartProductSearchIndex(_allProducts);
-          _filteredProducts = _productSearchIndex.search(_searchCtrl.text);
+          _filteredProducts = _filterBySelectedGroups(
+            _productSearchIndex.search(_searchCtrl.text),
+          );
           _loading = false;
         });
         if (forceRefresh && productsProvider.lastRefreshThrottled) {
@@ -786,8 +983,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             offer.minimum! <= 0 ||
             offer.price == null ||
             offer.price! <= 0)) {
-      AppToast.show(
-          context, 'بيانات العرض غير مكتملة أو لا تطابق المنتج');
+      AppToast.show(context, 'بيانات العرض غير مكتملة أو لا تطابق المنتج');
       qtyCtrl.dispose();
       noteCtrl.dispose();
       return;
@@ -819,9 +1015,17 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                   children: [
                     ProductImageWidget(
                       imageUrl: product.imageUrl,
+                      productName: product.name,
+                      productCode: product.code,
                       width: 60,
                       height: 60,
                       borderRadius: BorderRadius.circular(8),
+                      onTapImage: () => showProductImageViewer(
+                        context,
+                        imageUrl: product.imageUrl,
+                        productName: product.name,
+                        productCode: product.code,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1126,8 +1330,16 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                           children: [
                             ProductImageWidget(
                               imageUrl: component.product.imageUrl,
+                              productName: component.product.name,
+                              productCode: component.product.code,
                               height: 48,
                               width: 48,
+                              onTapImage: () => showProductImageViewer(
+                                context,
+                                imageUrl: component.product.imageUrl,
+                                productName: component.product.name,
+                                productCode: component.product.code,
+                              ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -1464,12 +1676,13 @@ class _NewOrderScreenState extends State<NewOrderScreen>
     return true;
   }
 
-  Future<void> _submitOrder({
-    bool fromReviewDialog = false,
-    bool preorderAccepted = false,
-    bool previewConfirmed = false,
-  }) async {
-    if (_cart.isEmpty || _isSubmitting) return;
+  Future<void> _submitOrder({bool preorderAccepted = false}) async {
+    if (_isSubmitting) return;
+    if (_cart.isEmpty) {
+      AppToast.show(context, 'أضف مادة واحدة على الأقل قبل إرسال الطلب',
+          isError: true);
+      return;
+    }
 
     // التحقق المسبق من صحة البيانات (نفس قواعد شاشة الملخص)
     final validationErrors = validateOrderForSubmission(
@@ -1482,30 +1695,6 @@ class _NewOrderScreenState extends State<NewOrderScreen>
         context,
         validationErrors.values.first,
         isError: validationErrors.containsKey('customer') && !_isStaffOrder,
-      );
-      return;
-    }
-
-    if (!previewConfirmed) {
-      final confirmed = await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) => OrderPreviewScreen(
-            role: _currentRole,
-            items: List.of(_cart),
-            currency: _cart.first.currency,
-            customerId: _customerId,
-            isStaffOrder: _isStaffOrder,
-            customerName: _customerName ?? '',
-            customerPhone: _selectedCustomerPhone,
-            orderNote: _orderNoteCtrl.text,
-          ),
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-      await _submitOrder(
-        fromReviewDialog: fromReviewDialog,
-        preorderAccepted: preorderAccepted,
-        previewConfirmed: true,
       );
       return;
     }
@@ -1545,22 +1734,18 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           ),
         );
         if (accepted == true && mounted) {
-          await _submitOrder(
-            fromReviewDialog: fromReviewDialog,
-            preorderAccepted: true,
-            previewConfirmed: true,
-          );
+          await _submitOrder(preorderAccepted: true);
         }
         return;
       }
     }
 
     setState(() => _isSubmitting = true);
-    final navigator = Navigator.of(context);
     final ordersProvider = context.read<OrdersProvider>();
     final draftsProvider = context.read<DraftsProvider>();
 
     final hadPendingSubmission = _pendingSubmission;
+    var draftSaved = false;
     try {
       if (!await _refreshOffersForSubmission(pending: hadPendingSubmission)) {
         return;
@@ -1610,35 +1795,84 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             .toList(),
       );
 
-      final orderId = await ordersProvider.createOrder(
+      final createdOrder = await ordersProvider.createOrder(
         order,
         customerId: order.customerId,
       );
 
-      if (orderId.isNotEmpty) {
+      if (createdOrder.orderId.isNotEmpty) {
+        var draftCleanupError = false;
         if (_draftId != null) {
-          await draftsProvider.deleteDraft(_draftId!);
-          if (draftsProvider.error != null) {
-            throw StateError(
-                'تم إرسال الطلب، لكن تعذر حذف مسودته المحلية: ${draftsProvider.error}');
+          try {
+            await draftsProvider.deleteDraft(_draftId!);
+            draftCleanupError = draftsProvider.error != null;
+          } catch (_) {
+            draftCleanupError = true;
           }
         }
         if (mounted) {
-          AppToast.show(context, 'تم إرسال الطلب بنجاح');
-          setState(() => _cart.clear());
-          if (fromReviewDialog) {
-            navigator.pop();
-            popAfterGuard(context,
-                allowPop: () => setState(() => _allowPop = true), result: true);
+          if (draftCleanupError) {
+            AppToast.warning(
+              'تم إرسال الطلب بنجاح #${createdOrder.orderNumber}',
+              'تعذر حذف المسودة المحلية؛ أعد المحاولة من الطلب نفسه إن ظهرت مجددًا.',
+            );
           } else {
-            popAfterGuard(context,
-                allowPop: () => setState(() => _allowPop = true), result: true);
+            AppToast.show(
+              context,
+              'تم إرسال الطلب بنجاح #${createdOrder.orderNumber}',
+            );
           }
+          setState(() => _cart.clear());
+          popAfterGuard(context,
+              allowPop: () => setState(() => _allowPop = true), result: true);
         }
       } else {
         throw Exception('فشل الحصول على رقم الطلب');
       }
     } catch (e) {
+      if (e is ApiException &&
+          (e.transportFailure ||
+              e.retryable ||
+              e.code == 'INVALID_RESPONSE' ||
+              e.code == 'INVALID_CREATE_ORDER_RESPONSE')) {
+        final requestId = _clientRequestId;
+        if (requestId != null) {
+          try {
+            final existingOrder =
+                await ordersProvider.findOrderByClientRequestId(requestId);
+            if (existingOrder != null) {
+              if (_draftId != null) {
+                try {
+                  await draftsProvider.deleteDraft(_draftId!);
+                } catch (_) {
+                  // The order is already saved; local cleanup cannot undo it.
+                }
+              }
+              if (mounted) {
+                AppToast.show(
+                  context,
+                  'تم إرسال الطلب بنجاح #${existingOrder.orderNumber}',
+                );
+                setState(() => _cart.clear());
+                popAfterGuard(context,
+                    allowPop: () => setState(() => _allowPop = true),
+                    result: true);
+              }
+              return;
+            }
+          } catch (_) {
+            // The request may still be completing; keep its id for a safe retry.
+          }
+          if (mounted) {
+            AppToast.show(
+              context,
+              'تعذر تأكيد نتيجة الإرسال الآن. بقيت السلة محفوظة؛ أعد المحاولة بالطلب نفسه.',
+              isError: true,
+            );
+          }
+          return;
+        }
+      }
       const preWriteErrors = {
         'CUSTOMER_NOT_FOUND',
         'INVALID_ORDER_ITEM',
@@ -1648,8 +1882,12 @@ class _NewOrderScreenState extends State<NewOrderScreen>
         'INVALID_PRODUCT_UNIT',
         'UNIT_CONVERSION_REQUIRED',
         'UNIT_PRICE_REQUIRED',
+        'CREDIT_LIMIT_EXCEEDED',
+        'CREDIT_REVIEW_REQUIRED',
       };
       if ((!hadPendingSubmission ||
+              (e is ApiException && e.code == 'CREDIT_LIMIT_EXCEEDED') ||
+              (e is ApiException && e.code == 'CREDIT_REVIEW_REQUIRED') ||
               (e is ApiException &&
                   (e.code == 'OFFER_CHANGED' || e.code == 'PRICE_CHANGED'))) &&
           mounted &&
@@ -1659,18 +1897,69 @@ class _NewOrderScreenState extends State<NewOrderScreen>
               e.code == 'PRICE_CHANGED')) {
         final pendingId = _clientRequestId;
         _clientRequestId = null;
-        if (!await _saveToDraft(immediate: true)) {
+        draftSaved = await _saveToDraft(immediate: true);
+        if (!draftSaved) {
           _clientRequestId = pendingId;
         }
       }
-      if (mounted) {
-        AppToast.show(
-          context,
+      if (mounted &&
           e is ApiException &&
-                  (e.code == 'OFFER_CHANGED' || e.code == 'PRICE_CHANGED')
-              ? 'تغير ${e.code == 'OFFER_CHANGED' ? 'العرض' : 'السعر'} قبل الإرسال ولم يُحفظ الطلب. أعد المحاولة لمراجعة الأسعار الحالية.'
-              : AppToast.messageForError(e),
-          isError: true);
+          const {'CREDIT_LIMIT_EXCEEDED', 'CREDIT_REVIEW_REQUIRED'}
+              .contains(e.code)) {
+        AppToast.warning(
+          e.code == 'CREDIT_LIMIT_EXCEEDED'
+              ? 'وصلت إلى حد السحب'
+              : 'الحساب يحتاج مراجعة',
+          e.code == 'CREDIT_LIMIT_EXCEEDED'
+              ? draftSaved
+                  ? 'تم حفظ محتويات الطلب كمسودة على هذا الجهاز. سدّد الحساب ثم أرسلها من جديد.'
+                  : 'سدّد الحساب ثم أعد محاولة إرسال الطلب.'
+              : draftSaved
+                  ? 'حُفظ الطلب كمسودة. تواصل مع المحاسب لمراجعة رصيد الحساب.'
+                  : 'تواصل مع المحاسب لمراجعة رصيد الحساب.',
+        );
+        final showStatement = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(draftSaved
+                ? 'الطلب محفوظ كمسودة'
+                : 'تعذر حفظ المسودة تلقائيًا'),
+            content: Text(
+              '${AppToast.messageForError(e)}\n\n'
+              '${draftSaved ? 'يمكنك الرجوع للمسودة بعد السداد.' : 'تعذر حفظ المسودة تلقائيًا؛ احتفظ بمحتويات السلة وأعد المحاولة.'}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('لاحقًا'),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('عرض كشف الحساب'),
+              ),
+            ],
+          ),
+        );
+        if (showStatement == true && mounted) {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => CustomerStatementScreen(
+              customerId: widget.session['customer_id']?.toString(),
+            ),
+          ));
+        }
+      }
+      if (mounted &&
+          !(e is ApiException &&
+              const {'CREDIT_LIMIT_EXCEEDED', 'CREDIT_REVIEW_REQUIRED'}
+                  .contains(e.code))) {
+        AppToast.show(
+            context,
+            e is ApiException &&
+                    (e.code == 'OFFER_CHANGED' || e.code == 'PRICE_CHANGED')
+                ? 'تغير ${e.code == 'OFFER_CHANGED' ? 'العرض' : 'السعر'} قبل الإرسال ولم يُحفظ الطلب. أعد المحاولة لمراجعة الأسعار الحالية.'
+                : AppToast.messageForError(e),
+            isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -1680,6 +1969,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DraftsProvider>();
+    final compactGrid = MediaQuery.sizeOf(context).width < 360;
+    final enlargedText = MediaQuery.textScalerOf(context).scale(1) > 1.15;
     final visibleProducts = sortOrderProducts(
       _filteredProducts,
       _productSort,
@@ -1759,10 +2050,21 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                         CustomerInfoBarWidget(customerName: _customerName),
 
                       // حقل البحث
-                      SearchFieldWidget(
-                        controller: _searchCtrl,
-                        hintText: 'ابحث عن منتج...',
-                        onChanged: (_) => _filterProducts(),
+                      Padding(
+                        padding:
+                            const EdgeInsetsDirectional.fromSTEB(8, 2, 8, 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SearchFieldWidget(
+                                compact: true,
+                                controller: _searchCtrl,
+                                hintText: 'ابحث عن منتج...',
+                                onChanged: (_) => _filterProducts(),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
 
                       // شريط الفرز المضغوط
@@ -1771,6 +2073,9 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                           sort: _productSort,
                           direction: _productSortDirection,
                           canSortByPrice: _canSortByPrice,
+                          onGroupFilter: _showProductGroupFilter,
+                          groupFilterCount: _selectedProductGroups.length +
+                              (_selectedProductSubGroup == null ? 0 : 1),
                           onChanged: (sort, direction) => setState(() {
                             _productSort = sort;
                             _productSortDirection = direction;
@@ -1782,14 +2087,25 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                         child: _loading
                             ? const Center(child: CircularProgressIndicator())
                             : visibleProducts.isEmpty
-                                ? const Center(child: Text('لا توجد منتجات'))
+                                ? Center(
+                                    child: Text(
+                                      _searchCtrl.text.trim().isNotEmpty ||
+                                              _selectedProductGroups.isNotEmpty
+                                          ? 'لا توجد منتجات مطابقة للبحث أو المجموعة المحددة'
+                                          : 'لا توجد منتجات',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  )
                                 : GridView.builder(
                                     padding: const EdgeInsets.all(8),
                                     gridDelegate:
                                         SliverGridDelegateWithFixedCrossAxisCount(
                                       crossAxisCount: 2,
-                                      childAspectRatio:
-                                          _isStaffOrder ? 0.68 : 0.75,
+                                      childAspectRatio: compactGrid
+                                          ? (_isStaffOrder
+                                              ? (enlargedText ? 0.46 : 0.58)
+                                              : (enlargedText ? 0.54 : 0.68))
+                                          : (_isStaffOrder ? 0.68 : 0.75),
                                       crossAxisSpacing: 8,
                                       mainAxisSpacing: 8,
                                     ),
@@ -1825,7 +2141,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                         cartItems: _cart,
                         isSubmitting: _isSubmitting,
                         onSaveDraftTap: _saveDraftManually,
-                        onReviewTap: () => CartSummaryWidget.showReviewDialog(
+                        onCartTap: () => CartSummaryWidget.showCartEditorDialog(
                           context: context,
                           guideAccountId: PermissionHelper.fromString(
                                       widget.session['role']?.toString() ??
@@ -1834,7 +2150,6 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                               ? widget.session['user_id']?.toString()
                               : null,
                           cartItems: _cart,
-                          onSubmit: () => _submitOrder(fromReviewDialog: true),
                           onRemoveItem: (item) {
                             if (_pendingSubmission || _isSubmitting) return;
                             _resetClientRequestId();

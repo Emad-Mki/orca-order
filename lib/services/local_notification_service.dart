@@ -8,6 +8,7 @@ class LocalNotificationService {
   static final LocalNotificationService instance = LocalNotificationService._();
 
   static const _seenIdsKey = 'orca_seen_notification_ids';
+  final Set<String> _showingIds = <String>{};
   final FlutterLocalNotificationsPlugin plugin =
       FlutterLocalNotificationsPlugin();
   Future<void> Function(Map<String, dynamic>)? onTap;
@@ -138,6 +139,13 @@ class LocalNotificationService {
     return true;
   }
 
+  Future<bool> _wasRemembered(String notificationId) async {
+    if (notificationId.isEmpty) return false;
+    final preferences = await SharedPreferences.getInstance();
+    return (preferences.getStringList(_seenIdsKey) ?? <String>[])
+        .contains(notificationId);
+  }
+
   Future<void> show({
     required String notificationId,
     required String title,
@@ -145,34 +153,40 @@ class LocalNotificationService {
     required String channelId,
     required Map<String, dynamic> payload,
   }) async {
-    await initialize();
-    if (!await remember(notificationId)) return;
-    final channel = channels[channelId] ?? channels['general']!;
-    final details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        channel.id,
-        channel.name,
-        channelDescription: channel.description,
-        tag: notificationId,
-        importance: channel.importance,
-        priority: channel.importance == Importance.high
-            ? Priority.high
-            : Priority.defaultPriority,
-        playSound: true,
-      ),
-      iOS: const DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-      ),
-    );
-    await plugin.show(
-      id: notificationId.hashCode & 0x7fffffff,
-      title: title,
-      body: body,
-      notificationDetails: details,
-      payload: jsonEncode(payload),
-    );
+    if (notificationId.isNotEmpty && !_showingIds.add(notificationId)) return;
+    try {
+      await initialize();
+      if (await _wasRemembered(notificationId)) return;
+      final channel = channels[channelId] ?? channels['general']!;
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          channel.id,
+          channel.name,
+          channelDescription: channel.description,
+          tag: notificationId,
+          importance: channel.importance,
+          priority: channel.importance == Importance.high
+              ? Priority.high
+              : Priority.defaultPriority,
+          playSound: true,
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
+      );
+      await plugin.show(
+        id: notificationId.hashCode & 0x7fffffff,
+        title: title,
+        body: body,
+        notificationDetails: details,
+        payload: jsonEncode(payload),
+      );
+      await remember(notificationId);
+    } finally {
+      _showingIds.remove(notificationId);
+    }
   }
 
   Future<void> handlePendingTap() async {

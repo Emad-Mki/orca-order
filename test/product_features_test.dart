@@ -24,6 +24,7 @@ Product product({
   bool configured = true,
   DateTime? date,
   String? imageUrl,
+  String shelfLocation = '',
 }) =>
     Product(
       code: code,
@@ -39,6 +40,7 @@ Product product({
       wholesalePrice: 7,
       createdAt: date,
       imageUrl: imageUrl,
+      shelfLocation: shelfLocation,
     );
 
 void main() {
@@ -62,6 +64,31 @@ void main() {
     expect(
         provider.products.map((p) => p.code), ['P-NEW', 'P-OLD', 'P-UNKNOWN']);
     provider.dispose();
+    await db.close();
+  });
+
+  test('shelf location survives model and local-cache round trips', () async {
+    final located = product(shelfLocation: 'ممر 3 - رف B - طابق 2');
+    final restored = Product.fromJson(located.toJson());
+    final oldRecord = Product.fromJson({
+      'code': 'OLD',
+      'name': 'مادة قديمة',
+      'category': '',
+      'origin': '',
+      'unit': '',
+    });
+
+    expect(restored.shelfLocation, located.shelfLocation);
+    expect(oldRecord.shelfLocation, isEmpty);
+    expect(oldRecord.toJson()['shelf_location'], isEmpty);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    final repository = ProductRepository(db);
+    await repository.saveCachedProducts([located]);
+    final reopened = ProductsProvider(repository);
+    await reopened.fetchProducts();
+    expect(reopened.allProducts.single.shelfLocation, located.shelfLocation);
+    reopened.dispose();
     await db.close();
   });
 
@@ -121,6 +148,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('سعر الجملة (قطعة)'), findsOneWidget);
     expect(find.textContaining('الجملة (كرتونة)'), findsNothing);
+  });
+
+  testWidgets('shelf location is visible only to inventory staff',
+      (tester) async {
+    final located = product(shelfLocation: 'ممر 3 - رف B');
+    await tester.pumpWidget(MaterialApp(
+      home: ProductDetailScreen(
+        product: located,
+        session: const {'role': 'warehouse', 'user_id': 'warehouse-1'},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('ممر 3 - رف B'), findsOneWidget);
+
+    await tester.pumpWidget(MaterialApp(
+      home: ProductDetailScreen(
+        product: located,
+        session: const {'role': 'salesperson', 'user_id': 'sales-1'},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('ممر 3 - رف B'), findsNothing);
   });
 
   testWidgets('favorites can be added, opened, removed and restored',

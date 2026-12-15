@@ -67,8 +67,13 @@ class ProductRepository {
 
   List<Product> _visibleProducts(List<Product> products) {
     if (_requiresFreshPrices) return products;
-    return products.map((product) => product.withoutRestrictedPricing()).toList();
+    return products
+        .map((product) => product.withoutRestrictedPricing())
+        .toList();
   }
+
+  Future<void> saveCachedProducts(List<Product> products) =>
+      _localRepo.saveProducts(products);
 
   /// البحث عن منتج
   Future<List<Product>> searchProducts(String query) async {

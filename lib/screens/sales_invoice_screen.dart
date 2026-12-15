@@ -475,8 +475,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       (line) => line.quantity < 1 || line.unitPrice <= 0,
     );
     if (invalidLine) {
-      setState(() => _error =
-          'كل صنف يجب أن تكون كميته 1 على الأقل وسعره أكبر من صفر.');
+      setState(() =>
+          _error = 'كل صنف يجب أن تكون كميته 1 على الأقل وسعره أكبر من صفر.');
       return;
     }
     if (_discountValue > 0 && _discountReason.text.trim().length < 3) {
@@ -706,22 +706,38 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       if (error is ApiException &&
           error.code == 'CREDIT_LIMIT_EXCEEDED' &&
           creditOverrideReason == null &&
-          const {AppRole.admin, AppRole.manager, AppRole.accountant}
-              .contains(role)) {
-        if (mounted) setState(() => _submitting = false);
+          const {AppRole.admin, AppRole.manager}.contains(role)) {
+        if (!mounted) return;
+        setState(() => _submitting = false);
         final controller = TextEditingController();
         final reason = await showDialog<String>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('تجاوز حد الائتمان'),
-            content: TextField(
-              controller: controller,
-              autofocus: true,
-              minLines: 2,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'سبب التجاوز المعتمد',
-                border: OutlineInputBorder(),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(error.message),
+                  if (error.details?['current_balance'] is num &&
+                      error.details?['limit'] is num)
+                    Text(
+                      'الرصيد الحالي: ${(error.details!['current_balance'] as num).toStringAsFixed(2)} USD'
+                      ' · عتبة المنع: ${((error.details!['block_threshold'] as num?) ?? (error.details!['limit'] as num)).toStringAsFixed(2)} USD'
+                      ' · الحد: ${(error.details!['limit'] as num).toStringAsFixed(2)} USD'
+                      ' · التجاوز فوق الحد: ${((error.details!['current_balance'] as num) - (error.details!['limit'] as num)).clamp(0, double.infinity).toStringAsFixed(2)} USD',
+                    ),
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'سبب التجاوز المعتمد',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
               ),
             ),
             actions: [
@@ -1170,6 +1186,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                             minVerticalPadding: 2,
                             leading: ProductImageWidget(
                               imageUrl: product.imageUrl,
+                              productName: product.name,
+                              productCode: product.code,
                               width: 36,
                               height: 36,
                               borderRadius: BorderRadius.circular(7),
@@ -1229,8 +1247,16 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                   borderRadius: BorderRadius.circular(8),
                                   child: ProductImageWidget(
                                     imageUrl: line.product.imageUrl,
+                                    productName: line.product.name,
+                                    productCode: line.product.code,
                                     width: 48,
                                     height: 48,
+                                    onTapImage: () => showProductImageViewer(
+                                      context,
+                                      imageUrl: line.product.imageUrl,
+                                      productName: line.product.name,
+                                      productCode: line.product.code,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
@@ -1371,6 +1397,61 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                                       value == 'CUS-SHOP' ? null : value,
                                 )),
                   ),
+                  if (_customerId != null && _customerId != 'CUS-SHOP')
+                    Builder(builder: (context) {
+                      final selected = _customers.where((customer) =>
+                          customer['customer_id']?.toString() == _customerId);
+                      final credit = selected.isEmpty
+                          ? const <String, dynamic>{}
+                          : Map<String, dynamic>.from(
+                              selected.first['credit_limit'] as Map? ??
+                                  const {});
+                      if (credit.isEmpty || credit['enabled'] != true) {
+                        return const SizedBox.shrink();
+                      }
+                      final balance =
+                          (credit['current_balance'] as num?)?.toDouble() ?? 0;
+                      final limit = (credit['limit'] as num?)?.toDouble() ?? 0;
+                      final near = limit > 0 && balance >= limit * 0.8;
+                      final blocked = credit['allowed'] == false;
+                      final color = credit['needs_financial_review'] == true
+                          ? Theme.of(context).colorScheme.error
+                          : blocked
+                              ? Theme.of(context).colorScheme.error
+                              : near
+                                  ? Theme.of(context).colorScheme.tertiary
+                                  : Colors.green;
+                      final label = credit['needs_financial_review'] == true
+                          ? 'يحتاج مراجعة'
+                          : blocked
+                              ? 'ممنوع ائتمانيًا'
+                              : near
+                                  ? 'قريب من حد السحب'
+                                  : 'متاح ائتمانيًا';
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 8),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Chip(
+                            avatar: Icon(
+                              blocked
+                                  ? Icons.block_outlined
+                                  : near
+                                      ? Icons.warning_amber_outlined
+                                      : Icons.check_circle_outline,
+                              size: 18,
+                              color: color,
+                            ),
+                            label: Text(
+                              '$label · الرصيد ${formatMoneyShort(balance, currency: 'USD')}'
+                              '${limit > 0 ? ' / ${formatMoneyShort(limit, currency: 'USD')}' : ' / حد صفر'}',
+                            ),
+                            side:
+                                BorderSide(color: color.withValues(alpha: .4)),
+                          ),
+                        ),
+                      );
+                    }),
                   Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: TextButton.icon(

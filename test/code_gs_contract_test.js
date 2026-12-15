@@ -87,6 +87,7 @@ function loadBackend(options = {}) {
       }),
     },
     SpreadsheetApp: {
+      flush() {},
       openById: () => ({
         getSheetByName(name) {
           if (!tables[name]) return null;
@@ -176,6 +177,279 @@ test('stores customer phone values as text without stripping leading zeroes', ()
   assert.equal(phones['customer-other'], '+963 955-123456');
   assert.equal(phones['customer-numeric'], '0123456789');
   assert.equal(phones['missing'], undefined);
+});
+
+test('notification preference categories are role-scoped and enforced on server', () => {
+  const backend = loadBackend({ role: 'customer' });
+  const customer = {
+    user_id: 'customer-user',
+    role: 'customer',
+    notification_preferences: '{"orders":false}',
+  };
+  const categories = backend._handleGetNotificationPreferences_(customer).categories;
+  assert.deepEqual(
+    Array.from(categories, item => item.key),
+    ['orders', 'invoices', 'shipping', 'offers'],
+  );
+  assert.equal(backend._notificationPreferenceEnabled_(customer, 'order.created'), false);
+  assert.equal(backend._notificationPreferenceEnabled_(customer, 'invoice.created'), true);
+  assert.equal(backend._notificationPreferenceEnabled_(customer, 'warehouse.ready'), true);
+  assert.equal(
+    backend._notificationPreferenceKeysForRole_('warehouse').includes('invoices'),
+    false,
+  );
+
+  let persisted;
+  let auditEntry;
+  backend._updateByField = (sheet, key, id, updates) => {
+    assert.deepEqual([sheet, key, id], ['Users', 'user_id', 'customer-user']);
+    persisted = updates.notification_preferences;
+    return true;
+  };
+  backend._add = (sheet, entry) => {
+    assert.equal(sheet, 'Audit_Log');
+    auditEntry = entry;
+  };
+  const saved = backend._handleSaveNotificationPreferences_(
+    { preferences: { invoices: false } },
+    customer,
+  );
+  assert.equal(JSON.parse(persisted).invoices, false);
+  assert.equal(saved.categories.find(item => item.key === 'invoices').enabled, false);
+  assert.equal(auditEntry.action, 'notification_preferences_updated');
+  assert.throws(
+    () => backend._handleSaveNotificationPreferences_(
+      { preferences: { warehouse: false } },
+      customer,
+    ),
+    /فئة الإشعار غير صالحة/,
+  );
+});
+
+test('notification send uses a privacy-safe FCM payload and stable recipient identity', () => {
+  const backend = loadBackend({ role: 'manager' });
+  const notification = {
+    notification_id: 'NTF-1',
+    event_id: 'order.created:ORD-1',
+    event_type: 'order.created',
+    target_user_id: 'user-1',
+    target_role: 'customer',
+    created_at: new Date().toISOString(),
+    order_id: 'ORD-1',
+    delivered_device_ids: '[]',
+    retry_count: 0,
+    status: 'pending',
+  };
+  const recipient = {
+    user_id: 'user-1',
+    role: 'customer',
+    status: 'active',
+    notification_preferences: '{}',
+  };
+  const device = {
+    user_id: 'user-1',
+    device_id: 'device-1',
+    fcm_token: 'not-a-real-token-long-enough-for-validation',
+    fcm_target_type: 'fid',
+    enabled: true,
+  };
+  let payload;
+  let priority;
+  let finalUpdate;
+  let lockReleased = false;
+  backend._all = name => name === 'Notifications'
+    ? [notification]
+    : name === 'Users' ? [recipient]
+      : name === 'User_Devices' ? [device] : [];
+  backend._updateByField = (sheet, key, id, updates) => {
+    if (sheet === 'Notifications') finalUpdate = updates;
+    return true;
+  };
+  backend._sendFcmMessage_ = (_token, message, highPriority, targetType) => {
+    payload = message;
+    priority = { highPriority, targetType };
+  };
+  backend.LockService = {
+    getScriptLock: () => ({
+      tryLock: () => true,
+      releaseLock: () => { lockReleased = true; },
+    }),
+  };
+  assert.equal(backend._attemptNotificationSend_(notification.notification_id), true);
+  assert.deepEqual(priority, { highPriority: true, targetType: 'fid' });
+  assert.equal(payload.title, 'تحديث جديد');
+  assert.equal(payload.body, 'لديك تحديث جديد. افتح Orca Order للاطلاع على التفاصيل.');
+  assert.equal(payload.target_user_id, 'user-1');
+  assert.equal(payload.target_role, 'customer');
+  assert.equal(finalUpdate.status, 'sent');
+  assert.equal(lockReleased, true);
+});
+
+test('only transient FCM failures enter automatic retry', () => {
+  const backend = loadBackend();
+  assert.equal(backend._notificationErrorRetryable_('FCM_UNAVAILABLE_HTTP_503'), true);
+  assert.equal(backend._notificationErrorRetryable_('FCM_OAUTH_HTTP_429'), true);
+  assert.equal(backend._notificationErrorRetryable_('FCM_INVALID_ARGUMENT_HTTP_400'), false);
+  assert.equal(backend._notificationErrorRetryable_('NOTIFICATION_SEND_BUSY'), true);
+});
+
+test('batch shelf updates write once per contiguous column, reject stale versions, and replay idempotently', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const headers = backend.H.Products;
+  const rows = [
+    headers,
+    headers.map(header => ({
+      code: 'P-1',
+      name: 'First',
+      shelf_location: 'A1',
+      version: 3,
+    }[header] ?? '')),
+    headers.map(header => ({
+      code: 'P-2',
+      name: 'Second',
+      shelf_location: 'B1',
+      version: 8,
+    }[header] ?? '')),
+  ];
+  let writes = 0;
+  const sheet = {
+    getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
+    getRange(row, column, rowCount, columnCount) {
+      return {
+        setValues(values) {
+          writes++;
+          values.forEach((valueRow, r) => {
+            valueRow.forEach((value, c) => {
+              rows[row - 1 + r][column - 1 + c] = value;
+            });
+          });
+        },
+      };
+    },
+  };
+  const audit = [];
+  backend._ss = () => ({ getSheetByName: name => name === 'Products' ? sheet : null });
+  backend._requireColumns_ = () => {};
+  backend._ensureProductVersionColumn_ = () => {};
+  backend._all = name => name === 'Audit_Log' ? audit : [];
+  backend._add = (name, entry) => {
+    assert.equal(name, 'Audit_Log');
+    audit.push(entry);
+  };
+  backend._now = () => '2025-01-01T00:00:00.000Z';
+  backend.generateId = prefix => `${prefix}-1`;
+  const user = { user_id: 'warehouse-user', role: 'warehouse' };
+  const request = {
+    client_request_id: 'request-shelf-123',
+    items: [
+      { code: 'P-1', shelf_location: 'A2', expected_version: 3 },
+      { code: 'P-2', shelf_location: 'B2', expected_version: 8 },
+    ],
+  };
+  const saved = backend._handleUpdateProductLocations_(request, user);
+  assert.equal(saved.results.filter(item => item.success).length, 2);
+  assert.equal(writes, 4);
+  assert.equal(rows[1][headers.indexOf('shelf_location')], 'A2');
+  assert.equal(rows[2][headers.indexOf('shelf_location')], 'B2');
+  const replay = backend._handleUpdateProductLocations_(request, user);
+  assert.equal(replay.duplicate, true);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(replay.results)),
+    JSON.parse(JSON.stringify(saved.results)),
+  );
+  assert.equal(writes, 4);
+
+  const conflict = backend._handleUpdateProductLocations_({
+    client_request_id: 'request-shelf-456',
+    items: [{ code: 'P-1', shelf_location: 'A3', expected_version: 3 }],
+  }, user);
+  assert.equal(conflict.results[0].conflict, true);
+  assert.equal(writes, 4);
+  assert.throws(
+    () => backend._handleUpdateProductLocations_(request, {
+      user_id: 'customer-user',
+      role: 'customer',
+    }),
+    /الصلاحية/,
+  );
+});
+
+test('receiving goods is idempotent and notification errors do not undo the receipt', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const product = { code: 'P-1', name: 'Product' };
+  const movements = [];
+  let quantityApplications = 0;
+  backend._all = name => name === 'Inventory_Movements'
+    ? movements
+    : name === 'Products' ? [product] : [];
+  backend._requireColumns_ = () => {};
+  backend._updateProductQuantity = (code, quantity) => {
+    assert.equal(code, 'P-1');
+    assert.equal(quantity, 2.5);
+    quantityApplications++;
+    return true;
+  };
+  backend._add = (name, entry) => {
+    assert.equal(name, 'Inventory_Movements');
+    movements.push(entry);
+  };
+  backend._sendNotificationToRoles = () => {
+    throw new Error('test notification failure');
+  };
+  backend._now = () => '2025-01-01T00:00:00.000Z';
+  backend.generateId = prefix => `${prefix}-1`;
+  const body = {
+    client_request_id: 'request-receive-123',
+    code: 'P-1',
+    quantity: 2.5,
+  };
+  const user = { user_id: 'warehouse-user', role: 'warehouse' };
+  assert.equal(backend._handleReceiveGoods(body, user).saved, true);
+  const replay = backend._handleReceiveGoods(body, user);
+  assert.equal(replay.duplicate, true);
+  assert.equal(quantityApplications, 1);
+  assert.equal(movements.length, 1);
+  assert.equal(movements[0].client_request_id, body.client_request_id);
+});
+
+test('manual inventory adjustments reject duplicate request ids before changing stock', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const movements = [];
+  let quantityApplications = 0;
+  backend._all = name => name === 'Inventory_Movements'
+    ? movements
+    : name === 'Products'
+      ? [{ code: 'P-1', quantity: 10, minimum_stock: 1 }]
+      : [];
+  backend._requireColumns_ = () => {};
+  backend._updateProductQuantity = (code, delta) => {
+    assert.equal(code, 'P-1');
+    assert.equal(delta, -2);
+    quantityApplications++;
+    return true;
+  };
+  backend._add = (name, entry) => {
+    assert.equal(name, 'Inventory_Movements');
+    movements.push(entry);
+  };
+  backend._sendNotificationToRoles = () => {};
+  backend._now = () => '2025-01-01T00:00:00.000Z';
+  backend.generateId = prefix => `${prefix}-1`;
+  const body = {
+    client_request_id: 'request-adjust-123',
+    code: 'P-1',
+    quantity: -2,
+    note: 'correction',
+  };
+  const user = { user_id: 'admin-user', role: 'admin' };
+  assert.equal(backend._handleUpdateProductQuantity(body, user).success, true);
+  assert.equal(
+    backend._handleUpdateProductQuantity(body, user).duplicate,
+    true,
+  );
+  assert.equal(quantityApplications, 1);
+  assert.equal(movements.length, 1);
+  assert.equal(movements[0].client_request_id, body.client_request_id);
 });
 
 function invoiceTemplateFixture(role = 'admin') {
@@ -554,6 +828,10 @@ test('discount report reconciles signed return reversals and flags unposted lega
 
 test('order discounts reject ambiguous amounts but accept localized valid input', () => {
   const backend = loadBackend();
+  assert.equal(
+    JSON.stringify(backend._parseOrderDiscount_('', 100, 'USD')),
+    JSON.stringify({ type: 'none', input: '', amount: 0, netTotal: 100 }),
+  );
   assert.equal(backend._parseOrderDiscount_('١٬٢٣٤٫٥٠', 2000, 'USD').amount, 1234.5);
   assert.equal(backend._parseOrderDiscount_('10%', 100, 'USD').netTotal, 90);
   for (const input of ['-1', '1,000', '1.000,00', '101%', '10%%']) {
@@ -644,7 +922,7 @@ test('order credit exposure is not posted until shipment and reports aging bucke
   );
 });
 
-test('credit limit requires authorized, reasoned override', () => {
+test('credit limit uses current balance and requires manager override', () => {
   const backend = loadBackend({ role: 'manager' });
   backend._all = name => {
     if (name === 'Orders') {
@@ -653,7 +931,7 @@ test('credit limit requires authorized, reasoned override', () => {
         customer_id: 'customer-1',
         status: 'shipping',
         financial_posting_status: 'posted',
-        total: 90,
+        total: 95,
       }];
     }
     return [];
@@ -676,6 +954,134 @@ test('credit limit requires authorized, reasoned override', () => {
   );
   assert.equal(override.credit_override_by, 'manager-1');
   assert.equal(override.credit_override_reason, 'موافقة إدارية');
+  assert.throws(
+    () => backend._creditLimitOverride_(
+      customer, 20, { user_id: 'a', role: 'accountant' }, 'موافقة إدارية',
+    ),
+    error => error.code === 'CREDIT_LIMIT_EXCEEDED',
+  );
+});
+
+test('credit threshold handles boundaries, margins, disabled limits and credit balances', () => {
+  const backend = loadBackend();
+  backend._all = () => [];
+  const customer = { customer_id: 'customer-1', credit_limit_usd: 500 };
+  for (const [balance, allowed] of [[200, true], [470, true], [480, false], [500, false], [600, false], [-1, true]]) {
+    const status = backend._creditLimitStatus_({ ...customer, opening_usd: balance });
+    assert.equal(status.allowed, allowed, `balance ${balance}`);
+    assert.equal(status.block_threshold, 475);
+  }
+  assert.equal(backend._creditLimitStatus_({ ...customer, opening_usd: 475 }).allowed, false);
+  assert.equal(backend._creditLimitStatus_({ ...customer, opening_usd: 499, credit_margin_percent: 0 }).allowed, true);
+  assert.equal(backend._creditLimitStatus_({ ...customer, opening_usd: 450, credit_margin_percent: 10 }).allowed, false);
+  assert.equal(backend._creditLimitStatus_({ ...customer, opening_usd: 600, credit_limit_enabled: false }).allowed, true);
+  assert.equal(backend._creditLimitStatus_({ ...customer, credit_limit_usd: 0, opening_usd: 1 }).allowed, true);
+  assert.equal(backend._creditLimitStatus_({ ...customer, credit_limit_usd: 0, credit_limit_enabled: true, opening_usd: 0 }).allowed, false);
+  assert.equal(backend._creditLimitStatus_({ ...customer, credit_limit_usd: 0, credit_limit_enabled: true, opening_usd: -1 }).allowed, true);
+  assert.doesNotThrow(() => backend._creditLimitOverride_(
+    { ...customer, opening_usd: 200 }, 400, { role: 'customer' }, '',
+  ));
+  const reviewRequired = backend._creditLimitStatus_({
+    ...customer, opening_usd: 0, opening_syp: 1,
+  });
+  assert.equal(reviewRequired.allowed, false);
+  assert.equal(reviewRequired.needs_financial_review, true);
+  const globalMarginBackend = loadBackend({ scriptProperties: { CREDIT_MARGIN_PERCENT: '10' } });
+  globalMarginBackend._all = () => [];
+  assert.equal(globalMarginBackend._creditLimitStatus_({ ...customer, opening_usd: 450 }).allowed, false);
+});
+
+test('new order is rejected before writes and existing retry remains idempotent', () => {
+  const backend = loadBackend();
+  const user = { role: 'customer', customer_id: 'customer-1' };
+  const customer = { customer_id: 'customer-1', credit_limit_usd: 500, opening_usd: 480 };
+  let orders = [];
+  backend._all = name => name === 'Customers' ? [customer] : name === 'Orders' ? orders : [];
+  backend._add = () => { throw new Error('unexpected write'); };
+  const request = { client_request_id: 'credit-order-1', items: [{ code: 'A' }] };
+  assert.throws(() => backend._handleCreateOrder(request, user), error =>
+    error.code === 'CREDIT_LIMIT_EXCEEDED' && error.details.current_balance === 480);
+  orders = [{ order_id: 'O1', customer_id: 'customer-1', client_request_id: 'credit-order-1' }];
+  const oldAll = backend._all;
+  backend._all = name => name === 'Order_Items' ? [{ order_id: 'O1' }] : oldAll(name);
+  assert.equal(backend._handleCreateOrder(request, user).is_duplicate, true);
+});
+
+test('customer edit APIs reject priced and later orders; request-id lookup is scoped', () => {
+  const backend = loadBackend();
+  const user = { role: 'customer', customer_id: 'customer-1' };
+  const order = {
+    order_id: 'order-1',
+    order_number: 'ORD-260101-00001',
+    customer_id: 'customer-1',
+    status: 'priced',
+    client_request_id: 'request-1',
+  };
+  backend._all = name => name === 'Orders' ? [order] : [];
+  backend._requireOrderOwnership = () => {};
+  backend._requireColumns_ = () => {};
+
+  for (const status of [
+    'priced',
+    'customer_confirmed',
+    'approved',
+    'preparing',
+    'prepared',
+    'shipping',
+    'delivered',
+    'returned',
+    'cancelled',
+  ]) {
+    order.status = status;
+    assert.throws(() => backend._handleEditOrder({
+      order_id: order.order_id,
+      items: [{ code: 'A', quantity: 1, unit: 'piece' }],
+    }, user), error => error.code === 'INVALID_STATE', status);
+    assert.throws(() => backend._handleUpdateCustomerOrder({
+      order_id: order.order_id,
+      items: [],
+    }, user), error => error.code === 'INVALID_STATE', status);
+  }
+  order.status = 'priced';
+  assert.equal(
+    JSON.stringify(backend._handleGetOrderByClientRequestId_({
+      client_request_id: order.client_request_id,
+    }, user)),
+    JSON.stringify({
+      found: true,
+      order_id: order.order_id,
+      order_number: order.order_number,
+      status: order.status,
+    }),
+  );
+  assert.equal(backend._handleGetOrderByClientRequestId_({
+    client_request_id: 'missing',
+  }, user).found, false);
+});
+
+test('credit settings are role restricted and audit old and new values', () => {
+  const backend = loadBackend({ scriptProperties: { SALES_USD_DECIMALS: '2' } });
+  const customer = { customer_id: 'customer-1', credit_limit_usd: 100,
+    credit_limit_enabled: true, credit_margin_percent: 5 };
+  const audit = [];
+  backend._all = name => name === 'Customers' ? [{ ...customer }] : [];
+  backend._requireColumns_ = () => {};
+  backend._updateByField = (_sheet, _field, _id, updates) => {
+    Object.assign(customer, updates);
+    return true;
+  };
+  backend.generateId = () => 'AUD-1';
+  backend._add = (sheet, row) => { if (sheet === 'Audit_Log') audit.push(row); };
+  const request = { customer_id: 'customer-1', credit_limit_usd: 0,
+    credit_limit_enabled: true, credit_margin_percent: 10 };
+  assert.throws(() => backend._handleUpdateCustomer(request, { role: 'salesperson' }));
+  backend._handleUpdateCustomer(request, { role: 'accountant', user_id: 'accountant-1' });
+  assert.equal(customer.credit_limit_usd, 0);
+  assert.equal(customer.credit_limit_enabled, true);
+  const details = JSON.parse(audit[0].details);
+  assert.deepEqual(details.credit_limit_usd, { before: 100, after: 0 });
+  assert.deepEqual(details.credit_margin_percent, { before: 5, after: 10 });
+  assert.equal(audit[0].user_id, 'accountant-1');
 });
 
 test('shipping posts a pending order financially with its due date and override audit', () => {
@@ -692,6 +1098,7 @@ test('shipping posts a pending order financially with its due date and override 
     customer_id: 'customer-1',
     full_name: 'Customer',
     credit_limit_usd: 100,
+    opening_usd: 100,
     payment_term_days: 14,
     status: 'active',
   };
@@ -1212,6 +1619,178 @@ test('salesperson configuration exposes normalized values without admin access',
   assert.equal('cash_box_configured' in config, false);
   assert.equal('settings' in config, false);
   assert.equal('SALES_INVOICE_CURRENCY' in config, false);
+});
+
+test('sales return edits are limited to pending returns and preserve financial totals', () => {
+  const backend = loadBackend({
+    role: 'accountant',
+    scriptProperties: { SALES_USD_DECIMALS: '2' },
+  });
+  const header = {
+    return_id: 'RET-1',
+    source_type: 'sales_invoice',
+    original_invoice_id: 'INV-1',
+    original_order_id: '',
+    status: 'pending_approval',
+    reason: 'Damaged',
+    note: '',
+    currency: 'USD',
+    subtotal: 20,
+    discount_allocated: 2,
+    net_total: 18,
+    updated_at: 'before-edit',
+  };
+  const tables = {
+    Sales_Returns: [header],
+    Sales_Return_Items: [{
+      return_item_id: 'RETITEM-1',
+      return_id: 'RET-1',
+      original_item_id: 'LINE-1',
+      quantity: 2,
+      gross_amount: 20,
+      discount_allocated: 2,
+      net_amount: 18,
+      disposition: 'inspection',
+      received_quantity: 0,
+    }],
+    Sales_Return_Allocations: [],
+    Sales_Invoice_Audit: [],
+  };
+  const source = {
+    source_type: 'sales_invoice',
+    source_id: 'INV-1',
+    invoice_id: 'INV-1',
+    order_id: '',
+    currency: 'USD',
+    subtotal: 100,
+    discount: 10,
+    items: [{
+      item_id: 'LINE-1',
+      code: 'P-1',
+      name_snapshot: 'Part',
+      unit: 'piece',
+      quantity: 10,
+      unit_price: 10,
+      line_total: 100,
+    }],
+  };
+  let nextId = 0;
+  const audit = [];
+  backend.generateId = prefix => `${prefix}-generated-${++nextId}`;
+  backend.LockService = {
+    getScriptLock: () => ({ waitLock() {}, releaseLock() {} }),
+  };
+  backend._salesReturnRequireSchema_ = () => {};
+  backend._salesReturnSource_ = () => source;
+  backend._all = name => tables[name] || [];
+  backend._updateByField = (name, field, value, updates) => {
+    const row = tables[name].find(item => String(item[field]) === String(value));
+    if (!row) return false;
+    Object.assign(row, updates);
+    return true;
+  };
+  backend._deleteRowsByField_ = (name, field, value) => {
+    tables[name] = tables[name].filter(
+      row => String(row[field]) !== String(value),
+    );
+  };
+  backend._add = (name, row) => tables[name].push(row);
+  backend._salesReturnAppendAudit_ = (...args) => {
+    audit.push({ action: args[3], after: args[5], audit_id: args[7] });
+  };
+
+  const result = backend._handleUpdateSalesReturn_({
+    return_id: 'RET-1',
+    expected_updated_at: 'before-edit',
+    reason: 'Updated reason',
+    note: 'Updated note',
+    items: [{
+      original_item_id: 'LINE-1',
+      quantity: 3,
+      disposition: 'restock',
+    }],
+  }, { user_id: 'accountant-1', role: 'accountant' });
+
+  assert.equal(result.success, true);
+  assert.equal(tables.Sales_Returns[0].status, 'pending_approval');
+  assert.equal(tables.Sales_Returns[0].reason, 'Updated reason');
+  assert.equal(tables.Sales_Returns[0].subtotal, 30);
+  assert.equal(tables.Sales_Returns[0].discount_allocated, 3);
+  assert.equal(tables.Sales_Returns[0].net_total, 27);
+  assert.equal(tables.Sales_Return_Items.length, 1);
+  assert.equal(tables.Sales_Return_Items[0].quantity, 3);
+  assert.equal(tables.Sales_Return_Items[0].net_amount, 27);
+  assert.equal(tables.Sales_Return_Items[0].disposition, 'restock');
+  assert.equal(audit[0].action, 'return_updated');
+
+  for (const role of ['admin', 'manager']) {
+    const authorized = backend._handleUpdateSalesReturn_({
+      return_id: 'RET-1',
+      expected_updated_at: tables.Sales_Returns[0].updated_at,
+      reason: `Updated by ${role}`,
+      items: [{
+        original_item_id: 'LINE-1',
+        quantity: 3,
+        disposition: 'inspection',
+      }],
+    }, { user_id: `${role}-1`, role });
+    assert.equal(authorized.success, true, role);
+  }
+
+  assert.throws(
+    () => backend._handleUpdateSalesReturn_({
+      return_id: 'RET-1',
+      expected_updated_at: 'before-edit',
+      reason: 'Duplicate stale edit',
+      items: [{ original_item_id: 'LINE-1', quantity: 4 }],
+    }, { user_id: 'accountant-1', role: 'accountant' }),
+    error => error.code === 'SALES_RETURN_CONFLICT',
+  );
+  assert.throws(
+    () => backend._handleUpdateSalesReturn_({
+      return_id: 'RET-1',
+      expected_updated_at: tables.Sales_Returns[0].updated_at,
+      reason: 'Unauthorized',
+      items: [{ original_item_id: 'LINE-1', quantity: 4 }],
+    }, { user_id: 'salesperson-1', role: 'salesperson' }),
+    error => error.message.includes('ليست لديك الصلاحية'),
+  );
+
+  tables.Sales_Return_Allocations.push({ return_id: 'RET-1' });
+  assert.throws(
+    () => backend._handleUpdateSalesReturn_({
+      return_id: 'RET-1',
+      expected_updated_at: tables.Sales_Returns[0].updated_at,
+      reason: 'Edit after settlement',
+      items: [{ original_item_id: 'LINE-1', quantity: 4 }],
+    }, { user_id: 'accountant-1', role: 'accountant' }),
+    error => error.code === 'SALES_RETURN_HAS_SETTLEMENT',
+  );
+  tables.Sales_Return_Allocations.length = 0;
+  tables.Sales_Return_Items[0].received_quantity = 1;
+  assert.throws(
+    () => backend._handleUpdateSalesReturn_({
+      return_id: 'RET-1',
+      expected_updated_at: tables.Sales_Returns[0].updated_at,
+      reason: 'Edit after receipt',
+      items: [{ original_item_id: 'LINE-1', quantity: 4 }],
+    }, { user_id: 'accountant-1', role: 'accountant' }),
+    error => error.code === 'SALES_RETURN_HAS_RECEIPTS',
+  );
+  tables.Sales_Return_Items[0].received_quantity = 0;
+
+  tables.Sales_Returns[0].status = 'settled';
+  const savedQuantity = tables.Sales_Return_Items[0].quantity;
+  assert.throws(
+    () => backend._handleUpdateSalesReturn_({
+      return_id: 'RET-1',
+      expected_updated_at: tables.Sales_Returns[0].updated_at,
+      reason: 'Late edit',
+      items: [{ original_item_id: 'LINE-1', quantity: 4 }],
+    }, { user_id: 'accountant-1', role: 'accountant' }),
+    error => error.code === 'SALES_RETURN_NOT_EDITABLE',
+  );
+  assert.equal(tables.Sales_Return_Items[0].quantity, savedQuantity);
 });
 
 test('all invoice creators can load the shared sales invoice configuration', () => {
@@ -2832,4 +3411,69 @@ test('inventory reservations preserve physical stock and prioritize confirmed or
   assert.equal(summary.available_for_sale, 0);
   assert.equal(summary.reservation_shortage_quantity, 5);
   assert.equal(summary.expected_inbound_quantity, 7);
+});
+
+test('shelf locations are audited, normalized and restricted to inventory roles', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const product = { code: 'P-1', shelf_location: 'Old spot', version: 3 };
+  const audit = [];
+  backend._all = name => name === 'Products' ? [product] : [];
+  backend._requireColumns_ = () => {};
+  backend._updateByField = (name, field, key, updates) => {
+    assert.equal(name, 'Products');
+    assert.equal(field, 'code');
+    assert.equal(key, 'P-1');
+    Object.assign(product, updates);
+  };
+  backend._add = (name, row) => {
+    if (name === 'Audit_Log') audit.push(row);
+  };
+  backend.generateId = prefix => `${prefix}-shelf-test`;
+  backend.SpreadsheetApp.flush = () => {};
+
+  assert.ok(backend.H.Products.includes('shelf_location'));
+  const result = backend._handleUpdateProductLocation_(
+    { code: 'P-1', shelf_location: '  Aisle   3  - Shelf B ' },
+    { user_id: 'warehouse-1', role: 'warehouse' },
+  );
+  assert.equal(result.shelf_location, 'Aisle 3 - Shelf B');
+  assert.equal(product.version, 4);
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].action, 'PRODUCT_SHELF_LOCATION_UPDATED');
+  assert.deepEqual(JSON.parse(audit[0].details), {
+    before: { shelf_location: 'Old spot' },
+    after: { shelf_location: 'Aisle 3 - Shelf B' },
+  });
+  const staffProduct = backend._serializeProductForRole(
+    product, 'warehouse', '', '', false, null,
+  );
+  const customerProduct = backend._serializeProductForRole(
+    product, 'customer', '', '', false, null,
+  );
+
+  const cleared = backend._handleUpdateProductLocation_(
+    { code: 'P-1', shelf_location: ' \t ' },
+    { user_id: 'warehouse-1', role: 'warehouse' },
+  );
+  assert.equal(cleared.shelf_location, '');
+  assert.equal(product.shelf_location, '');
+  assert.equal(audit.length, 2);
+
+  assert.throws(
+    () => backend._handleUpdateProductLocation_(
+      { code: 'P-1', shelf_location: 'x'.repeat(61) },
+      { user_id: 'admin-1', role: 'admin' },
+    ),
+    error => error.code === 'INVALID_SHELF_LOCATION',
+  );
+  assert.throws(
+    () => backend._handleUpdateProductLocation_(
+      { code: 'P-1', shelf_location: 'Aisle 4' },
+      { user_id: 'sales-1', role: 'salesperson' },
+    ),
+    error => error.message.includes('ليست لديك الصلاحية'),
+  );
+
+  assert.equal(staffProduct.shelf_location, 'Aisle 3 - Shelf B');
+  assert.equal(Object.hasOwn(customerProduct, 'shelf_location'), false);
 });

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orca_order/order_status_mapper.dart';
 import 'package:orca_order/screens/widgets/order_actions_widget.dart';
+import 'package:orca_order/theme/app_theme.dart';
 import 'package:orca_order/utils/permissions.dart';
 
 void main() {
@@ -19,8 +20,11 @@ void main() {
     VoidCallback? onPrepare,
     VoidCallback? onEdit,
     VoidCallback? onProxyCustomerConfirm,
+    VoidCallback? onPrint,
+    ThemeData? theme,
   }) {
     return MaterialApp(
+      theme: theme,
       home: Scaffold(
         body: OrderActionsWidget(
           status: status,
@@ -29,6 +33,7 @@ void main() {
           onPrepare: onPrepare,
           onEdit: onEdit,
           onProxyCustomerConfirm: onProxyCustomerConfirm,
+          onPrint: onPrint,
         ),
       ),
     );
@@ -46,6 +51,64 @@ void main() {
     await tester.tap(find.text('موافق على السعر'));
     expect(confirmed, isTrue);
     expect(find.text('اعتماد الطلب'), findsNothing);
+  });
+
+  testWidgets('customer can edit processing orders but not priced orders',
+      (tester) async {
+    await tester.pumpWidget(buildActions(
+      status: 'processing',
+      role: AppRole.customer,
+      onEdit: () {},
+    ));
+    expect(find.text('تعديل الطلب'), findsOneWidget);
+
+    await tester.pumpWidget(buildActions(
+      status: 'priced',
+      role: AppRole.customer,
+      onEdit: () {},
+    ));
+    expect(find.text('تعديل الطلب'), findsNothing);
+    expect(find.text('التعديل غير متاح في هذه المرحلة'), findsOneWidget);
+
+    await tester.pumpWidget(buildActions(
+      status: 'approved',
+      role: AppRole.customer,
+      onEdit: () {},
+    ));
+    expect(find.text('تعديل الطلب'), findsNothing);
+    expect(find.text('التعديل غير متاح في هذه المرحلة'), findsOneWidget);
+  });
+
+  testWidgets('print action uses a darker gray only in dark mode',
+      (tester) async {
+    await tester.pumpWidget(buildActions(
+      status: 'pending',
+      role: AppRole.customer,
+      onPrint: () {},
+      theme: ThemeData.dark(),
+    ));
+    var printButton = tester.widget<ElevatedButton>(
+        find.widgetWithText(ElevatedButton, 'طباعة / PDF'));
+    expect(
+      printButton.style!.backgroundColor!.resolve({}),
+      AppTheme.darkActionButton,
+    );
+    expect(printButton.style!.foregroundColor!.resolve({}), Colors.white);
+
+    await tester.pumpWidget(buildActions(
+      status: 'pending',
+      role: AppRole.customer,
+      onPrint: () {},
+      theme: ThemeData.light(),
+    ));
+    await tester.pumpAndSettle();
+    printButton = tester.widget<ElevatedButton>(
+        find.widgetWithText(ElevatedButton, 'طباعة / PDF'));
+    expect(
+      printButton.style!.backgroundColor!.resolve({}),
+      ThemeData.light().colorScheme.onSurfaceVariant,
+    );
+    expect(printButton.style!.foregroundColor!.resolve({}), Colors.white);
   });
 
   testWidgets('customer cannot confirm a changed order before repricing',

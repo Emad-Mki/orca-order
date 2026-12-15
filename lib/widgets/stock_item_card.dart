@@ -24,6 +24,7 @@ class StockItemCard extends StatelessWidget {
   final VoidCallback? onAdjust;
   final VoidCallback? onStatus;
   final VoidCallback? onEdit;
+  final VoidCallback? onEditLocation;
 
   const StockItemCard({
     super.key,
@@ -40,6 +41,7 @@ class StockItemCard extends StatelessWidget {
     this.onAdjust,
     this.onStatus,
     this.onEdit,
+    this.onEditLocation,
   });
 
   static const double _radius = 14;
@@ -98,21 +100,20 @@ class StockItemCard extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        GestureDetector(
-          onTap: () => _showImage(context),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: ColoredBox(
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: ProductImageWidget(
-                imageUrl: p.imageUrl,
-                width: _thumbSize,
-                height: _thumbSize,
-                fit: BoxFit.contain,
-                borderRadius: BorderRadius.circular(12),
-                productName: p.name,
-                imageWidth: 160,
-              ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ColoredBox(
+            color: theme.colorScheme.surfaceContainerHighest,
+            child: ProductImageWidget(
+              imageUrl: p.imageUrl,
+              width: _thumbSize,
+              height: _thumbSize,
+              fit: BoxFit.contain,
+              borderRadius: BorderRadius.circular(12),
+              productName: p.name,
+              productCode: p.code,
+              imageWidth: 160,
+              onTapImage: () => _showImage(context),
             ),
           ),
         ),
@@ -163,8 +164,7 @@ class StockItemCard extends StatelessWidget {
           children: [
             Container(
               constraints: const BoxConstraints(minWidth: 52),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
                 color: statusColor.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(12),
@@ -206,36 +206,49 @@ class StockItemCard extends StatelessWidget {
   Widget _buildInfoSection(BuildContext context) {
     final p = product;
     final chips = <Widget>[
-      _infoChip(context, 'المتاح للبيع',
+      _infoChip(
+          context,
+          'المتاح للبيع',
           formatGroupedNumber(p.availableForSale,
               decimals: _decimalsFor(p.availableForSale)),
           highlight: true),
       if (p.reservedQuantity > 0)
-        _infoChip(context, 'المحجوز',
+        _infoChip(
+            context,
+            'المحجوز',
             formatGroupedNumber(p.reservedQuantity,
                 decimals: _decimalsFor(p.reservedQuantity))),
       if (p.isolatedQuantity > 0)
-        _infoChip(context, 'معزول',
+        _infoChip(
+            context,
+            'معزول',
             formatGroupedNumber(p.isolatedQuantity,
                 decimals: _decimalsFor(p.isolatedQuantity))),
       if (p.damagedQuantity > 0)
-        _infoChip(context, 'تالف',
+        _infoChip(
+            context,
+            'تالف',
             formatGroupedNumber(p.damagedQuantity,
                 decimals: _decimalsFor(p.damagedQuantity))),
       if (p.expectedInboundQuantity > 0)
-        _infoChip(context, 'وارد متوقع',
+        _infoChip(
+            context,
+            'وارد متوقع',
             formatGroupedNumber(p.expectedInboundQuantity,
                 decimals: _decimalsFor(p.expectedInboundQuantity))),
       if (p.reservationShortageQuantity > 0)
-        _infoChip(context, 'عجز الحجوزات',
+        _infoChip(
+            context,
+            'عجز الحجوزات',
             formatGroupedNumber(p.reservationShortageQuantity,
                 decimals: _decimalsFor(p.reservationShortageQuantity))),
       if (p.minimumStock > 0)
-        _infoChip(context, 'الحد الأدنى',
+        _infoChip(
+            context,
+            'الحد الأدنى',
             formatGroupedNumber(p.minimumStock,
                 decimals: _decimalsFor(p.minimumStock))),
-      if (p.unit.trim().isNotEmpty)
-        _infoChip(context, 'الوحدة', p.unit),
+      if (p.unit.trim().isNotEmpty) _infoChip(context, 'الوحدة', p.unit),
       if (showPrices)
         _infoChip(
           context,
@@ -246,10 +259,39 @@ class StockItemCard extends StatelessWidget {
         ),
     ];
 
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      children: chips,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: chips,
+        ),
+        if (p.shelfLocation.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.location_on_outlined,
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  p.shelfLocation,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 
@@ -299,6 +341,15 @@ class StockItemCard extends StatelessWidget {
           tooltip: 'تعديل معلومات المادة',
           color: theme.colorScheme.primary,
           onPressed: onEdit!,
+        ),
+      if (onEditLocation != null)
+        _actionButton(
+          context,
+          icon: Icons.location_on_outlined,
+          label: 'مكان الرف',
+          tooltip: 'تعديل مكان الرف',
+          color: theme.colorScheme.primary,
+          onPressed: onEditLocation!,
         ),
     ];
 
@@ -377,43 +428,16 @@ class StockItemCard extends StatelessWidget {
     );
   }
 
-  int _decimalsFor(double value) =>
-      value == value.roundToDouble() ? 0 : 2;
+  int _decimalsFor(double value) => value == value.roundToDouble() ? 0 : 2;
 
   void _showImage(BuildContext context) {
     final p = product;
-    if (p.imageUrl == null || p.imageUrl!.trim().isEmpty) return;
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final size = MediaQuery.sizeOf(dialogContext).width - 48;
-        return Dialog(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  p.name,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                InteractiveViewer(
-                  child: ProductImageWidget(
-                    imageUrl: p.imageUrl,
-                    width: size,
-                    height: size,
-                    fit: BoxFit.contain,
-                    productName: p.name,
-                    imageWidth: 900,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    showProductImageViewer(
+      context,
+      imageUrl: p.imageUrl,
+      productName: p.name,
+      productCode: p.code,
+      heroTag: 'product_image_${p.id ?? p.code}',
     );
   }
 }

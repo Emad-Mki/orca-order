@@ -187,6 +187,42 @@ void main() {
       expect(decoded.height, 200);
     });
 
+    test('preserves transparent PNG and WebP pixels', () {
+      final source = img.Image(width: 2, height: 1, numChannels: 4)
+        ..setPixelRgba(0, 0, 220, 40, 30, 0)
+        ..setPixelRgba(1, 0, 20, 180, 90, 255);
+      final png = encodeProductImagePng(
+        Uint8List.fromList(img.encodePng(source)),
+      );
+      final webp = encodeProductImagePng(
+        Uint8List.fromList(img.encodeWebP(source, lossless: true)),
+      );
+
+      for (final bytes in [png, webp]) {
+        expect(bytes, isNotNull);
+        final decoded = img.decodePng(bytes!);
+        expect(decoded!.getPixel(0, 0).a.toInt(), 0);
+        expect(decoded.getPixel(1, 0).a.toInt(), 255);
+        expect(decoded.getPixel(1, 0).r.toInt(), 20);
+      }
+
+      final transparent = img.Image(width: 4, height: 2, numChannels: 4);
+      for (var y = 0; y < transparent.height; y++) {
+        for (var x = 0; x < transparent.width; x++) {
+          transparent.setPixelRgba(x, y, 80, 90, 100, 0);
+        }
+      }
+      final resized = encodeProductImagePng(
+        Uint8List.fromList(img.encodePng(transparent)),
+        maxDimension: 2,
+      );
+      final resizedDecoded = img.decodePng(resized!);
+      expect(resizedDecoded!.width, 2);
+      expect(resizedDecoded.height, 1);
+      expect(resizedDecoded.getPixel(0, 0).a.toInt(), 0);
+      expect(resizedDecoded.getPixel(1, 0).a.toInt(), 0);
+    });
+
     test('returns null for unreadable bytes', () {
       expect(
         encodeProductImagePng(Uint8List.fromList([1, 2, 3, 4])),

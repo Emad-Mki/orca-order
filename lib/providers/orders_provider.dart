@@ -262,6 +262,9 @@ class OrdersProvider extends ChangeNotifier with AsyncSessionNotifier {
     notifyListeners();
   }
 
-  Future<String> createOrder(Order order, {String? customerId}) =>
+  Future<OrderCreationResult> createOrder(Order order, {String? customerId}) =>
       _orderRepository.createOrder(order, customerId: customerId);
+
+  Future<OrderCreationResult?> findOrderByClientRequestId(String requestId) =>
+      _orderRepository.findOrderByClientRequestId(requestId);
 }

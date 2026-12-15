@@ -12,7 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api_service.dart';
 import 'deep_link_service.dart';
 import 'local_notification_service.dart';
-import '../utils/permissions.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -62,12 +61,12 @@ class FcmService {
 
   static const _deviceIdKey = 'orca_fcm_device_id';
   static const _lastTokenHashKey = 'orca_fcm_last_token_hash';
+  static const _registeredTargetTypeKey = 'orca_fcm_registered_target_type';
   static const _registeredUserIdKey = 'orca_fcm_registered_user_id';
   static const _registeredKey = 'orca_fcm_registered';
   static const _permissionPromptedKey = 'orca_fcm_permission_prompted';
   static const _lastSyncAtKey = 'orca_fcm_last_sync_at';
   static const _lastResultKey = 'orca_fcm_last_result';
-  static const _roleTopicKey = 'orca_fcm_role_topic';
 
   Map<String, dynamic>? _session;
   String? _deviceId;
@@ -85,6 +84,7 @@ class FcmService {
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
+  bool get supportsPushPlatform => _supportsPushPlatform;
 
   @visibleForTesting
   static bool shouldRequestPermission({
@@ -207,28 +207,23 @@ class FcmService {
       await preferences.setBool(_permissionPromptedKey, true);
       settings = await FirebaseMessaging.instance.getNotificationSettings();
     }
+    await _clearLegacyRoleTopic();
     if (!_isPermissionGranted(settings.authorizationStatus)) {
-      await _syncRoleTopic(null);
       await _deactivateCurrentDevice();
       return;
     }
-    await _syncRoleTopic(null);
-    if (await _registerCurrentInstallation()) {
-      await _syncRoleTopic(session);
-    }
+    await _registerCurrentInstallation();
   }
 
   Future<void> refreshRegistration() async {
     if (!_supportsPushPlatform || _session == null) return;
     final settings = await FirebaseMessaging.instance.getNotificationSettings();
     if (!_isPermissionGranted(settings.authorizationStatus)) {
-      await _syncRoleTopic(null);
+      await _clearLegacyRoleTopic();
       await _deactivateCurrentDevice();
       return;
     }
-    if (await _registerCurrentInstallation()) {
-      await _syncRoleTopic(_session);
-    }
+    await _registerCurrentInstallation();
   }
 
   Future<FcmDiagnostics> getDiagnostics() async {
@@ -278,11 +273,29 @@ class FcmService {
       throw StateError(
           'لم يتوفر رمز FCM صالح؛ تحقق من اتصال الجهاز بخدمات Google');
     }
-    await _syncRoleTopic(_session);
   }
 
   Future<void> openNotificationSettings() =>
       LocalNotificationService.instance.openAppNotificationSettings();
+
+  Future<bool?> notificationsEnabled() async {
+    if (!_supportsPushPlatform) return null;
+    try {
+      await initialize();
+      final settings =
+          await FirebaseMessaging.instance.getNotificationSettings();
+      if (!_isPermissionGranted(settings.authorizationStatus)) return false;
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        return await LocalNotificationService.instance
+            .areNotificationsEnabled();
+      }
+      return true;
+    } catch (error) {
+      debugPrint(
+          '[FCM] permission status unavailable: ${_safeErrorCode(error)}');
+      return null;
+    }
+  }
 
   Future<void> _deactivateCurrentDevice() async {
     try {
@@ -295,6 +308,7 @@ class FcmService {
       await preferences.setBool(_registeredKey, false);
       await preferences.remove(_registeredUserIdKey);
       await preferences.remove(_lastTokenHashKey);
+      await preferences.remove(_registeredTargetTypeKey);
       await _saveSyncResult('disabled');
     } catch (error) {
       await _saveSyncResult('deactivation_failed');
@@ -321,7 +335,8 @@ class FcmService {
       await preferences.setBool(_registeredKey, false);
       await preferences.remove(_registeredUserIdKey);
       await preferences.remove(_lastTokenHashKey);
-      if (_supportsPushPlatform && _initialized) await _syncRoleTopic(null);
+      await preferences.remove(_registeredTargetTypeKey);
+      if (_supportsPushPlatform && _initialized) await _clearLegacyRoleTopic();
     }
   }
 
@@ -331,32 +346,19 @@ class FcmService {
     LocalNotificationService.instance.clearPendingTap();
     DeepLinkService.clearSession();
     if (_supportsPushPlatform && _initialized) {
-      unawaited(_syncRoleTopic(null).catchError((Object error) {
+      unawaited(_clearLegacyRoleTopic().catchError((Object error) {
         debugPrint('[FCM] topic cleanup failed: ${_safeErrorCode(error)}');
       }));
     }
   }
 
-  Future<void> _syncRoleTopic(Map<String, dynamic>? session) {
+  Future<void> _clearLegacyRoleTopic() {
     final operation = _topicOperation.then((_) async {
       final preferences = await SharedPreferences.getInstance();
-      final oldTopic = preferences.getString(_roleTopicKey);
-      final role = PermissionHelper.fromString(
-        session?['role']?.toString().trim() ?? '',
-      );
-      final nextTopic =
-          session == null || role == AppRole.user ? null : 'role_${role.name}';
-      if (oldTopic != null && oldTopic != nextTopic) {
+      final oldTopic = preferences.getString('orca_fcm_role_topic');
+      if (oldTopic != null) {
         await FirebaseMessaging.instance.unsubscribeFromTopic(oldTopic);
-        await preferences.remove(_roleTopicKey);
-      }
-      if (nextTopic != null &&
-          _session != null &&
-          _session!['user_id']?.toString() == session?['user_id']?.toString() &&
-          _session!['role']?.toString() == session?['role']?.toString()) {
-        // Repeat on refresh so FCM can restore a subscription after reinstall.
-        await FirebaseMessaging.instance.subscribeToTopic(nextTopic);
-        await preferences.setString(_roleTopicKey, nextTopic);
+        await preferences.remove('orca_fcm_role_topic');
       }
     });
     _topicOperation = operation.catchError((Object error) {
@@ -425,6 +427,7 @@ class FcmService {
         'app_version': info.version,
       });
       await preferences.setString(_lastTokenHashKey, targetHash);
+      await preferences.setString(_registeredTargetTypeKey, targetType);
       await preferences.setString(_registeredUserIdKey, userId);
       await preferences.setBool(_registeredKey, true);
       await _saveSyncResult('registered');
@@ -519,13 +522,17 @@ class FcmService {
     final title = notification?.title ?? data['title']?.toString() ?? '';
     final body = notification?.body ?? data['body']?.toString() ?? '';
     if (id.isNotEmpty && (title.isNotEmpty || body.isNotEmpty)) {
-      await LocalNotificationService.instance.show(
-        notificationId: id,
-        title: title,
-        body: body,
-        channelId: data['channel_id']?.toString() ?? 'general',
-        payload: data,
-      );
+      try {
+        await LocalNotificationService.instance.show(
+          notificationId: id,
+          title: title,
+          body: body,
+          channelId: data['channel_id']?.toString() ?? 'general',
+          payload: data,
+        );
+      } catch (error) {
+        debugPrint('[FCM] foreground display failed: ${_safeErrorCode(error)}');
+      }
     }
     debugPrint('[FCM] foreground receive id=${id.isEmpty ? 'unknown' : id}');
     await onForegroundMessage?.call();

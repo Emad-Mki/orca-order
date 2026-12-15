@@ -80,15 +80,21 @@ flutter:
     - assets/app_icon.png
     - assets/fonts/Amiri-Regular.ttf
     - assets/fonts/Amiri-Bold.ttf
-    - assets/fonts/calibri.ttf
-    - assets/fonts/calibrib.ttf
-    - assets/fonts/times.ttf
-    - assets/fonts/timesbd.ttf
     - Invoice.html
 
-  # fonts:
-  #   - family: Cairo
-  #     fonts:
-  #       - asset: assets/fonts/Cairo-Regular.ttf
-  #       - asset: assets/fonts/Cairo-Bold.ttf
-  #         weight: 700
+  fonts:
+    - family: TimesNewRomanLatin
+      fonts:
+        - asset: assets/fonts/times_latin.ttf
+        - asset: assets/fonts/timesbd_latin.ttf
+          weight: 700
+    - family: TimesNewRoman
+      fonts:
+        - asset: assets/fonts/times.ttf
+        - asset: assets/fonts/timesbd.ttf
+          weight: 700
+    - family: Calibri
+      fonts:
+        - asset: assets/fonts/calibri.ttf
+        - asset: assets/fonts/calibrib.ttf
+          weight: 700

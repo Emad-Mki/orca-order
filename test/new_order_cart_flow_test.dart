@@ -14,8 +14,11 @@ import 'package:orca_order/screens/new_order_screen.dart';
 import 'package:orca_order/services/api_service.dart';
 import 'package:orca_order/services/database_service.dart';
 import 'package:orca_order/widgets/product_card_widget.dart';
+import 'package:orca_order/widgets/search_field_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:toastification/toastification.dart';
+import 'package:orca_order/core/app_toast.dart';
 
 class _RetryOrdersProvider extends OrdersProvider {
   _RetryOrdersProvider(this.local, {this.firstError})
@@ -25,16 +28,32 @@ class _RetryOrdersProvider extends OrdersProvider {
   final Object? firstError;
   final requests = <Order>[];
   final savedRequestIds = <String?>[];
+  OrderCreationResult? orderAfterTimeout;
 
   @override
-  Future<String> createOrder(Order order, {String? customerId}) async {
+  Future<OrderCreationResult> createOrder(Order order,
+      {String? customerId}) async {
     requests.add(order);
     savedRequestIds.add((await local.getAllDrafts()).single.clientRequestId);
     if (requests.length == 1) {
-      throw firstError ?? StateError('connection lost');
+      throw firstError ??
+          const ApiException(
+            code: 'TIMEOUT',
+            message: 'request timed out',
+            retryable: true,
+            transportFailure: true,
+          );
     }
-    return 'ORDER-1';
+    return const OrderCreationResult(
+      orderId: 'ORDER-1',
+      orderNumber: 'ORD-260101-00001',
+    );
   }
+
+  @override
+  Future<OrderCreationResult?> findOrderByClientRequestId(
+          String requestId) async =>
+      orderAfterTimeout;
 }
 
 void main() {
@@ -72,26 +91,46 @@ void main() {
     await db.close();
   });
 
-  Widget app({Product? initialProduct, OrderDraft? draft}) => MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: products),
-          ChangeNotifierProvider.value(value: drafts),
-        ],
-        child: MaterialApp(
-          home: NewOrderScreen(
+  Widget app({
+    Product? initialProduct,
+    OrderDraft? draft,
+    double textScale = 1,
+    ThemeData? theme,
+  }) {
+    final orderScreen = Builder(
+      builder: (context) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: NewOrderScreen(
             session: const {'role': 'customer', 'customer_id': 'C1'},
             initialProduct: initialProduct,
             draft: draft,
           ),
         ),
-      );
-
-  Future<void> confirmPreview(WidgetTester tester) async {
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('تأكيد الطلب'));
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 150)));
-    await tester.pumpAndSettle();
+      ),
+    );
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: products),
+        ChangeNotifierProvider.value(value: drafts),
+      ],
+      child: ToastificationWrapper(
+        config: AppToast.config,
+        child: MaterialApp(
+          theme: theme,
+          builder: (context, child) => ToastificationConfigProvider(
+            config: AppToast.config,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [child!, Overlay(key: AppToast.overlayKey)],
+            ),
+          ),
+          home: orderScreen,
+        ),
+      ),
+    );
   }
 
   testWidgets('initial product addition merges matching line and persists',
@@ -115,12 +154,12 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pumpAndSettle();
     expect(find.text('السلة: 1 أصناف'), findsOneWidget);
-    await tester.tap(find.text('مراجعة'));
+    await tester.tap(find.text('تعديل السلة'));
     await tester.pumpAndSettle();
     expect(
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
         '2.0');
-    await tester.tap(find.text('إغلاق'));
+    await tester.tap(find.text('تم'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ProductCardWidget).first);
     await tester.pumpAndSettle();
@@ -216,7 +255,7 @@ void main() {
                 find.widgetWithText(TextField, 'ملاحظات عامة للطلب (اختياري)'))
             .readOnly,
         isTrue);
-    await tester.tap(find.text('مراجعة'));
+    await tester.tap(find.text('تعديل السلة'));
     await tester.pumpAndSettle();
     expect(
         tester
@@ -230,7 +269,7 @@ void main() {
                 (w) => w is IconButton && w.tooltip == 'حذف الصنف'))
             .onPressed,
         isNull);
-    await tester.tap(find.text('إغلاق'));
+    await tester.tap(find.text('تم'));
     await tester.pumpAndSettle();
     final stored = (await tester.runAsync(repository.getAllDrafts))!.single;
     expect(stored.id, id);
@@ -267,7 +306,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
-    await confirmPreview(tester);
+    expect(find.text('تأكيد الطلب'), findsNothing);
+    expect(find.text('تعديل محتويات السلة'), findsNothing);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -280,13 +320,59 @@ void main() {
     expect(find.textContaining('نتيجة الإرسال غير مؤكدة'), findsOneWidget);
 
     await tester.tap(find.text('تأكيد وإرسال'));
-        await confirmPreview(tester);
-        await tester.runAsync(
+    await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
     expect(orderProvider.requests, hasLength(2));
     expect(orderProvider.requests.last.clientRequestId, requestId);
     expect(orderProvider.savedRequestIds.last, requestId);
+    expect(await tester.runAsync(repository.getAllDrafts), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a saved request is reported successful after a client timeout',
+      (tester) async {
+    final orderProvider = _RetryOrdersProvider(
+      repository,
+      firstError: const ApiException(
+        code: 'TIMEOUT',
+        message: 'request timed out',
+        retryable: true,
+        transportFailure: true,
+      ),
+    )..orderAfterTimeout = const OrderCreationResult(
+        orderId: 'ORDER-1',
+        orderNumber: 'ORD-260101-00001',
+      );
+    addTearDown(orderProvider.dispose);
+    await tester.runAsync(() => repository.saveDraft(OrderDraft(
+          customerId: 'C1',
+          customerName: 'عميل',
+          updatedAt: DateTime.now(),
+          items: [
+            DraftItem(
+              productCode: product.code,
+              productName: product.name,
+              unit: product.unit,
+              quantity: 2,
+              price: 5,
+              originalProduct: product,
+            ),
+          ],
+        )));
+    final draft = (await tester.runAsync(repository.getAllDrafts))!.single;
+    await tester.pumpWidget(ChangeNotifierProvider<OrdersProvider>.value(
+      value: orderProvider,
+      child: app(draft: draft),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تأكيد وإرسال'));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 150)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(orderProvider.requests, hasLength(1));
     expect(await tester.runAsync(repository.getAllDrafts), isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
@@ -319,7 +405,6 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
-    await confirmPreview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -330,7 +415,7 @@ void main() {
             .clientRequestId,
         isNull);
     expect(find.textContaining('نتيجة الإرسال غير مؤكدة'), findsNothing);
-    await tester.tap(find.text('مراجعة'));
+    await tester.tap(find.text('تعديل السلة'));
     await tester.pumpAndSettle();
     expect(
         tester
@@ -370,7 +455,6 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
-    await confirmPreview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -380,6 +464,184 @@ void main() {
             .clientRequestId,
         'REQ-pending');
     expect(find.textContaining('نتيجة الإرسال غير مؤكدة'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('group filters intersect with search in a compact order toolbar',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final groupedProducts = [
+      Product(
+        code: 'A-1',
+        name: 'محرك أول',
+        category: 'محركات',
+        group: 'محركات',
+        subGroup: 'تشغيل',
+        origin: '',
+        unit: 'قطعة',
+        price: 5,
+      ),
+      Product(
+        code: 'A-2',
+        name: 'كهرباء ثانية',
+        category: 'كهرباء',
+        group: 'كهرباء',
+        subGroup: 'أسلاك',
+        origin: '',
+        unit: 'قطعة',
+        price: 5,
+      ),
+      Product(
+        code: 'A-3',
+        name: 'محرك ثالث',
+        category: 'محركات',
+        group: 'محركات',
+        subGroup: 'صيانة',
+        origin: '',
+        unit: 'قطعة',
+        price: 5,
+      ),
+    ];
+    await tester.runAsync(() => repository.saveProducts(groupedProducts));
+    await tester.runAsync(() => products.fetchProducts());
+    await tester.pumpWidget(app(
+      textScale: 1.35,
+      theme: ThemeData.dark(),
+    ));
+    await tester.pumpAndSettle();
+
+    final searchWidget = find.byType(SearchFieldWidget);
+    expect(tester.getSize(searchWidget).height, inInclusiveRange(48, 72));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('تصفية حسب المجموعة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'محركات'));
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'كهرباء'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'محركات'))
+          .value,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'كهرباء'))
+          .value,
+      isTrue,
+    );
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('محرك أول'), findsOneWidget);
+    expect(find.text('كهرباء ثانية'), findsOneWidget);
+
+    tester
+        .widget<ProductCardWidget>(find.byType(ProductCardWidget).first)
+        .onLongPress!
+        .call();
+    await tester.pumpAndSettle();
+    expect(find.text('معلومات أساسية'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('تصفية حسب المجموعة'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'محركات'))
+          .value,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'كهرباء'))
+          .value,
+      isTrue,
+    );
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: searchWidget,
+        matching: find.byType(TextField),
+      ),
+      'A-2',
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(ProductCardWidget), findsOneWidget);
+
+    await tester.tap(find.byTooltip('تصفية حسب المجموعة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'كهرباء'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('لا توجد منتجات مطابقة للبحث أو المجموعة المحددة'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byTooltip('تصفية حسب المجموعة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('مسح الفلتر'));
+    await tester.pumpAndSettle();
+    expect(find.text('عرض كل المجموعات'), findsOneWidget);
+    await tester.tap(find.text('عرض كل المجموعات'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductCardWidget), findsOneWidget);
+    await tester.enterText(
+      find.descendant(of: searchWidget, matching: find.byType(TextField)),
+      'A-3',
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(ProductCardWidget), findsOneWidget);
+    expect(find.text('محرك ثالث'), findsOneWidget);
+
+    await tester.enterText(
+      find.descendant(of: searchWidget, matching: find.byType(TextField)),
+      '',
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byTooltip('تصفية حسب المجموعة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'كهرباء'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('أسلاك'), findsWidgets);
+    await tester.tap(find.text('أسلاك').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('كهرباء ثانية'), findsOneWidget);
+    expect(find.text('محرك ثالث'), findsNothing);
+
+    await tester.tap(find.byTooltip('تصفية حسب المجموعة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'كهرباء'));
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'محركات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('أسلاك'), findsNothing);
+    expect(find.text('تشغيل'), findsWidgets);
+    expect(find.text('صيانة'), findsWidgets);
+    await tester.tap(find.text('صيانة').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('محرك ثالث'), findsOneWidget);
+    expect(find.text('محرك أول'), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 }

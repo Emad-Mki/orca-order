@@ -97,7 +97,8 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       return;
     }
     final box = context.findRenderObject() as RenderBox?;
-    final origin = box != null ? box.localToGlobal(Offset.zero) & box.size : null;
+    final origin =
+        box != null ? box.localToGlobal(Offset.zero) & box.size : null;
     setState(() => _busy = true);
     try {
       final rows = missing
@@ -151,6 +152,35 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       item.code.toLowerCase().contains(query) ||
       item.requestedName.toLowerCase().contains(query);
 
+  String _durationLabel(Duration duration) {
+    final seconds = duration.inSeconds;
+    if (seconds < 60) return '$seconds ث';
+    final minutes = seconds ~/ 60;
+    return '$minutes د ${seconds % 60} ث';
+  }
+
+  Future<void> _cancelScan() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('إلغاء الفحص؟'),
+        content: const Text(
+            'سيُحذف التقدم الجزئي فقط، وستبقى آخر نتيجة مكتملة محفوظة.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('رجوع'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('إلغاء الفحص'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _scan.cancelScan();
+  }
+
   Widget _buildStatusCard(ImageScanProvider scan, ThemeData theme) {
     final partial = scan.partial;
     final last = scan.lastComplete;
@@ -158,8 +188,12 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     final String title;
     if (scan.isRunning) {
       title = scan.isStopping ? 'جارٍ إيقاف الفحص…' : 'جارٍ فحص الصور…';
+    } else if (scan.sourceChanged) {
+      title = 'تغيّرت بيانات المنتجات أو فهرس الصور';
     } else if (scan.canResume) {
-      title = 'الفحص متوقف عند ${formatGroupedNumber(partial?.total ?? 0)} مادة';
+      title = partial?.status == 'failed'
+          ? 'توقف الفحص بسبب خطأ عند ${formatGroupedNumber(partial?.total ?? 0)} مادة'
+          : 'الفحص متوقف عند ${formatGroupedNumber(partial?.total ?? 0)} مادة';
     } else if (last != null) {
       title = 'نتيجة آخر فحص مكتمل';
     } else {
@@ -170,6 +204,16 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       final processed = partial?.total ?? 0;
       progress = (processed / expected).clamp(0.0, 1.0).toDouble();
     }
+    final processed = partial?.total ?? 0;
+    final estimatedRemaining =
+        expected != null && processed > 0 && processed < expected
+            ? Duration(
+                milliseconds: (scan.elapsed.inMilliseconds *
+                        (expected - processed) /
+                        processed)
+                    .round(),
+              )
+            : null;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -197,6 +241,20 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
                     : 'تمت معالجة ${formatGroupedNumber(partial?.total ?? 0)} من ${formatGroupedNumber(expected ?? 0)} مادة',
                 style: theme.textTheme.bodySmall,
               ),
+              const SizedBox(height: 4),
+              Text(
+                'الزمن المنقضي: ${_durationLabel(scan.elapsed)}'
+                '${estimatedRemaining == null ? '' : ' • المتبقي تقريباً: ${_durationLabel(estimatedRemaining)}'}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+            if (partial != null && !scan.isRunning) ...[
+              const SizedBox(height: 6),
+              Text(
+                'آخر مادة: ${partial.lastProcessedCode.isEmpty ? '—' : partial.lastProcessedCode}'
+                ' • آخر تحديث: ${DateFormat('yyyy-MM-dd HH:mm').format(partial.updatedAt)}',
+                style: theme.textTheme.bodySmall,
+              ),
             ],
           ],
         ),
@@ -206,21 +264,27 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
 
   Widget _buildActions(
       ImageScanProvider scan, bool busy, ImageScanSnapshot? result) {
-    final canExport =
-        result != null && result.missing.isNotEmpty && !busy;
+    final canExport = result != null && result.missing.isNotEmpty && !busy;
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
         FilledButton.icon(
-          onPressed: scan.isRunning ? null : () => scan.start(),
+          onPressed:
+              scan.isRunning || scan.sourceChanged ? null : scan.startNewScan,
           icon: scan.isRunning
               ? const SizedBox(
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.image_search),
-          label: Text(scan.isRunning ? 'جارٍ الفحص…' : 'فحص الصور'),
+          label: Text(
+            scan.isRunning
+                ? 'جارٍ الفحص…'
+                : scan.canResume
+                    ? 'بدء فحص جديد'
+                    : 'فحص الصور',
+          ),
         ),
         if (scan.isRunning)
           OutlinedButton.icon(
@@ -228,11 +292,29 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
             icon: const Icon(Icons.stop),
             label: Text(scan.isStopping ? 'جارٍ الإيقاف…' : 'إيقاف'),
           ),
-        if (scan.canResume)
+        if (scan.canResume && !scan.sourceChanged)
           OutlinedButton.icon(
             onPressed: () => scan.start(resume: true),
             icon: const Icon(Icons.play_arrow),
             label: const Text('متابعة الفحص السابق'),
+          ),
+        if (scan.sourceChanged) ...[
+          FilledButton.icon(
+            onPressed: scan.isRunning ? null : scan.continueIncludingChanges,
+            icon: const Icon(Icons.sync),
+            label: const Text('متابعة ومطابقة التغييرات'),
+          ),
+          OutlinedButton.icon(
+            onPressed: scan.isRunning ? null : scan.startNewScan,
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('بدء فحص جديد'),
+          ),
+        ],
+        if (scan.canResume)
+          OutlinedButton.icon(
+            onPressed: _cancelScan,
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('إلغاء الفحص'),
           ),
         OutlinedButton.icon(
           onPressed: canExport ? _exportCsv : null,
@@ -276,8 +358,8 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     );
   }
 
-  Widget _statCard(String label, String value, IconData icon, Color color,
-      ThemeData theme) {
+  Widget _statCard(
+      String label, String value, IconData icon, Color color, ThemeData theme) {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -308,7 +390,8 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     );
   }
 
-  Widget _notice(String text, {required bool isError, required ThemeData theme}) {
+  Widget _notice(String text,
+      {required bool isError, required ThemeData theme}) {
     final color = isError ? theme.colorScheme.error : Colors.orange.shade700;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -320,7 +403,8 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       ),
       child: Row(
         children: [
-          Icon(isError ? Icons.error_outline : Icons.info_outline, color: color),
+          Icon(isError ? Icons.error_outline : Icons.info_outline,
+              color: color),
           const SizedBox(width: 8),
           Expanded(child: Text(text, style: TextStyle(color: color))),
         ],
@@ -436,6 +520,18 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       const SizedBox(height: 12),
       if (scan.lastError != null)
         _notice(scan.lastError!, isError: true, theme: theme),
+      if (scan.sourceChanged && scan.lastError == null)
+        _notice(
+          'اختلفت المنتجات أو فهرس الصور عن وقت آخر دفعة. المتابعة ستعيد مطابقة الكتالوج الحالي بالكامل مع إبقاء النتيجة المكتملة السابقة حتى النجاح.',
+          isError: false,
+          theme: theme,
+        ),
+      if (scan.partial?.status == 'failed' && scan.lastError == null)
+        _notice(
+          'توقف الفحص بسبب خطأ مؤقت. التقدم محفوظ ويمكن استئنافه من آخر دفعة.',
+          isError: true,
+          theme: theme,
+        ),
       if (result != null && scan.isStale && !scan.isRunning)
         _notice('النتيجة المحفوظة أقدم من 24 ساعة، يُنصح بإعادة الفحص.',
             isError: false, theme: theme),
@@ -456,8 +552,7 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
             hintText: 'ابحث بالاسم أو الرمز',
             prefixIcon: const Icon(Icons.search),
             isDense: true,
-            border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12)),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             suffixIcon: _query.isEmpty
                 ? null
                 : IconButton(
@@ -470,8 +565,7 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        Text('المواد بلا صور ($countLabel)',
-            style: theme.textTheme.titleSmall),
+        Text('المواد بلا صور ($countLabel)', style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
       ],
     ];
@@ -493,8 +587,8 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                     sliver: filtered.isEmpty
                         ? SliverToBoxAdapter(
-                            child: _emptyText(
-                                'لا توجد نتائج مطابقة للبحث', theme))
+                            child:
+                                _emptyText('لا توجد نتائج مطابقة للبحث', theme))
                         : SliverList(
                             delegate: SliverChildBuilderDelegate(
                               (context, index) =>
@@ -508,4 +602,3 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     );
   }
 }
-

@@ -6,8 +6,8 @@ import '../main.dart';
 import '../repositories/local_repository.dart';
 import '../settings/setting_definitions.dart';
 import '../services/api_service.dart';
-import '../services/product_image_cache.dart';
 import '../services/fcm_service.dart';
+import '../services/product_image_cache.dart';
 import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/app_toast.dart';
@@ -19,6 +19,7 @@ import 'profile_screen.dart';
 import 'sales_settings_screen.dart';
 import 'offers_admin_screen.dart';
 import 'admin_notification_create_screen.dart';
+import 'notification_preferences_screen.dart';
 
 /// شاشة الإعدادات
 class SettingsScreen extends StatefulWidget {
@@ -30,26 +31,66 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+class _NotificationDeviceSettingsTile extends StatefulWidget {
+  @override
+  State<_NotificationDeviceSettingsTile> createState() =>
+      _NotificationDeviceSettingsTileState();
+}
+
+class _NotificationDeviceSettingsTileState
+    extends State<_NotificationDeviceSettingsTile> {
+  late Future<bool?> _enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    _enabled = FcmService.instance.notificationsEnabled();
+  }
+
+  Future<void> _openSettings() async {
+    await FcmService.instance.openNotificationSettings();
+    if (mounted) {
+      setState(() => _enabled = FcmService.instance.notificationsEnabled());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool?>(
+        future: _enabled,
+        builder: (context, snapshot) {
+          final enabled = snapshot.data;
+          return ListTile(
+            leading: const Icon(Icons.settings_outlined),
+            title: const Text('إعدادات إشعارات الجهاز'),
+            subtitle: Text(
+              enabled == false
+                  ? 'الإشعارات متوقفة. فعّلها من إعدادات النظام.'
+                  : 'إدارة السماح بالإشعارات على هذا الجهاز.',
+            ),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: _openSettings,
+          );
+        },
+      );
+}
+
 class _SettingsScreenState extends State<SettingsScreen> {
   final _csvIdCtrl = TextEditingController();
   final _idSequenceWidthCtrl = TextEditingController();
   String _initialIdSequenceWidth = '';
   bool _loading = false;
   bool _savingTheme = false;
-  bool _syncingNotifications = false;
   bool _clearingCache = false;
   bool _allowPop = false;
   Map<String, dynamic>? _imageIndexStatus;
   Timer? _imageIndexPollTimer;
   bool _imageIndexStatusRequestActive = false;
   bool _imageIndexScheduledUpdate = false;
-  late Future<FcmDiagnostics> _notificationDiagnostics;
   Future<DateTime?>? _lastProductSync;
   LocalRepository? _localRepository;
   int _guideReplay = 0;
   final ScrollController _settingsScroll = ScrollController();
-  bool get _guideControlsBusy =>
-      _loading || _savingTheme || _syncingNotifications || _clearingCache;
+  bool get _guideControlsBusy => _loading || _savingTheme || _clearingCache;
   bool get _hasPendingConfig =>
       _csvIdCtrl.text.trim().isNotEmpty ||
       (_idSequenceWidthCtrl.text.trim().isNotEmpty &&
@@ -63,6 +104,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
+
     popAfterGuard(context,
         allowPop: () => setState(() => _allowPop = true), result: result);
   }
@@ -92,7 +134,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _notificationDiagnostics = FcmService.instance.getDiagnostics();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           PermissionHelper.fromString(
@@ -538,7 +579,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       FocusManager.instance.primaryFocus?.unfocus();
       return;
     }
-    if (_loading || _savingTheme || _syncingNotifications || _clearingCache) {
+    if (_loading || _savingTheme || _clearingCache) {
       return;
     }
     if (!_hasPendingConfig) {
@@ -566,101 +607,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       popAfterGuard(context, allowPop: () => setState(() => _allowPop = true));
     }
   }
-
-  Future<void> _syncNotifications() async {
-    setState(() => _syncingNotifications = true);
-    String? errorMessage;
-    try {
-      await FcmService.instance.syncRegistration();
-    } catch (error) {
-      errorMessage = error.toString();
-    } finally {
-      if (mounted) {
-        setState(() {
-          _syncingNotifications = false;
-          _notificationDiagnostics = FcmService.instance.getDiagnostics();
-        });
-      }
-    }
-    if (mounted && errorMessage != null) {
-      AppToast.show(context, errorMessage, isError: true);
-    }
-  }
-
-  void _refreshNotificationDiagnostics() {
-    setState(() {
-      _notificationDiagnostics = FcmService.instance.getDiagnostics();
-    });
-  }
-
-  Widget _buildNotificationDiagnostics() => Card(
-        child: FutureBuilder<FcmDiagnostics>(
-          future: _notificationDiagnostics,
-          builder: (context, snapshot) {
-            final diagnostics = snapshot.data;
-            final lastSync = diagnostics?.lastSyncAt;
-            return Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.notifications_active_outlined),
-                  title: const Text('تشخيص الإشعارات'),
-                  subtitle: snapshot.connectionState == ConnectionState.waiting
-                      ? const Text('جارٍ قراءة حالة الجهاز')
-                      : Text(
-                          diagnostics == null
-                              ? 'تعذر قراءة الحالة'
-                              : !diagnostics.supported
-                                  ? 'الإشعارات متاحة على Android وiOS فقط'
-                                  : 'Firebase: ${diagnostics.firebaseReady ? 'جاهز' : 'غير مهيأ'}'
-                                      ' • الإذن: ${diagnostics.permissionLabel}'
-                                      ' • تسجيل الجهاز: ${diagnostics.registered ? 'ناجح' : 'غير مسجل'}'
-                                      '${diagnostics.systemNotificationsEnabled == false ? '\nإشعارات التطبيق معطلة في Android' : ''}'
-                                      '${lastSync == null ? '' : '\nآخر مزامنة: ${lastSync.toLocal()}'}'
-                                      '${diagnostics.lastResult == null ? '' : '\nآخر نتيجة: ${diagnostics.lastResult}'}'
-                                      '${diagnostics.channelWarnings.isEmpty ? '' : '\nالقنوات: ${diagnostics.channelWarnings.join('، ')}'}',
-                        ),
-                  isThreeLine: true,
-                ),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  children: [
-                    TextButton.icon(
-                      onPressed: diagnostics?.supported == true
-                          ? () async {
-                              await FcmService.instance
-                                  .openNotificationSettings();
-                              if (mounted) _refreshNotificationDiagnostics();
-                            }
-                          : null,
-                      icon: const Icon(Icons.settings_outlined),
-                      label: const Text('إعدادات إشعارات النظام'),
-                    ),
-                    TextButton.icon(
-                      onPressed: _syncingNotifications ||
-                              diagnostics?.supported != true
-                          ? null
-                          : _syncNotifications,
-                      icon: _syncingNotifications
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.sync),
-                      label: const Text('إعادة مزامنة الجهاز'),
-                    ),
-                    IconButton(
-                      tooltip: 'تحديث حالة الإشعارات',
-                      onPressed: _refreshNotificationDiagnostics,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -690,7 +636,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       canStart: () =>
           !_loading &&
           !_savingTheme &&
-          !_syncingNotifications &&
           !_clearingCache &&
           !_hasPendingConfig &&
           MediaQuery.viewInsetsOf(context).bottom == 0,
@@ -814,8 +759,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               'افتح فاتورة جديدة لعرض الشرح مجددًا.',
                             ),
                   ),
-                target(1, 'راجع حالة الإشعارات وأعد مزامنة الجهاز عند الحاجة.',
-                    _buildNotificationDiagnostics()),
+                target(
+                  1,
+                  'اختر فئات الإشعارات التي ترغب باستلامها.',
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.notifications_outlined),
+                      title: const Text('الإشعارات'),
+                      subtitle:
+                          const Text('إدارة تنبيهات الطلبات والفئات المتاحة'),
+                      trailing: const Icon(Icons.chevron_left),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const NotificationPreferencesScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (FcmService.instance.supportsPushPlatform)
+                  _NotificationDeviceSettingsTile(),
                 if (role == AppRole.admin || role == AppRole.manager) ...[
                   const SizedBox(height: 12),
                   Card(

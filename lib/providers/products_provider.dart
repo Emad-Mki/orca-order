@@ -105,6 +105,14 @@ class ProductsProvider extends ChangeNotifier with AsyncSessionNotifier {
     notifyListeners();
   }
 
+  Future<void> updateCachedProducts(List<Product> products) async {
+    _products = List<Product>.from(products);
+    _searchIndex = SmartProductSearchIndex(_products);
+    _applyFiltersAndSort();
+    notifyListeners();
+    await _productRepository.saveCachedProducts(_products);
+  }
+
   void selectCategory(String? category) {
     if (_selectedCategory == category) return;
     _selectedCategory = category;
@@ -164,14 +172,14 @@ class ProductsProvider extends ChangeNotifier with AsyncSessionNotifier {
       // التخلص من الفئات المحددة إذا لم تعد موجودة
       if (_selectedCategory != null &&
           !categories.any((category) =>
-              _normalizeGroup(category).toLowerCase() ==
-              _normalizeGroup(_selectedCategory!).toLowerCase())) {
+              normalizeGroupName(category).toLowerCase() ==
+              normalizeGroupName(_selectedCategory!).toLowerCase())) {
         _selectedCategory = null;
         _selectedSubGroup = null;
       } else if (_selectedSubGroup != null &&
           !subGroups.any((subGroup) =>
-              _normalizeGroup(subGroup).toLowerCase() ==
-              _normalizeGroup(_selectedSubGroup!).toLowerCase())) {
+              normalizeGroupName(subGroup).toLowerCase() ==
+              normalizeGroupName(_selectedSubGroup!).toLowerCase())) {
         _selectedSubGroup = null;
       }
 
@@ -189,7 +197,7 @@ class ProductsProvider extends ChangeNotifier with AsyncSessionNotifier {
   List<String> get categories {
     final uniqueCategories = <String, String>{};
     for (final product in _products) {
-      final category = _normalizeGroup(product.group);
+      final category = normalizeGroupName(product.group);
       if (category.isNotEmpty) {
         uniqueCategories.putIfAbsent(category.toLowerCase(), () => category);
       }
@@ -197,15 +205,17 @@ class ProductsProvider extends ChangeNotifier with AsyncSessionNotifier {
     return uniqueCategories.values.toList()..sort();
   }
 
-  String _normalizeGroup(String group) =>
+  String normalizeGroupName(String group) =>
       group.trim().replaceAll(RegExp(r'\s+'), ' ');
 
   List<String> getSubGroupsForCategory(String categoryName) {
-    final normalized = _normalizeGroup(categoryName).toLowerCase();
+    final normalized = normalizeGroupName(categoryName).toLowerCase();
     final uniqueSubGroups = <String, String>{};
     for (final product in _products) {
-      if (_normalizeGroup(product.group).toLowerCase() != normalized) continue;
-      final subGroup = _normalizeGroup(product.subGroup);
+      if (normalizeGroupName(product.group).toLowerCase() != normalized) {
+        continue;
+      }
+      final subGroup = normalizeGroupName(product.subGroup);
       if (subGroup.isNotEmpty) {
         uniqueSubGroups.putIfAbsent(subGroup.toLowerCase(), () => subGroup);
       }
@@ -227,16 +237,16 @@ class ProductsProvider extends ChangeNotifier with AsyncSessionNotifier {
 
     // فلترة المجموعات
     if (_selectedCategory != null && _selectedCategory!.isNotEmpty) {
-      final cat = _normalizeGroup(_selectedCategory!).toLowerCase();
+      final cat = normalizeGroupName(_selectedCategory!).toLowerCase();
       filtered = filtered
-          .where((p) => _normalizeGroup(p.group).toLowerCase() == cat)
+          .where((p) => normalizeGroupName(p.group).toLowerCase() == cat)
           .toList();
     }
 
     if (_selectedSubGroup != null && _selectedSubGroup!.isNotEmpty) {
-      final sub = _normalizeGroup(_selectedSubGroup!).toLowerCase();
+      final sub = normalizeGroupName(_selectedSubGroup!).toLowerCase();
       filtered = filtered
-          .where((p) => _normalizeGroup(p.subGroup).toLowerCase() == sub)
+          .where((p) => normalizeGroupName(p.subGroup).toLowerCase() == sub)
           .toList();
     }
 

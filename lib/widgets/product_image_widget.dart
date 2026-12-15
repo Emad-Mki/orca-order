@@ -7,11 +7,13 @@ import 'package:shimmer/shimmer.dart';
 
 import '../services/product_image_cache.dart';
 import '../services/image_load_queue.dart';
+import '../theme/app_theme.dart';
 
 final ImageLoadQueue _webImageQueue = ImageLoadQueue();
 
 class ProductImageWidget extends StatefulWidget {
   final String? imageUrl;
+  final Uint8List? imageBytes;
   final double? width;
   final double? height;
   final BoxFit fit;
@@ -19,11 +21,15 @@ class ProductImageWidget extends StatefulWidget {
   final IconData placeholderIcon;
   final String? heroTag;
   final String? productName;
+  final String? productCode;
   final int imageWidth;
+  final VoidCallback? onTapImage;
+  final VoidCallback? onShare;
 
   const ProductImageWidget({
     super.key,
     required this.imageUrl,
+    this.imageBytes,
     this.width,
     this.height,
     this.fit = BoxFit.contain,
@@ -31,7 +37,10 @@ class ProductImageWidget extends StatefulWidget {
     this.placeholderIcon = Icons.inventory_2_outlined,
     this.heroTag,
     this.productName,
+    this.productCode,
     this.imageWidth = 300,
+    this.onTapImage,
+    this.onShare,
   });
 
   static List<String> imageCandidates(String? source, int width) {
@@ -159,7 +168,18 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
     final cacheWidth = cacheDimension(widget.width) ?? widget.imageWidth;
     final cacheHeight = cacheDimension(widget.height);
     Widget image;
-    if (url.isEmpty) {
+    if (widget.imageBytes != null) {
+      image = Image.memory(
+        widget.imageBytes!,
+        width: widget.width,
+        height: widget.height,
+        cacheWidth: cacheWidth.clamp(1, 1200),
+        cacheHeight: cacheHeight?.clamp(1, 1200),
+        fit: widget.fit,
+        errorBuilder: (context, error, stackTrace) =>
+            _placeholder(context, isError: true),
+      );
+    } else if (url.isEmpty) {
       image = _placeholder(context);
     } else if (kIsWeb && !_webReady) {
       image = _placeholder(context, loading: true);
@@ -203,13 +223,38 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
       );
     }
 
+    image = Center(child: image);
     if (widget.heroTag != null) {
       image = Hero(tag: widget.heroTag!, child: image);
     }
     if (widget.borderRadius != null) {
       image = ClipRRect(borderRadius: widget.borderRadius!, child: image);
     }
-    return image;
+
+    final theme = Theme.of(context);
+    final hasImage = url.isNotEmpty || widget.imageBytes != null;
+    Widget result = ColoredBox(
+      color: AppTheme.imageSurface(theme.brightness),
+      child: image,
+    );
+    if (widget.onTapImage != null && hasImage) {
+      result = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTapImage,
+        child: result,
+      );
+    }
+    return Semantics(
+      image: true,
+      label: [
+        'صورة المنتج',
+        if (widget.productName?.trim().isNotEmpty == true)
+          widget.productName!.trim(),
+        if (widget.productCode?.trim().isNotEmpty == true)
+          'رمز ${widget.productCode!.trim()}',
+      ].join('، '),
+      child: result,
+    );
   }
 
   Widget _placeholder(BuildContext context,
@@ -220,7 +265,7 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
       width: widget.width,
       height: widget.height,
       alignment: Alignment.center,
-      color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
+      color: AppTheme.imageSurface(Theme.of(context).brightness),
       child: loading
           ? null
           : Column(
@@ -247,5 +292,144 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
             child: content,
           )
         : content;
+  }
+}
+
+void showProductImageViewer(
+  BuildContext context, {
+  required String? imageUrl,
+  Uint8List? imageBytes,
+  required String productName,
+  String productCode = '',
+  String? heroTag,
+  VoidCallback? onShare,
+}) {
+  if (imageUrl?.trim().isNotEmpty != true && imageBytes == null) return;
+  Navigator.of(context).push<void>(
+    PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: const Duration(milliseconds: 280),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (context, animation, secondaryAnimation) =>
+          _ProductImageViewer(
+        imageUrl: imageUrl,
+        imageBytes: imageBytes,
+        productName: productName,
+        productCode: productCode,
+        heroTag: heroTag,
+        onShare: onShare,
+      ),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+          FadeTransition(opacity: animation, child: child),
+    ),
+  );
+}
+
+class _ProductImageViewer extends StatefulWidget {
+  const _ProductImageViewer({
+    required this.imageUrl,
+    required this.imageBytes,
+    required this.productName,
+    required this.productCode,
+    required this.heroTag,
+    required this.onShare,
+  });
+
+  final String? imageUrl;
+  final Uint8List? imageBytes;
+  final String productName;
+  final String productCode;
+  final String? heroTag;
+  final VoidCallback? onShare;
+
+  @override
+  State<_ProductImageViewer> createState() => _ProductImageViewerState();
+}
+
+class _ProductImageViewerState extends State<_ProductImageViewer> {
+  double _dragOffset = 0;
+
+  void _closeIfDragged(DragEndDetails details) {
+    if (_dragOffset > 100 && mounted) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    setState(() => _dragOffset = 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tag = widget.heroTag ??
+        'product_image_preview_${widget.imageUrl.hashCode}_${widget.imageBytes.hashCode}';
+    return Scaffold(
+      backgroundColor: Colors.black.withValues(
+        alpha: (1 - (_dragOffset / 500).clamp(0, 0.65)).toDouble(),
+      ),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.productName.isNotEmpty)
+              Text(
+                widget.productName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (widget.productCode.isNotEmpty)
+              Text(
+                widget.productCode,
+                textDirection: TextDirection.ltr,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Colors.white70,
+                    ),
+              ),
+          ],
+        ),
+        actions: [
+          if (widget.onShare != null)
+            IconButton(
+              tooltip: 'مشاركة الصورة',
+              onPressed: widget.onShare,
+              icon: const Icon(Icons.share_outlined),
+            ),
+          IconButton(
+            tooltip: 'إغلاق',
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+      body: GestureDetector(
+        onVerticalDragUpdate: (details) {
+          if (details.delta.dy > 0) {
+            setState(() => _dragOffset += details.delta.dy);
+          }
+        },
+        onVerticalDragEnd: _closeIfDragged,
+        child: Transform.translate(
+          offset: Offset(0, _dragOffset),
+          child: Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 5,
+              boundaryMargin: const EdgeInsets.all(48),
+              child: SizedBox.expand(
+                child: ProductImageWidget(
+                  imageUrl: widget.imageUrl,
+                  imageBytes: widget.imageBytes,
+                  productName: widget.productName,
+                  productCode: widget.productCode,
+                  imageWidth: 1800,
+                  fit: BoxFit.contain,
+                  heroTag: tag,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -165,6 +165,9 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     final statement = _data!['statement'] as List? ?? [];
     final balance = _data!['finalBalance'] ?? 0;
     final needsReview = _data!['needs_manual_review'] == true;
+    final creditLimit = Map<String, dynamic>.from(
+      _data!['credit_limit'] as Map? ?? const {},
+    );
     final customer = Map<String, dynamic>.from(
       _data!['customer'] as Map? ?? const {},
     );
@@ -240,6 +243,45 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
               ],
             ),
           ),
+          if (creditLimit['enabled'] == true)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.speed_outlined),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                              child: Text('حد السحب المعتمد',
+                                  style:
+                                      TextStyle(fontWeight: FontWeight.bold))),
+                          Text(
+                            creditLimit['needs_financial_review'] == true
+                                ? 'يحتاج مراجعة'
+                                : formatMoneyShort(
+                                    creditLimit['limit'],
+                                    currency: 'USD',
+                                  ),
+                          ),
+                        ],
+                      ),
+                      if (creditLimit['needs_financial_review'] != true) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'المتبقي: ${formatMoneyShort(creditLimit['remaining'] ?? 0, currency: 'USD')}'
+                          ' · عتبة المنع: ${formatMoneyShort(creditLimit['block_threshold'] ?? 0, currency: 'USD')}',
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _fetchStatement,

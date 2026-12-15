@@ -13,6 +13,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../app_config.dart';
 import '../utils/permissions.dart';
 import 'invoice_template_store.dart';
+import 'inventory_snapshot_store.dart';
 import 'sham_cash_service.dart';
 
 class ApiException implements Exception {
@@ -253,6 +254,28 @@ class ProductApiService {
     return _apiService.post({'action': 'product_update', ...product});
   }
 
+  Future<Map<String, dynamic>> updateProductLocation({
+    required String code,
+    required String shelfLocation,
+  }) async {
+    return _apiService.post({
+      'action': 'product_location_update',
+      'code': code,
+      'shelf_location': shelfLocation,
+    });
+  }
+
+  Future<Map<String, dynamic>> updateProductLocations({
+    required String requestId,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    return _apiService.post({
+      'action': 'product_locations_update',
+      'client_request_id': requestId,
+      'items': items,
+    });
+  }
+
   Future<Map<String, dynamic>> updateProductPrice({
     required String code,
     required double price,
@@ -319,6 +342,14 @@ class OrderApiService {
     });
   }
 
+  Future<Map<String, dynamic>> findOrderByClientRequestId(
+      String clientRequestId) async {
+    return _apiService.post({
+      'action': 'get_order_by_client_request_id',
+      'client_request_id': clientRequestId,
+    }, useCache: false);
+  }
+
   /// تحديث حالة الطلب
   Future<Map<String, dynamic>> updateOrderStatus(String orderId, String status,
       {String? reason,
@@ -339,12 +370,14 @@ class OrderApiService {
     required String orderId,
     required String note,
     required List<Map<String, dynamic>> items,
+    String? lastUpdatedAt,
   }) async {
     return _apiService.post({
       'action': 'edit_order',
       'order_id': orderId,
       'note': note,
       'items': items,
+      if (lastUpdatedAt != null) 'last_updated_at': lastUpdatedAt,
     });
   }
 
@@ -461,6 +494,34 @@ class CustomerApiService {
       ...customerData,
     });
   }
+
+  Future<Map<String, dynamic>> getCreditLimitSettings() =>
+      _apiService.post({'action': 'credit_limit_settings_get'});
+
+  Future<Map<String, dynamic>> updateCreditLimitSettings({
+    required bool enabled,
+    required double limitUsd,
+    required double marginPercent,
+  }) =>
+      _apiService.post({
+        'action': 'credit_limit_settings_update',
+        'enabled': enabled,
+        'limit_usd': limitUsd,
+        'margin_percent': marginPercent,
+      });
+
+  Future<Map<String, dynamic>> getCreditLimitReport() =>
+      _apiService.post({'action': 'credit_limit_report'});
+
+  Future<Map<String, dynamic>> getCreditLimitStatus({
+    required String customerId,
+    String currency = 'USD',
+  }) =>
+      _apiService.post({
+        'action': 'credit_limit_status',
+        'customer_id': customerId,
+        'currency': currency,
+      });
 }
 
 /// فئة مساعدة لإدارة عمليات المصادقة في API
@@ -1260,6 +1321,22 @@ class SalesApiService {
         'client_request_id': clientRequestId,
       });
 
+  Future<Map<String, dynamic>> updateSalesReturn({
+    required String returnId,
+    required String expectedUpdatedAt,
+    required String reason,
+    required String note,
+    required List<Map<String, dynamic>> items,
+  }) =>
+      _apiService.post({
+        'action': 'sales_return_update',
+        'return_id': returnId,
+        'expected_updated_at': expectedUpdatedAt,
+        'reason': reason,
+        'note': note,
+        'items': items,
+      });
+
   Future<Map<String, dynamic>> getSalesReturns({String query = ''}) =>
       _apiService.post({
         'action': 'sales_return_list',
@@ -1438,6 +1515,7 @@ class ApiService {
 
   Duration _timeoutForAction(String action) {
     if (action == 'login') return _loginRequestTimeout;
+    if (action == 'create_order') return const Duration(seconds: 60);
     if (action == 'diagnoseImages') return _imageScanRequestTimeout;
     if (_longBackupActions.contains(action)) return _backupRequestTimeout;
     return _requestTimeout;
@@ -1447,8 +1525,10 @@ class ApiService {
     final account =
         _currentUser?['user_id'] ?? _currentUser?['customer_id'] ?? 'anonymous';
     final role = _currentUser?['role'] ?? 'anonymous';
+    final location =
+        _currentUser?['warehouse_id'] ?? _currentUser?['branch_id'] ?? '';
     final environment = AppConfig.environmentName;
-    return 'products_${environment}_${account}_$role.json'
+    return 'products_${environment}_${account}_${role}_$location.json'
         .replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
   }
 
@@ -1609,6 +1689,9 @@ class ApiService {
     }
 
     final previousToken = _sessionToken;
+    final previousProductsCacheKey = _productsCacheKey;
+    final previousSessionUser =
+        Map<String, dynamic>.from(_currentUser ?? const {});
     final previousUserId = _currentUser?['user_id']?.toString();
     final previousCustomerId = _currentUser?['customer_id']?.toString();
     final prefs = await SharedPreferences.getInstance();
@@ -1627,6 +1710,14 @@ class ApiService {
       _currentUser = sessionUser;
     }
     if (previousToken != _sessionToken) products.clearCachedResponses();
+    if (previousToken != null &&
+        (token == null || _productsCacheKey != previousProductsCacheKey)) {
+      await _removeProductsCache(previousProductsCacheKey);
+      await InventorySnapshotStore.purgeForSession(
+        previousSessionUser,
+        environment: AppConfig.environmentName,
+      );
+    }
     _startInvoiceTemplateRefresh();
     await prefs.remove('session_token');
     await prefs.remove('current_user');
@@ -1692,53 +1783,99 @@ class ApiService {
     }
   }
 
-  /// Get cached products from local storage
-  Future<List<Map<String, dynamic>>> getCachedProducts() async {
+  static const Duration _productSnapshotMaxAge = Duration(days: 30);
+  static const int _productSnapshotMaxBytes = 5 * 1024 * 1024;
+  static const int _productSnapshotMaxItems = 50000;
+
+  /// Read the last successful product response for the active account and role.
+  Future<({List<Map<String, dynamic>> products, DateTime updatedAt})?>
+      getCachedProductsSnapshot() async {
     try {
       final cacheKey = _productsCacheKey;
-      final file = await _cacheManager.getFileFromCache(cacheKey);
-      if (file != null) {
-        final content = await file.file.readAsString();
-        final data = jsonDecode(content) as Map<String, dynamic>;
-        return List<Map<String, dynamic>>.from(data['products'] ?? []);
+      final tempDir = await getTemporaryDirectory();
+      final cacheFile = File('${tempDir.path}/$cacheKey');
+      if (!await cacheFile.exists() ||
+          await cacheFile.length() > _productSnapshotMaxBytes) {
+        return null;
       }
+      final decoded = jsonDecode(await cacheFile.readAsString());
+      if (decoded is! Map ||
+          decoded['timestamp'] is! String ||
+          decoded['products'] is! List) {
+        return null;
+      }
+      final updatedAt = DateTime.tryParse(decoded['timestamp'] as String);
+      if (updatedAt == null ||
+          DateTime.now().toUtc().difference(updatedAt.toUtc()) >
+              _productSnapshotMaxAge) {
+        await _removeProductsCache(cacheKey);
+        return null;
+      }
+      final rawProducts = decoded['products'] as List;
+      if (rawProducts.length > _productSnapshotMaxItems ||
+          rawProducts.any((item) => item is! Map)) {
+        await _removeProductsCache(cacheKey);
+        return null;
+      }
+      return (
+        products: rawProducts
+            .map((item) => Map<String, dynamic>.from(item as Map))
+            .toList(growable: false),
+        updatedAt: updatedAt,
+      );
     } catch (e) {
-      print('Error reading cached products: $e');
+      debugPrint('Product snapshot read failed: ${e.runtimeType}');
     }
-    return [];
+    return null;
+  }
+
+  Future<List<Map<String, dynamic>>> getCachedProducts() async {
+    final snapshot = await getCachedProductsSnapshot();
+    return snapshot?.products ?? const [];
   }
 
   /// Get the last time products were cached
   Future<DateTime?> getLastCacheTimestamp() async {
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final cacheFile = File('${tempDir.path}/$_productsCacheKey');
-      if (await cacheFile.exists()) {
-        final content = await cacheFile.readAsString();
-        final data = jsonDecode(content);
-        if (data['timestamp'] != null) {
-          return DateTime.parse(data['timestamp']);
-        }
-      }
-    } catch (e) {
-      print('Error getting cache timestamp: $e');
-    }
-    return null;
+    return (await getCachedProductsSnapshot())?.updatedAt;
   }
 
   /// Save products to cache
   Future<void> cacheProducts(List<Map<String, dynamic>> products) async {
     try {
+      if (products.length > _productSnapshotMaxItems) {
+        throw StateError('Product cache item limit exceeded');
+      }
       final tempDir = await getTemporaryDirectory();
       final cacheKey = _productsCacheKey;
       final cacheFile = File('${tempDir.path}/$cacheKey');
-      await cacheFile.writeAsString(jsonEncode({
+      final encoded = jsonEncode({
         'products': products,
-        'timestamp': DateTime.now().toIso8601String()
-      }));
+        'timestamp': DateTime.now().toUtc().toIso8601String(),
+      });
+      if (utf8.encode(encoded).length > _productSnapshotMaxBytes) {
+        await _removeProductsCache(cacheKey);
+        throw StateError('Product cache size limit exceeded');
+      }
+      await cacheFile.writeAsString(encoded);
       await _cacheManager.putFile(cacheKey, await cacheFile.readAsBytes());
     } catch (e) {
-      print('Error caching products: $e');
+      debugPrint('Product snapshot write failed: ${e.runtimeType}');
+    }
+  }
+
+  Future<void> invalidateCachedProductsSnapshot() async {
+    products.clearCachedResponses();
+    await _removeProductsCache(_productsCacheKey);
+  }
+
+  Future<void> _removeProductsCache(String key) async {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final cacheFile = File('${tempDir.path}/$key');
+      if (await cacheFile.exists()) await cacheFile.delete();
+      await _cacheManager.removeFile(key);
+    } catch (error) {
+      debugPrint('Product snapshot removal failed: ${error.runtimeType}');
     }
   }
 

@@ -417,7 +417,9 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
           _noteController.text = provider.currentOrder?.accountantNotes ?? '';
           final currentOrder = provider.currentOrder;
           _discountController.text = currentOrder?.discountInput ??
-              (currentOrder?.discount?.toString() ?? '');
+              ((currentOrder?.discount ?? 0) > 0
+                  ? currentOrder!.discount!.toString()
+                  : '');
           _discountReasonController.text = currentOrder?.discountReason ?? '';
           _accountingInvoiceController.text =
               currentOrder?.accountingInvoiceNo ?? '';
@@ -1069,9 +1071,17 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                 children: [
                   ProductImageWidget(
                     imageUrl: item.imageUrl,
+                    productName: item.productName,
+                    productCode: item.productCode,
                     width: 56,
                     height: 56,
                     borderRadius: BorderRadius.circular(8),
+                    onTapImage: () => showProductImageViewer(
+                      context,
+                      imageUrl: item.imageUrl,
+                      productName: item.productName,
+                      productCode: item.productCode,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(

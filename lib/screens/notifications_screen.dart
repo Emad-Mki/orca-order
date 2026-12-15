@@ -20,6 +20,17 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   String _filter = 'all';
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(
+            context.read<NotificationProvider>().load(forceRefresh: true));
+      }
+    });
+  }
+
   bool _matchesFilter(NotificationModel notification) {
     if (_filter == 'all') return true;
     final event = notification.eventType.toLowerCase();
@@ -85,7 +96,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             TextButton(
               onPressed: () async {
                 final success = await provider.markAllRead();
-                if (!success && mounted) {
+                if (!success && context.mounted) {
                   AppToast.show(
                     context,
                     provider.error ?? 'تعذر تحديث الإشعارات',
@@ -154,7 +165,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         context.read<NotificationProvider>();
                                     final success = await retryProvider
                                         .retry(visible[index].id);
-                                    if (!success && mounted) {
+                                    if (!success && context.mounted) {
                                       AppToast.show(
                                         context,
                                         provider.error ?? 'تعذرت إعادة الإرسال',

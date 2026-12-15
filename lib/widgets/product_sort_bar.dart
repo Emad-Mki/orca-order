@@ -17,14 +17,17 @@ class ProductSortBar extends StatelessWidget {
   final OrderProductSort sort;
   final SortDirection direction;
   final bool canSortByPrice;
-  final void Function(OrderProductSort sort, SortDirection direction)
-      onChanged;
+  final VoidCallback? onGroupFilter;
+  final int groupFilterCount;
+  final void Function(OrderProductSort sort, SortDirection direction) onChanged;
 
   const ProductSortBar({
     super.key,
     required this.sort,
     required this.direction,
     required this.canSortByPrice,
+    this.onGroupFilter,
+    this.groupFilterCount = 0,
     required this.onChanged,
   });
 
@@ -43,8 +46,8 @@ class ProductSortBar extends StatelessWidget {
           children: [
             if (isActive)
               Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                height: 26,
+                padding: const EdgeInsets.symmetric(horizontal: 7),
                 decoration: BoxDecoration(
                   color: colors.primaryContainer,
                   borderRadius: BorderRadius.circular(16),
@@ -60,12 +63,61 @@ class ProductSortBar extends StatelessWidget {
                         color: colors.onPrimaryContainer,
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    Icon(arrow, size: 14, color: colors.onPrimaryContainer),
+                    Icon(arrow, size: 13, color: colors.onPrimaryContainer),
                   ],
                 ),
               ),
             const Spacer(),
+            if (onGroupFilter != null) ...[
+              Tooltip(
+                message: 'تصفية حسب المجموعة',
+                child: OutlinedButton(
+                  onPressed: onGroupFilter,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(36, 32),
+                    maximumSize: const Size(36, 32),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      const Icon(Icons.filter_list, size: 16),
+                      if (groupFilterCount > 0)
+                        PositionedDirectional(
+                          top: -8,
+                          end: -8,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 1,
+                              ),
+                              child: Text(
+                                groupFilterCount > 99
+                                    ? '99+'
+                                    : '$groupFilterCount',
+                                style: TextStyle(
+                                  color: colors.onPrimary,
+                                  fontSize: 9,
+                                  height: 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
             OutlinedButton.icon(
               onPressed: () => _openSheet(context),
               icon: const Icon(Icons.sort, size: 18),
@@ -102,8 +154,7 @@ class _ProductSortSheet extends StatefulWidget {
   final OrderProductSort initialSort;
   final SortDirection initialDirection;
   final bool canSortByPrice;
-  final void Function(OrderProductSort sort, SortDirection direction)
-      onChanged;
+  final void Function(OrderProductSort sort, SortDirection direction) onChanged;
 
   const _ProductSortSheet({
     required this.initialSort,

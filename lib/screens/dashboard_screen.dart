@@ -282,6 +282,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           _financialSummary = {
             'balance': data['finalBalance'],
             'currency': 'USD',
+            'credit_limit': data['credit_limit'],
           };
           _financialError = null;
         });
@@ -801,6 +802,10 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
         ),
+        if (_financialSummary['credit_limit'] is Map)
+          _buildCreditLimitCard(
+            Map<String, dynamic>.from(_financialSummary['credit_limit'] as Map),
+          ),
         if (_financialError != null)
           _buildInlineError(
             _financialError!,
@@ -829,6 +834,68 @@ class _DashboardScreenState extends State<DashboardScreen>
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildCreditLimitCard(Map<String, dynamic> credit) {
+    final theme = Theme.of(context);
+    if (credit['enabled'] != true) {
+      return const SizedBox.shrink();
+    }
+    final balance = (credit['current_balance'] as num?)?.toDouble() ?? 0;
+    final limit = (credit['limit'] as num?)?.toDouble() ?? 0;
+    final threshold = (credit['block_threshold'] as num?)?.toDouble() ?? 0;
+    final needsReview = credit['needs_financial_review'] == true;
+    final ratio = limit <= 0 ? 1.0 : (balance / limit).clamp(0.0, 1.0);
+    final color = needsReview || balance >= threshold
+        ? theme.colorScheme.error
+        : ratio >= 0.8
+            ? theme.colorScheme.tertiary
+            : Colors.green;
+    return Card(
+      margin: const EdgeInsets.only(top: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.speed_outlined, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    needsReview ? 'حد السحب يحتاج مراجعة' : 'حد السحب · USD',
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (!needsReview)
+                  Text(formatMoney(credit['remaining'] ?? 0, currency: 'USD'),
+                      style:
+                          TextStyle(color: color, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (!needsReview) ...[
+              LinearProgressIndicator(
+                value: ratio,
+                minHeight: 7,
+                borderRadius: BorderRadius.circular(8),
+                color: color,
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${formatMoney(balance, currency: 'USD')} من ${formatMoney(limit, currency: 'USD')}'
+                '${ratio >= 0.8 ? ' · اقتربت من حد السحب' : ''}',
+                style: theme.textTheme.bodySmall?.copyWith(color: color),
+              ),
+            ] else
+              Text('توجد حركات مالية غير محوّلة؛ يرجى التواصل مع المحاسب.'),
+          ],
+        ),
+      ),
     );
   }
 
@@ -954,6 +1021,8 @@ class _ProductCard extends StatelessWidget {
                   child: product.imageUrl?.isNotEmpty == true
                       ? ProductImageWidget(
                           imageUrl: product.imageUrl,
+                          productName: product.name,
+                          productCode: product.code,
                           width: double.infinity,
                           fit: BoxFit.contain,
                         )

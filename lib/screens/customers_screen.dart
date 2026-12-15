@@ -42,6 +42,120 @@ class _CustomersScreenState extends State<CustomersScreen> {
   SalesCustomerRequest? _pendingCustomer;
   bool _creatingCustomer = false;
 
+  Future<void> _editGlobalCreditDefaults() async {
+    late final Map<String, dynamic> response;
+    try {
+      response = await ApiService().customers.getCreditLimitSettings();
+    } catch (error) {
+      if (mounted) {
+        AppToast.show(context, 'تعذر تحميل إعداد حد السحب: $error',
+            isError: true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    final initial = Map<String, dynamic>.from(
+      response['settings'] as Map? ?? const {},
+    );
+    final limitController =
+        TextEditingController(text: initial['limit_usd']?.toString() ?? '0');
+    final marginController = TextEditingController(
+        text: initial['margin_percent']?.toString() ?? '5');
+    var enabled = initial['enabled'] == true;
+    var saving = false;
+    final route = DialogRoute<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('الإعداد الافتراضي لحد السحب'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('تطبيق حد افتراضي على الزبائن الجدد'),
+                  value: enabled,
+                  onChanged: saving
+                      ? null
+                      : (value) => setDialogState(() => enabled = value),
+                ),
+                TextField(
+                  controller: limitController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration:
+                      const InputDecoration(labelText: 'الحد الافتراضي USD'),
+                ),
+                TextField(
+                  controller: marginController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                      labelText: 'هامش المنع الافتراضي %'),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                    'يُطبّق على الحسابات الجديدة فقط؛ الإعداد الفردي لكل زبون يتقدم على الهامش العام.'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(context, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final limit =
+                          tryParseFormattedNumber(limitController.text) ?? 0;
+                      final margin =
+                          tryParseFormattedNumber(marginController.text) ?? -1;
+                      if (limit < 0 ||
+                          !limit.isFinite ||
+                          margin < 0 ||
+                          margin > 100 ||
+                          !margin.isFinite) {
+                        AppToast.show(context, 'تحقق من الحد ونسبة الهامش');
+                        return;
+                      }
+                      setDialogState(() => saving = true);
+                      try {
+                        await ApiService().customers.updateCreditLimitSettings(
+                              enabled: enabled,
+                              limitUsd: limit,
+                              marginPercent: margin,
+                            );
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (error) {
+                        if (!context.mounted) return;
+                        setDialogState(() => saving = false);
+                        AppToast.show(context, 'تعذر حفظ الإعداد: $error',
+                            isError: true);
+                      }
+                    },
+              child: saving
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final updated =
+        await Navigator.of(context, rootNavigator: true).push(route);
+    limitController.dispose();
+    marginController.dispose();
+    if (updated == true && mounted) {
+      AppToast.show(context, 'تم تحديث الإعداد الافتراضي');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -239,6 +353,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
       appBar: AppBar(
         title: const Text('العملاء'),
         actions: [
+          if ({AppRole.admin, AppRole.manager}.contains(
+              PermissionHelper.fromString(
+                  widget.session['role']?.toString() ?? '')))
+            IconButton(
+              tooltip: 'إعداد حد السحب العام',
+              onPressed: _editGlobalCreditDefaults,
+              icon: const Icon(Icons.tune),
+            ),
           if ({AppRole.admin, AppRole.manager, AppRole.accountant}.contains(
               PermissionHelper.fromString(
                   widget.session['role']?.toString() ?? '')))
@@ -360,14 +482,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                           '${c['phone'] ?? ''} | ${c['province'] ?? ''}\n'
                                           'الحالة: ${c['status'] ?? '-'}',
                                         ),
-                                        if (toSafeDouble(
-                                                    c['credit_limit_usd']) >
-                                                0 ||
+                                        if (c['credit_limit_enabled'] == true ||
                                             toSafeDouble(
                                                     c['payment_term_days']) >
                                                 0)
                                           Text(
-                                            'حد الائتمان: ${toSafeDouble(c['credit_limit_usd']) <= 0 ? 'غير محدد' : '\$${toSafeDouble(c['credit_limit_usd']).toStringAsFixed(2)}'}'
+                                            'حد السحب: ${c['credit_limit_enabled'] != true ? 'بلا حد' : '\$${toSafeDouble(c['credit_limit_usd']).toStringAsFixed(2)}'}'
                                             ' · مدة السداد: ${c['payment_term_days'] ?? 0} يوم',
                                           ),
                                         if (c['credit_exceeded'] == true)
@@ -497,6 +617,8 @@ class _CustomerDetails extends StatelessWidget {
         'address',
         'notes',
         'credit_limit_usd',
+        'credit_margin_percent',
+        'credit_limit_note',
         'payment_term_days',
       ])
         field: TextEditingController(
@@ -506,6 +628,7 @@ class _CustomerDetails extends StatelessWidget {
                   : ''),
         ),
     };
+    var creditEnabled = customer['credit_limit_enabled'] == true;
     var saving = false;
     final route = DialogRoute<bool>(
       context: context,
@@ -526,25 +649,41 @@ class _CustomerDetails extends StatelessWidget {
                     'province': 'المدينة',
                     'address': 'العنوان',
                     'notes': 'الملاحظات',
-                    'credit_limit_usd': 'حد الائتمان (USD، صفر = غير محدد)',
+                    'credit_limit_usd': 'حد السحب (USD)',
+                    'credit_margin_percent':
+                        'هامش المنع % (فارغ = الإعداد العام)',
+                    'credit_limit_note': 'ملاحظة حد السحب',
                     'payment_term_days': 'مدة السداد (بالأيام)',
                   }.entries)
                     TextField(
                       controller: fields[entry.key],
                       keyboardType: entry.key == 'credit_limit_usd' ||
+                              entry.key == 'credit_margin_percent' ||
                               entry.key == 'payment_term_days'
                           ? const TextInputType.numberWithOptions(decimal: true)
                           : TextInputType.text,
                       inputFormatters: entry.key == 'credit_limit_usd' ||
+                              entry.key == 'credit_margin_percent' ||
                               entry.key == 'payment_term_days'
                           ? [
                               ThousandsSeparatorInputFormatter(
-                                allowDecimal: entry.key == 'credit_limit_usd',
+                                allowDecimal: entry.key != 'payment_term_days',
                               ),
                             ]
                           : null,
                       decoration: InputDecoration(labelText: entry.value),
                     ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('تفعيل حد السحب'),
+                    subtitle: const Text(
+                        'عند إيقافه يكون الحساب بلا حد؛ الحد صفر يمنع الرصيد غير الدائن.'),
+                    value: creditEnabled,
+                    onChanged: saving
+                        ? null
+                        : (value) =>
+                            setDialogState(() => creditEnabled = value),
+                  ),
                 ],
               ),
             ),
@@ -569,8 +708,18 @@ class _CustomerDetails extends StatelessWidget {
                               fields['payment_term_days']!.text,
                             ) ??
                             0;
+                        final marginText =
+                            fields['credit_margin_percent']!.text.trim();
+                        final margin = marginText.isEmpty
+                            ? null
+                            : tryParseFormattedNumber(marginText);
                         if (!creditLimit.isFinite ||
                             creditLimit < 0 ||
+                            (marginText.isNotEmpty &&
+                                (margin == null ||
+                                    !margin.isFinite ||
+                                    margin < 0 ||
+                                    margin > 100)) ||
                             paymentTermDays < 0 ||
                             paymentTermDays > 3650) {
                           AppToast.show(
@@ -586,9 +735,12 @@ class _CustomerDetails extends StatelessWidget {
                             {
                               for (final entry in fields.entries)
                                 if (entry.key != 'credit_limit_usd' &&
+                                    entry.key != 'credit_margin_percent' &&
                                     entry.key != 'payment_term_days')
                                   entry.key: entry.value.text.trim(),
                               'credit_limit_usd': creditLimit,
+                              'credit_limit_enabled': creditEnabled,
+                              'credit_margin_percent': margin ?? '',
                               'payment_term_days': paymentTermDays,
                             },
                           );
@@ -641,8 +793,13 @@ class _CustomerDetails extends StatelessWidget {
           Text('العنوان: ${customer['address'] ?? '-'}'),
           Text('الحالة: ${customer['status'] ?? '-'}'),
           Text(
-            'حد الائتمان: ${toSafeDouble(customer['credit_limit_usd']) <= 0 ? 'غير محدد' : '\$${toSafeDouble(customer['credit_limit_usd']).toStringAsFixed(2)}'}',
+            'حد السحب: ${customer['credit_limit_enabled'] != true ? 'بلا حد' : '\$${toSafeDouble(customer['credit_limit_usd']).toStringAsFixed(2)}'}',
           ),
+          if (customer['credit_limit_enabled'] == true)
+            Text(
+              'هامش المنع: ${customer['credit_margin_percent']?.toString().isNotEmpty == true ? '${customer['credit_margin_percent']}%' : 'الإعداد العام'}'
+              '${(customer['credit_limit_note'] ?? '').toString().trim().isEmpty ? '' : '\nملاحظة: ${customer['credit_limit_note']}'}',
+            ),
           Text('مدة السداد: ${customer['payment_term_days'] ?? 0} يوم'),
           const Divider(height: 32),
           if ({AppRole.admin, AppRole.manager, AppRole.accountant}

@@ -4,10 +4,10 @@ import 'package:orca_order/utils/permissions.dart';
 import 'package:orca_order/order_status_mapper.dart';
 
 void main() {
-  test('customers may edit processing and priced orders only', () {
+  test('customers may edit orders only before pricing approval', () {
     expect(OrderEditPolicy.canEdit(AppRole.customer, 'pending'), isTrue);
     expect(OrderEditPolicy.canEdit(AppRole.customer, 'processing'), isTrue);
-    expect(OrderEditPolicy.canEdit(AppRole.customer, 'priced'), isTrue);
+    expect(OrderEditPolicy.canEdit(AppRole.customer, 'priced'), isFalse);
     expect(
         OrderEditPolicy.canEdit(AppRole.customer, 'customer_changed'), isTrue);
     expect(OrderEditPolicy.canEdit(AppRole.customer, 'approved'), isFalse);

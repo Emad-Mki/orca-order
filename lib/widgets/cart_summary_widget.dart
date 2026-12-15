@@ -8,10 +8,10 @@ import 'product_image_widget.dart';
 import 'guided_tour.dart';
 import '../services/guide_coordinator.dart';
 
-/// Widget يعرض ملخص السلة مع إمكانية المراجعة والتأكيد
+/// يعرض عدد عناصر السلة، ويفتح محررها، ويرسلها مباشرة عند التأكيد.
 class CartSummaryWidget extends StatelessWidget {
   final List<OrderItem> cartItems;
-  final VoidCallback? onReviewTap;
+  final VoidCallback? onCartTap;
   final VoidCallback? onSubmitTap;
   final VoidCallback? onSaveDraftTap;
   final bool isSubmitting;
@@ -19,7 +19,7 @@ class CartSummaryWidget extends StatelessWidget {
   const CartSummaryWidget({
     super.key,
     required this.cartItems,
-    this.onReviewTap,
+    this.onCartTap,
     this.onSubmitTap,
     this.onSaveDraftTap,
     this.isSubmitting = false,
@@ -57,10 +57,10 @@ class CartSummaryWidget extends StatelessWidget {
                   softWrap: true,
                 ),
               ),
-              if (cartItems.isNotEmpty && onReviewTap != null)
+              if (cartItems.isNotEmpty && onCartTap != null)
                 TextButton(
-                  onPressed: isSubmitting ? null : onReviewTap,
-                  child: const Text('مراجعة'),
+                  onPressed: isSubmitting ? null : onCartTap,
+                  child: const Text('تعديل السلة'),
                 ),
             ],
           ),
@@ -108,11 +108,10 @@ class CartSummaryWidget extends StatelessWidget {
     );
   }
 
-  /// يظهر Dialog لمراجعة محتويات السلة
-  static void showReviewDialog({
+  /// يتيح تعديل محتويات السلة دون أن يكون خطوة تأكيد قبل الإرسال.
+  static void showCartEditorDialog({
     required BuildContext context,
     required List<OrderItem> cartItems,
-    required Future<void> Function() onSubmit,
     required ValueChanged<OrderItem> onRemoveItem,
     required void Function(OrderItem item, double quantity, String unit)
         onUpdateItem,
@@ -135,7 +134,7 @@ class CartSummaryWidget extends StatelessWidget {
       builder: (_) => GuidedTour(
         accountId: guideAccountId,
         name: 'review',
-        targetCount: 3,
+        targetCount: 2,
         ready:
             GuideCoordinator.ready && !submitting && (canEdit?.call() ?? true),
         canStart: () => !submitting && (canEdit?.call() ?? true),
@@ -143,7 +142,7 @@ class CartSummaryWidget extends StatelessWidget {
           builder: (context, setDialogState) => PopScope(
             canPop: !submitting,
             child: AlertDialog(
-              title: const Text('مراجعة الطلب قبل الإرسال'),
+              title: const Text('تعديل محتويات السلة'),
               content: SizedBox(
                 width: min(560.0, MediaQuery.sizeOf(context).width - 48)
                     .toDouble(),
@@ -180,7 +179,7 @@ class CartSummaryWidget extends StatelessWidget {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      _buildProductImage(item.product),
+                                      _buildProductImage(context, item.product),
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Text(
@@ -418,7 +417,7 @@ class CartSummaryWidget extends StatelessWidget {
                     const Divider(),
                     target(
                         1,
-                        'راجع الإجمالي قبل التأكيد.',
+                        'يمكنك مراجعة الإجمالي أثناء تعديل محتويات السلة.',
                         Align(
                           alignment: AlignmentDirectional.centerEnd,
                           child: Text(
@@ -437,38 +436,8 @@ class CartSummaryWidget extends StatelessWidget {
               actions: [
                 TextButton(
                   onPressed: submitting ? null : () => Navigator.pop(context),
-                  child: const Text('إغلاق'),
+                  child: const Text('تم'),
                 ),
-                target(
-                    2,
-                    'يُرسل الطلب فقط عند الضغط على التأكيد بعد انتهاء الشرح.',
-                    FilledButton(
-                      onPressed: submitting ||
-                              cartItems.isEmpty ||
-                              invalidControllers.isNotEmpty ||
-                              cartItems.any((item) =>
-                                  (!item.hasConfiguredUnitPrice &&
-                                      item.offer == null) ||
-                                  !item.hasConfiguredUnitConversion)
-                          ? null
-                          : () async {
-                              setDialogState(() => submitting = true);
-                              await onSubmit();
-                              if (context.mounted) {
-                                setDialogState(() => submitting = false);
-                              }
-                            },
-                      child: submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Text('تأكيد وإرسال'),
-                    )),
               ],
             ),
           ),
@@ -483,12 +452,22 @@ class CartSummaryWidget extends StatelessWidget {
     });
   }
 
-  static Widget _buildProductImage(Product? product) {
+  static Widget _buildProductImage(BuildContext context, Product? product) {
     return ProductImageWidget(
       imageUrl: product?.imageUrl,
+      productName: product?.name,
+      productCode: product?.code,
       width: 60,
       height: 60,
       borderRadius: BorderRadius.circular(8),
+      onTapImage: product == null
+          ? null
+          : () => showProductImageViewer(
+                context,
+                imageUrl: product.imageUrl,
+                productName: product.name,
+                productCode: product.code,
+              ),
     );
   }
 }

@@ -295,9 +295,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       final role = PermissionHelper.fromString(_role ?? '');
       if ((newStatus == 'shipping' || newStatus == 'approved') &&
           creditOverrideReason == null &&
-          const {AppRole.admin, AppRole.manager, AppRole.accountant}
-              .contains(role) &&
-          (_provider!.errorMessage ?? '').contains('تجاوز حد الائتمان')) {
+          const {AppRole.admin, AppRole.manager}.contains(role) &&
+          ((_provider!.errorMessage ?? '').contains('تجاوز الحد المسموح') ||
+              (_provider!.errorMessage ?? '').contains('تجاوز حد السحب') ||
+              (_provider!.errorMessage ?? '').contains('وصل إلى حد السحب'))) {
         final overrideReason = await _requestCreditOverrideReason();
         if (overrideReason != null && mounted) {
           await _updateStatus(

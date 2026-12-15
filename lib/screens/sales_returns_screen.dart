@@ -40,8 +40,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
     final query = _search.trim().toLowerCase();
     return _returns.where((entry) {
       final header = entry['header'] as Map? ?? const {};
-      if (_statusFilter != 'all' &&
-          _text(header['status']) != _statusFilter) {
+      if (_statusFilter != 'all' && _text(header['status']) != _statusFilter) {
         return false;
       }
       if (query.isEmpty) return true;
@@ -584,8 +583,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       await _load();
     } catch (error) {
       if (!mounted) return;
-      AppToast.show(context, 'تعذر تخصيص الرصيد الدائن: $error',
-          isError: true);
+      AppToast.show(context, 'تعذر تخصيص الرصيد الدائن: $error', isError: true);
     }
   }
 
@@ -743,8 +741,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                               ),
                             );
                           }
-                          final entry =
-                              _visibleReturns[index - receiptCount];
+                          final entry = _visibleReturns[index - receiptCount];
                           final header = Map<String, dynamic>.from(
                               entry['header'] as Map? ?? const {});
                           final items = entry['items'] as List? ?? const [];
@@ -1147,11 +1144,13 @@ class SalesReturnCreateDialog extends StatefulWidget {
   const SalesReturnCreateDialog({
     required this.invoice,
     required this.items,
+    this.existingReturn,
     super.key,
   });
 
   final Map<String, dynamic> invoice;
   final List<Map<String, dynamic>> items;
+  final Map<String, dynamic>? existingReturn;
 
   @override
   State<SalesReturnCreateDialog> createState() =>
@@ -1171,6 +1170,9 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
   @override
   void initState() {
     super.initState();
+    final header = widget.existingReturn?['header'] as Map? ?? const {};
+    _reason.text = _text(header['reason']);
+    _note.text = _text(header['note']);
     _loadPriorReturns();
   }
 
@@ -1190,6 +1192,11 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
       for (final entry in rows.whereType<Map>()) {
         final header =
             Map<String, dynamic>.from(entry['header'] as Map? ?? const {});
+        if (header['return_id']?.toString() ==
+            (widget.existingReturn?['header'] as Map?)?['return_id']
+                ?.toString()) {
+          continue;
+        }
         final sameSource = sourceType == 'order'
             ? header['original_order_id']?.toString() == invoiceId
             : header['original_invoice_id']?.toString() == invoiceId;
@@ -1254,30 +1261,47 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
     }
     setState(() => _saving = true);
     try {
-      await ApiService().sales.createSalesReturn(
-            sourceId: (widget.invoice['source_id'] ??
-                    widget.invoice['invoice_id'] ??
-                    '')
-                .toString(),
-            sourceType:
-                (widget.invoice['source_type'] ?? 'sales_invoice').toString(),
-            reason: reason,
-            note: _note.text.trim(),
-            items: selected,
-            clientRequestId: ClientRequestId.create(),
-          );
+      final existing = widget.existingReturn;
+      if (existing == null) {
+        await ApiService().sales.createSalesReturn(
+              sourceId: (widget.invoice['source_id'] ??
+                      widget.invoice['invoice_id'] ??
+                      '')
+                  .toString(),
+              sourceType:
+                  (widget.invoice['source_type'] ?? 'sales_invoice').toString(),
+              reason: reason,
+              note: _note.text.trim(),
+              items: selected,
+              clientRequestId: ClientRequestId.create(),
+            );
+      } else {
+        final header = existing['header'] as Map? ?? const {};
+        await ApiService().sales.updateSalesReturn(
+              returnId: _text(header['return_id']),
+              expectedUpdatedAt: _text(header['updated_at']),
+              reason: reason,
+              note: _note.text.trim(),
+              items: selected,
+            );
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
-      AppToast.show(context, 'تعذر إنشاء المرتجع: $error', isError: true);
+      AppToast.show(
+        context,
+        'تعذر ${widget.existingReturn == null ? 'إنشاء' : 'حفظ تعديلات'} المرتجع: $error',
+        isError: true,
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('إنشاء مرتجع'),
+      title:
+          Text(widget.existingReturn == null ? 'إنشاء مرتجع' : 'تعديل المرتجع'),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -1297,9 +1321,18 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
               for (final item in widget.items)
                 Builder(builder: (context) {
                   final id = (item['item_id'] ?? '').toString();
-                  final controller =
-                      _quantities.putIfAbsent(id, TextEditingController.new);
-                  _dispositions.putIfAbsent(id, () => 'inspection');
+                  final controller = _quantities.putIfAbsent(id, () {
+                    final previous = _existingItemFor(id);
+                    return TextEditingController(
+                      text: previous.isEmpty ? '' : _text(previous['quantity']),
+                    );
+                  });
+                  _dispositions.putIfAbsent(id, () {
+                    final previous = _existingItemFor(id);
+                    return _text(previous['disposition']).isEmpty
+                        ? 'inspection'
+                        : _text(previous['disposition']);
+                  });
                   final sold = double.tryParse('${item['quantity']}') ?? 0;
                   final returned = _returnedByItem[id] ?? 0;
                   final remaining = sold - returned;
@@ -1346,7 +1379,8 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
                                     : (value) {
                                         if (value != null) {
                                           setState(
-                                              () => _dispositions[id] = value);
+                                            () => _dispositions[id] = value,
+                                          );
                                         }
                                       },
                               ),
@@ -1385,9 +1419,20 @@ class _SalesReturnCreateDialogState extends State<SalesReturnCreateDialog> {
                   dimension: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('إرسال للاعتماد'),
+              : Text(widget.existingReturn == null
+                  ? 'إرسال للاعتماد'
+                  : 'حفظ التعديلات'),
         ),
       ],
+    );
+  }
+
+  Map _existingItemFor(String itemId) {
+    final items =
+        (widget.existingReturn?['items'] as List? ?? const []).whereType<Map>();
+    return items.firstWhere(
+      (row) => _text(row['original_item_id']) == itemId,
+      orElse: () => const {},
     );
   }
 }

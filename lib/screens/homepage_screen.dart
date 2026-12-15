@@ -276,20 +276,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await FcmService.instance.handlePendingTap();
     FcmService.instance.onForegroundMessage = () async {
       if (!mounted) return;
-      final navigator = Navigator.of(context);
       await notificationProvider.load();
-      if (mounted) {
-        AppToast.show(
-          context,
-          'لديك إشعار جديد',
-          actionLabel: 'عرض',
-          onAction: () => navigator.push(
-            MaterialPageRoute(
-              builder: (_) => const NotificationsScreen(),
-            ),
-          ),
-        );
-      }
     };
   }
 
@@ -664,7 +651,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _buildMenuOption(Icons.inventory, 'المخزون',
             () => _navigate(InventoryScreen(session: widget.session))),
         _buildMenuOption(Icons.input, 'الاستلامات',
-            () => _navigate(const PendingApprovalScreen())),
+            () => _navigate(InventoryReceiptsScreen(session: widget.session))),
         _buildMenuOption(Icons.fact_check, 'الجرد',
             () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.receipt_long, 'الفواتير',
@@ -699,7 +686,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _buildMenuOption(Icons.inventory, 'المخزون',
             () => _navigate(InventoryScreen(session: widget.session))),
         _buildMenuOption(Icons.input, 'الاستلامات',
-            () => _navigate(const PendingApprovalScreen())),
+            () => _navigate(InventoryReceiptsScreen(session: widget.session))),
         _buildMenuOption(Icons.fact_check, 'الجرد',
             () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.receipt_long, 'الفواتير',
@@ -750,7 +737,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _buildMenuOption(Icons.swap_horiz, 'الحركات',
             () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.input, 'الاستلامات',
-            () => _navigate(const PendingApprovalScreen())),
+            () => _navigate(InventoryReceiptsScreen(session: widget.session))),
         _buildMenuOption(Icons.fact_check, 'الجرد',
             () => _navigate(const InventoryMovementsScreen())),
         _buildMenuOption(Icons.local_shipping, 'الشحن',

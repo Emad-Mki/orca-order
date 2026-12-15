@@ -50,9 +50,17 @@ class OrderItemsListView extends StatelessWidget {
                   children: [
                     ProductImageWidget(
                       imageUrl: item.imageUrl,
+                      productName: item.name,
+                      productCode: item.code,
                       width: 56,
                       height: 56,
                       borderRadius: BorderRadius.circular(8),
+                      onTapImage: () => showProductImageViewer(
+                        context,
+                        imageUrl: item.imageUrl,
+                        productName: item.name,
+                        productCode: item.code,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(

@@ -151,7 +151,10 @@ class DeepLinkService {
           throw StateError('لا تملك صلاحية عرض الفواتير');
         }
         navigator.push(MaterialPageRoute(
-          builder: (_) => SalesInvoicesScreen(session: session),
+          builder: (_) => SalesInvoicesScreen(
+            session: session,
+            initialInvoiceId: notification.invoiceId,
+          ),
         ));
         AppToast.hide();
         return;
@@ -165,6 +168,22 @@ class DeepLinkService {
           kind == 'invoice' ||
           kind == 'payment' ||
           kind == 'statement') {
+        if (role != AppRole.customer && notification.invoiceId != null) {
+          if (!PermissionHelper.hasPermission(
+                  role, AppPermission.viewOwnSales) &&
+              !PermissionHelper.hasPermission(
+                  role, AppPermission.viewAllStatements)) {
+            throw StateError('لا تملك صلاحية عرض الفواتير');
+          }
+          navigator.push(MaterialPageRoute(
+            builder: (_) => SalesInvoicesScreen(
+              session: session,
+              initialInvoiceId: notification.invoiceId,
+            ),
+          ));
+          AppToast.hide();
+          return;
+        }
         if (!PermissionHelper.hasPermission(
                 role, AppPermission.viewOwnStatement) &&
             !PermissionHelper.hasPermission(
@@ -227,7 +246,9 @@ class DeepLinkService {
     }
 
     AppToast.hide();
-    if (!navigator.mounted || navigatorKey.currentState != navigator || !navigationReady) {
+    if (!navigator.mounted ||
+        navigatorKey.currentState != navigator ||
+        !navigationReady) {
       return;
     }
     navigator.push(MaterialPageRoute(

@@ -2,7 +2,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:orca_order/models/product.dart';
+import 'package:orca_order/theme/app_theme.dart';
 import 'package:orca_order/widgets/product_image_widget.dart';
 
 void main() {
@@ -94,6 +96,100 @@ void main() {
     expect(Uri.parse(next.imageUrl).path, '/uc');
     expect(Uri.parse(next.imageUrl).queryParameters['v'], '1');
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('image zoom icon is absent while tap behavior remains',
+      (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ProductImageWidget(
+          imageUrl: 'https://images.example.test/product.png',
+          productName: 'قطعة اختبار',
+          productCode: 'P-123',
+          width: 120,
+          height: 100,
+          onTapImage: () => taps++,
+        ),
+      ),
+    ));
+
+    expect(find.bySemanticsLabel(RegExp('قطعة اختبار')), findsOneWidget);
+    expect(find.byIcon(Icons.zoom_in), findsNothing);
+    expect(find.byTooltip('تكبير صورة قطعة اختبار'), findsNothing);
+    await tester.tap(find.byType(ProductImageWidget));
+    expect(taps, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('uploaded image bytes display without a zoom icon',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ProductImageWidget(
+          imageUrl: null,
+          imageBytes: Uint8List.fromList([0]),
+          productName: 'صورة مؤقتة',
+          width: 120,
+          height: 100,
+        ),
+      ),
+    ));
+
+    expect(find.byIcon(Icons.zoom_in), findsNothing);
+    expect(find.byTooltip('تكبير صورة صورة مؤقتة'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('transparent image pixels use opaque adaptive image surfaces',
+      (tester) async {
+    final transparent = img.Image(width: 1, height: 1, numChannels: 4)
+      ..setPixelRgba(0, 0, 0, 0, 0, 0);
+    final png = Uint8List.fromList(img.encodePng(transparent));
+    final actualBackgrounds = <Color>[];
+
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      final theme = brightness == Brightness.light
+          ? AppTheme.lightTheme
+          : AppTheme.darkTheme;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(brightness),
+          home: Theme(
+            data: theme,
+            child: Scaffold(
+              body: Center(
+                child: RepaintBoundary(
+                  key: const ValueKey('transparent-image'),
+                  child: SizedBox(
+                    width: 80,
+                    height: 80,
+                    child: ProductImageWidget(
+                      imageUrl: null,
+                      imageBytes: png,
+                      width: 80,
+                      height: 80,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final background = AppTheme.imageSurface(brightness);
+      final surface = tester.widget<ColoredBox>(
+        find.descendant(
+          of: find.byKey(const ValueKey('transparent-image')),
+          matching: find.byType(ColoredBox),
+        ),
+      );
+      expect(surface.color, background);
+      expect(surface.color.a, 1);
+      actualBackgrounds.add(surface.color);
+    }
+    expect(actualBackgrounds[0], isNot(actualBackgrounds[1]));
   });
 
   testWidgets('handles unbounded image dimensions without throwing',

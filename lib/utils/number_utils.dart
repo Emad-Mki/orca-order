@@ -186,6 +186,17 @@ String formatGroupedNumber(num value, {int decimals = 0}) {
   return negative ? '-$body' : body;
 }
 
+/// Formats nullable or dynamic numeric values for display without changing
+/// their stored value. Invalid or missing values are shown as zero.
+String formatGroupedValue(dynamic value, {int decimals = 2}) {
+  final places = decimals.clamp(0, 20);
+  final amount = tryParseFormattedNumber(value);
+  if (amount == null || !amount.isFinite) {
+    return 0.toStringAsFixed(places);
+  }
+  return formatGroupedNumber(amount, decimals: places);
+}
+
 /// تنسيق مبلغ بفواصل الآلاف مع رمز العملة
 String formatMoneyGrouped(
   num amount, {

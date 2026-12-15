@@ -242,6 +242,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
         orderId: widget.order.orderId,
         note: _noteController.text.trim(),
         items: updates,
+        lastUpdatedAt: widget.order.updatedAt?.toIso8601String(),
       );
       if (mounted) {
         popAfterGuard(context,

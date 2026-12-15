@@ -9,11 +9,12 @@ class NotificationRepository {
   NotificationRepository({ApiService? apiService})
       : _apiService = apiService ?? ApiService();
 
-  Future<List<NotificationModel>> getNotifications({bool forceRefresh = false}) async {
+  Future<List<NotificationModel>> getNotifications(
+      {bool forceRefresh = false}) async {
     final preferences = await SharedPreferences.getInstance();
     final userId = _apiService.currentUser?['user_id']?.toString() ?? 'unknown';
     final lastReceivedKey = 'orca_notifications_last_received_at_$userId';
-    
+
     String? lastReceived;
     if (!forceRefresh) {
       lastReceived = preferences.getString(lastReceivedKey);
@@ -44,7 +45,7 @@ class NotificationRepository {
             null,
             (latest, date) =>
                 latest == null || date.isAfter(latest) ? date : latest);
-    
+
     if (latest != null) {
       await preferences.setString(
         lastReceivedKey,
@@ -53,6 +54,37 @@ class NotificationRepository {
     }
 
     return notifications;
+  }
+
+  Future<List<Map<String, dynamic>>> getPreferences() async {
+    final response = await _apiService.post({
+      'action': 'notification_preferences_get',
+    });
+    final categories = response['categories'];
+    if (categories is! List) {
+      throw const FormatException('استجابة تفضيلات الإشعارات غير صالحة');
+    }
+    return categories
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> savePreferences(
+    Map<String, bool> preferences,
+  ) async {
+    final response = await _apiService.post({
+      'action': 'notification_preferences_save',
+      'preferences': preferences,
+    });
+    final categories = response['categories'];
+    if (categories is! List) {
+      throw const FormatException('استجابة تفضيلات الإشعارات غير صالحة');
+    }
+    return categories
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
   }
 
   Future<void> markRead(String notificationId) async {

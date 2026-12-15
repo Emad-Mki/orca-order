@@ -25,7 +25,8 @@ class _Orders extends OrdersProvider {
   Object? nextError;
 
   @override
-  Future<String> createOrder(Order order, {String? customerId}) async {
+  Future<OrderCreationResult> createOrder(Order order,
+      {String? customerId}) async {
     requests.add(order);
     if (nextError != null) {
       final error = nextError!;
@@ -171,12 +172,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> confirmPreview(WidgetTester tester) async {
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('تأكيد الطلب'));
-    await wait(tester);
-  }
-
   testWidgets('zero-price initial offer cannot enter cart', (tester) async {
     await tester.pumpWidget(app(
       () async => {'server_time': serverTime.toIso8601String(), 'offers': []},
@@ -255,7 +250,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(find.text('تغيرت شروط العرض'), findsOneWidget);
     expect(orders.requests, isEmpty);
     await tester.tap(find.text('العودة للمراجعة'));
@@ -265,7 +260,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     await tester.tap(find.text('أوافق على الأسعار'));
     await wait(tester);
     expect(orders.requests, hasLength(1));
@@ -278,7 +273,7 @@ void main() {
     expect(pending.clientRequestId, isNotEmpty);
 
     await tester.tap(find.text('تأكيد وإرسال'));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(orders.requests, hasLength(2));
     expect(orders.requests.last.clientRequestId, pending.clientRequestId);
     expect(orders.requests.last.items!.single.toJson()['offer_price'], 35);
@@ -302,7 +297,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(find.textContaining('السعر العادي المقترح 40.0'), findsOneWidget);
     expect(orders.requests, isEmpty);
     await tester.tap(find.text('أوافق على الأسعار'));
@@ -330,7 +325,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(find.text('تأكيد أسعار العروض'), findsOneWidget);
     expect(find.textContaining('سعر العرض الحالي 30.0'), findsOneWidget);
     expect(orders.requests, isEmpty);
@@ -350,7 +345,7 @@ void main() {
     await tester.tap(find.text('إضافة للطلب'));
     await wait(tester);
     await tester.tap(find.text('تأكيد وإرسال'));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(orders.requests, isEmpty);
     final saved = (await tester.runAsync(local.getAllDrafts))!.single;
     expect(saved.clientRequestId, isNull);
@@ -412,7 +407,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(find.textContaining('الكمية أقل من الحد الأدنى'), findsOneWidget);
     expect(orders.requests, isEmpty);
     await tester.tap(find.text('أوافق على الأسعار'));
@@ -456,7 +451,7 @@ void main() {
         draft: draft));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(orders.requests.single.clientRequestId, 'REQ-pending');
     expect(orders.requests.single.items!.single.offer!.revision, '1');
     final saved = (await tester.runAsync(local.getAllDrafts))!.single;
@@ -465,7 +460,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(find.text('تغيرت شروط العرض'), findsOneWidget);
     expect(orders.requests, hasLength(1));
     await tester.tap(find.text('العودة للمراجعة'));
@@ -499,7 +494,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     await tester.tap(find.text('أوافق على الأسعار'));
     await wait(tester);
     expect(orders.requests.single.items!.single.toJson()['expected_unit_price'],
@@ -511,7 +506,7 @@ void main() {
     await tester.tap(find.text('تأكيد وإرسال'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await confirmPreview(tester);
+    await wait(tester);
     expect(find.textContaining('السعر العادي الحالي 45.0'), findsOneWidget);
     expect(orders.requests, hasLength(1));
     await tester.tap(find.text('أوافق على الأسعار'));

@@ -60,6 +60,7 @@ class ProductCardWidget extends StatelessWidget {
                     child: ProductImageWidget(
                       imageUrl: product.imageUrl,
                       productName: product.name,
+                      productCode: product.code,
                       fit: BoxFit.contain,
                       heroTag: heroTag,
                     ),

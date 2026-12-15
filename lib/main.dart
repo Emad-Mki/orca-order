@@ -136,6 +136,7 @@ class _StartupState extends State<_Startup>
       );
     }
     return MaterialApp(
+      theme: AppTheme.lightTheme,
       locale: const Locale('ar'),
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

@@ -388,6 +388,8 @@ class OfferCard extends StatelessWidget {
                     child: Center(
                       child: ProductImageWidget(
                         imageUrl: product.imageUrl,
+                        productName: product.name,
+                        productCode: product.code,
                         height: 96,
                         width: double.infinity,
                       ),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../app_config.dart';
 import '../models/stock_history_models.dart';
 import '../services/api_service.dart';
+import '../services/inventory_snapshot_store.dart';
 import 'audit_log_screen.dart';
 
 /// سجل حركات مادة واحدة: من، متى، السبب، والقيمة السابقة والجديدة.
@@ -31,10 +33,17 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
   bool _loading = false;
   bool _initialLoaded = false;
   String? _error;
+  DateTime? _lastUpdated;
+  late final InventorySnapshotStore _snapshotStore;
 
   @override
   void initState() {
     super.initState();
+    _snapshotStore = InventorySnapshotStore(
+      session: widget.session ?? ApiService().currentUser ?? const {},
+      resource: 'stock_history_${widget.productCode}',
+      environment: AppConfig.environmentName,
+    );
     _scroll.addListener(_onScroll);
     _loadNext();
   }
@@ -66,25 +75,64 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
       _loading = true;
       _error = null;
     });
+    final requestedPage = _nextPage;
     try {
-      final response = await ApiService().admin.getStockHistory(
+      if (requestedPage == 1 && !_initialLoaded) {
+        final cached = await _snapshotStore.read();
+        if (cached?.data is Map && mounted) {
+          final page = StockHistoryPage.fromJson(
+              Map<String, dynamic>.from(cached!.data as Map));
+          setState(() {
+            _items
+              ..clear()
+              ..addAll(page.items);
+            _hasMore = page.hasMore;
+            _nextPage = page.page + 1;
+            _initialLoaded = true;
+            _lastUpdated = cached.updatedAt;
+            _loading = true;
+          });
+        }
+      }
+      final response = await ApiService()
+          .admin
+          .getStockHistory(
             code: widget.productCode,
-            page: _nextPage,
+            page: requestedPage,
             pageSize: _pageSize,
-          );
+          )
+          .timeout(const Duration(seconds: 35));
       final page = StockHistoryPage.fromJson(response);
       if (!mounted) return;
       setState(() {
-        _items.addAll(page.items);
+        if (requestedPage == 1) {
+          _items
+            ..clear()
+            ..addAll(page.items);
+        } else {
+          _items.addAll(page.items);
+        }
         _hasMore = page.hasMore;
         _nextPage = page.page + 1;
         _initialLoaded = true;
         _loading = false;
+        _lastUpdated = DateTime.now();
       });
+      if (requestedPage == 1) {
+        try {
+          await _snapshotStore.write(response);
+        } catch (error) {
+          debugPrint('Stock history cache write failed: ${error.runtimeType}');
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e is ApiException ? e.message : 'تعذر تحميل السجل';
+        _error = _items.isEmpty
+            ? e is ApiException
+                ? e.message
+                : 'تعذر تحميل السجل'
+            : 'تعذر التحديث، تعرض آخر نسخة محفوظة';
         _loading = false;
         _initialLoaded = true;
       });
@@ -118,7 +166,40 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
-        child: _buildBody(),
+        child: Column(
+          children: [
+            if (_loading && _items.isNotEmpty)
+              const LinearProgressIndicator(minHeight: 2),
+            if (_lastUpdated != null && _items.isNotEmpty)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 0),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'آخر تحديث: ${MaterialLocalizations.of(context).formatMediumDate(_lastUpdated!)} '
+                    '${TimeOfDay.fromDateTime(_lastUpdated!).format(context)}',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ),
+              ),
+            if (_error != null && _items.isNotEmpty)
+              MaterialBanner(
+                content: Text(
+                  _lastUpdated == null
+                      ? _error!
+                      : '$_error — ${MaterialLocalizations.of(context).formatMediumDate(_lastUpdated!)} '
+                          '${TimeOfDay.fromDateTime(_lastUpdated!).format(context)}',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: _refresh,
+                    child: const Text('إعادة المحاولة'),
+                  ),
+                ],
+              ),
+            Expanded(child: _buildBody()),
+          ],
+        ),
       ),
     );
   }

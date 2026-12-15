@@ -10,7 +10,6 @@ class OrderEditPolicy {
           'submitted',
           'processing',
           'customer_changed',
-          'priced',
         }.contains(normalizedStatus);
       case AppRole.admin:
       case AppRole.manager:

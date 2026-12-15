@@ -155,9 +155,19 @@ class _ProductFavoritesScreenState extends State<ProductFavoritesScreen> {
                                   return ListTile(
                                     leading: ProductImageWidget(
                                       imageUrl: product?.imageUrl,
+                                      productName: product?.name,
+                                      productCode: product?.code,
                                       width: 56,
                                       height: 56,
                                       borderRadius: BorderRadius.circular(8),
+                                      onTapImage: product == null
+                                          ? null
+                                          : () => showProductImageViewer(
+                                                context,
+                                                imageUrl: product.imageUrl,
+                                                productName: product.name,
+                                                productCode: product.code,
+                                              ),
                                     ),
                                     title: Text(
                                         product?.name ??

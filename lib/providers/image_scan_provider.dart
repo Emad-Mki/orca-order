@@ -9,6 +9,11 @@ import '../services/api_service.dart';
 import '../services/deep_link_service.dart';
 import '../utils/app_toast.dart';
 
+typedef ImageScanPageLoader = Future<Map<String, dynamic>> Function(
+  int offset,
+  int limit,
+);
+
 /// مادة بلا صورة حسب نتيجة فحص الصور
 class ImageMissingItem {
   const ImageMissingItem({
@@ -75,6 +80,14 @@ class ImageScanSnapshot {
     required this.missing,
     required this.nextOffset,
     required this.expectedTotal,
+    required this.scanId,
+    required this.status,
+    required this.startedAt,
+    required this.updatedAt,
+    required this.lastProcessedCode,
+    required this.catalogSignature,
+    required this.imageIndexSignature,
+    required this.lastBatchMilliseconds,
   });
 
   final DateTime scannedAt;
@@ -90,6 +103,14 @@ class ImageScanSnapshot {
 
   /// إجمالي المواد كما أعلنه الخادم في آخر صفحة
   final int? expectedTotal;
+  final String scanId;
+  final String status;
+  final DateTime startedAt;
+  final DateTime updatedAt;
+  final String lastProcessedCode;
+  final String catalogSignature;
+  final String imageIndexSignature;
+  final int lastBatchMilliseconds;
 
   /// الإجمالي يُحسب من نتيجة الفحص نفسها: لها صورة + بلا صورة
   int get total => withImage + missing.length;
@@ -102,12 +123,24 @@ class ImageScanSnapshot {
         'missing': missing.map((item) => item.toJson()).toList(),
         'next_offset': nextOffset,
         'expected_total': expectedTotal,
+        'scan_id': scanId,
+        'status': status,
+        'started_at': startedAt.toUtc().toIso8601String(),
+        'updated_at': updatedAt.toUtc().toIso8601String(),
+        'last_processed_code': lastProcessedCode,
+        'catalog_signature': catalogSignature,
+        'image_index_signature': imageIndexSignature,
+        'last_batch_milliseconds': lastBatchMilliseconds,
       };
 
   static ImageScanSnapshot? fromJson(dynamic raw) {
     if (raw is! Map) return null;
     final scannedAt = DateTime.tryParse(raw['scanned_at']?.toString() ?? '');
     if (scannedAt == null) return null;
+    final startedAt =
+        DateTime.tryParse(raw['started_at']?.toString() ?? '') ?? scannedAt;
+    final updatedAt =
+        DateTime.tryParse(raw['updated_at']?.toString() ?? '') ?? scannedAt;
     final missingRaw = (raw['missing'] as List?) ?? const [];
     return ImageScanSnapshot(
       scannedAt: scannedAt.toLocal(),
@@ -118,6 +151,18 @@ class ImageScanSnapshot {
           .toList(growable: false),
       nextOffset: (raw['next_offset'] as num?)?.toInt(),
       expectedTotal: (raw['expected_total'] as num?)?.toInt(),
+      scanId: raw['scan_id']?.toString() ?? '',
+      status: raw['status']?.toString() ??
+          ((raw['next_offset'] as num?)?.toInt() == null
+              ? 'completed'
+              : 'paused'),
+      startedAt: startedAt.toLocal(),
+      updatedAt: updatedAt.toLocal(),
+      lastProcessedCode: raw['last_processed_code']?.toString() ?? '',
+      catalogSignature: raw['catalog_signature']?.toString() ?? '',
+      imageIndexSignature: raw['image_index_signature']?.toString() ?? '',
+      lastBatchMilliseconds:
+          (raw['last_batch_milliseconds'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -125,12 +170,20 @@ class ImageScanSnapshot {
 /// مزود فحص الصور على مستوى التطبيق.
 /// يعمل بعد مغادرة الصفحة، ويستأنف من آخر صفحة محفوظة عند إعادة تشغيل التطبيق.
 class ImageScanProvider extends ChangeNotifier {
-  static const int _pageSize = 50;
+  ImageScanProvider({
+    ImageScanPageLoader? pageLoader,
+    Future<File> Function()? stateFileProvider,
+  })  : _pageLoader = pageLoader,
+        _stateFileProvider = stateFileProvider;
+
+  static const int _pageSize = 250;
   static const int _maxAttempts = 3;
   static const Duration _staleAfter = Duration(hours: 24);
   static const String _fileName = 'image_scan_state.json';
-  static const int _schemaVersion = 1;
+  static const int _schemaVersion = 2;
 
+  final ImageScanPageLoader? _pageLoader;
+  final Future<File> Function()? _stateFileProvider;
   bool _running = false;
   bool _stopRequested = false;
   bool _screenVisible = false;
@@ -143,6 +196,7 @@ class ImageScanProvider extends ChangeNotifier {
   ImageScanSnapshot? _lastComplete;
   ImageScanSnapshot? _partial;
   String? _lastError;
+  bool _sourceChanged = false;
 
   bool get isRunning => _running;
   bool get isStopping => _running && _stopRequested;
@@ -155,12 +209,21 @@ class ImageScanProvider extends ChangeNotifier {
   ImageScanSnapshot? get partial => _partial;
 
   /// إجمالي المواد المتوقع للتقدم
-  int? get expectedTotal => _partial?.expectedTotal ?? _lastComplete?.expectedTotal;
+  int? get expectedTotal =>
+      _partial?.expectedTotal ?? _lastComplete?.expectedTotal;
 
   /// هل يوجد فحص متوقف يمكن استئنافه
-  bool get canResume => !_running && _partial != null && _partial!.nextOffset != null;
+  bool get canResume =>
+      !_running && _partial != null && _partial!.nextOffset != null;
 
   String? get lastError => _lastError;
+  bool get sourceChanged => _sourceChanged;
+
+  Duration get elapsed {
+    final current = _partial;
+    if (current == null) return Duration.zero;
+    return DateTime.now().difference(current.startedAt);
+  }
 
   bool get isStale {
     final last = _lastComplete;
@@ -183,18 +246,26 @@ class ImageScanProvider extends ChangeNotifier {
       if (!await file.exists()) return;
       final decoded = jsonDecode(await file.readAsString());
       if (generation != _generation) return;
-      if (decoded is Map && decoded['schema_version'] == _schemaVersion) {
+      if (decoded is Map &&
+          (decoded['schema_version'] == 1 ||
+              decoded['schema_version'] == _schemaVersion)) {
         _lastComplete = ImageScanSnapshot.fromJson(decoded['last_complete']);
         _partial = ImageScanSnapshot.fromJson(decoded['partial']);
+        _sourceChanged = decoded['source_changed'] == true;
+        if (_partial != null &&
+            (_partial!.nextOffset ?? 0) > 0 &&
+            (_partial!.catalogSignature.isEmpty ||
+                _partial!.imageIndexSignature.isEmpty)) {
+          _sourceChanged = true;
+          _lastError =
+              'الفحص المحفوظ أقدم من التحقق من تغيّر البيانات؛ اختر مطابقة كاملة قبل المتابعة.';
+        }
       } else {
-        await file.delete();
+        _lastError = 'تعذر التعرّف على ملف تقدم الفحص؛ لم يتم حذفه.';
       }
     } catch (error, stack) {
       debugPrint('Image scan state load failed: $error\n$stack');
-      try {
-        final file = await _stateFile();
-        if (await file.exists()) await file.delete();
-      } catch (_) {}
+      _lastError = 'تعذر قراءة تقدم فحص الصور المحفوظ.';
     } finally {
       _loaded = true;
       _notify();
@@ -203,42 +274,102 @@ class ImageScanProvider extends ChangeNotifier {
 
   /// بدء الفحص. يعمل مرة واحدة فقط في كل لحظة.
   /// [resume] يستأنف من آخر صفحة محفوظة بدلاً من البدء من الصفر.
-  Future<void> start({bool resume = false}) async {
-    await ensureLoaded();
+  Future<void> start({
+    bool resume = false,
+    bool includeChanges = false,
+  }) async {
     if (_running) return;
-
-    final generation = _generation;
     _running = true;
     _stopRequested = false;
+    _notify();
+    await ensureLoaded();
+    final savedPartial = resume ? _partial : null;
+    if (resume && (savedPartial == null || savedPartial.nextOffset == null)) {
+      _running = false;
+      _notify();
+      return;
+    }
+
+    final generation = _generation;
     _lastError = null;
+    _sourceChanged = false;
 
     var offset = 0;
     var withImage = 0;
     final missing = <ImageMissingItem>[];
-    var startedAt = DateTime.now();
+    final previous = includeChanges ? _partial : null;
+    var startedAt = previous?.startedAt ?? DateTime.now();
+    var scanId =
+        previous?.scanId.isNotEmpty == true ? previous!.scanId : _newScanId();
+    var catalogSignature = '';
+    var imageIndexSignature = '';
 
-    if (resume && canResume) {
-      final saved = _partial!;
+    if (resume && savedPartial != null) {
+      final saved = savedPartial;
       offset = saved.nextOffset!;
+      startedAt = saved.startedAt;
       withImage = saved.withImage;
       missing.addAll(saved.missing);
-      startedAt = saved.scannedAt;
+      scanId = saved.scanId.isEmpty ? scanId : saved.scanId;
+      catalogSignature = saved.catalogSignature;
+      imageIndexSignature = saved.imageIndexSignature;
+      _partial = _copySnapshot(saved, status: 'running');
     } else {
-      _partial = null;
+      _partial = ImageScanSnapshot(
+        scannedAt: startedAt,
+        withImage: 0,
+        missing: const [],
+        nextOffset: 0,
+        expectedTotal: null,
+        scanId: scanId,
+        status: 'running',
+        startedAt: startedAt,
+        updatedAt: startedAt,
+        lastProcessedCode: '',
+        catalogSignature: '',
+        imageIndexSignature: '',
+        lastBatchMilliseconds: 0,
+      );
     }
     _notify();
 
     try {
       while (true) {
+        final batchStarted = DateTime.now();
         final page = await _fetchPageWithRetry(offset);
         if (generation != _generation) return;
 
+        final pageCatalogSignature =
+            page['catalog_signature']?.toString() ?? '';
+        final pageImageSignature =
+            page['image_index_signature']?.toString() ?? '';
+        if (offset > 0 &&
+            ((catalogSignature.isNotEmpty &&
+                    pageCatalogSignature != catalogSignature) ||
+                (imageIndexSignature.isNotEmpty &&
+                    pageImageSignature != imageIndexSignature))) {
+          _sourceChanged = true;
+          _lastError =
+              'تغيّرت المنتجات أو صورها منذ آخر دفعة. اختر متابعة بمطابقة البيانات الحالية أو ابدأ فحصاً جديداً.';
+          _partial = _copySnapshot(_partial!,
+              status: 'paused', updatedAt: DateTime.now());
+          await _persist(generation);
+          _notify();
+          return;
+        }
+        catalogSignature = pageCatalogSignature;
+        imageIndexSignature = pageImageSignature;
         withImage += (page['page_with_image'] as num?)?.toInt() ?? 0;
         for (final raw in (page['missing'] as List?) ?? const []) {
           if (raw is Map) missing.add(ImageMissingItem.fromJson(raw));
         }
         final expectedTotal = (page['total'] as num?)?.toInt();
         final nextOffset = (page['next_offset'] as num?)?.toInt();
+        final processed = (page['offset'] as num?)?.toInt() ?? offset;
+        final pageCount = (page['page_total'] as num?)?.toInt() ?? 0;
+        final lastProcessedCode =
+            page['last_code']?.toString() ?? _partial?.lastProcessedCode ?? '';
+        final batchMs = DateTime.now().difference(batchStarted).inMilliseconds;
 
         if (nextOffset == null) {
           _lastComplete = ImageScanSnapshot(
@@ -247,6 +378,14 @@ class ImageScanProvider extends ChangeNotifier {
             missing: List.unmodifiable(missing),
             nextOffset: null,
             expectedTotal: expectedTotal,
+            scanId: scanId,
+            status: 'completed',
+            startedAt: startedAt,
+            updatedAt: DateTime.now(),
+            lastProcessedCode: lastProcessedCode,
+            catalogSignature: catalogSignature,
+            imageIndexSignature: imageIndexSignature,
+            lastBatchMilliseconds: batchMs,
           );
           _partial = null;
           await _persist(generation);
@@ -260,6 +399,16 @@ class ImageScanProvider extends ChangeNotifier {
           missing: List.unmodifiable(missing),
           nextOffset: nextOffset,
           expectedTotal: expectedTotal,
+          scanId: scanId,
+          status: _stopRequested ? 'paused' : 'running',
+          startedAt: startedAt,
+          updatedAt: DateTime.now(),
+          lastProcessedCode: lastProcessedCode.isEmpty
+              ? 'offset:${processed + pageCount}'
+              : lastProcessedCode,
+          catalogSignature: catalogSignature,
+          imageIndexSignature: imageIndexSignature,
+          lastBatchMilliseconds: batchMs,
         );
         await _persist(generation);
         _notify();
@@ -270,7 +419,23 @@ class ImageScanProvider extends ChangeNotifier {
     } catch (error, stack) {
       debugPrint('Image scan failed: $error\n$stack');
       if (generation == _generation) {
-        _lastError = 'تعذر إكمال الفحص. تم حفظ التقدم، ويمكنك متابعته لاحقاً بعد التحقق من الاتصال.';
+        _lastError =
+            'تعذر إكمال الفحص. تم حفظ التقدم، ويمكنك متابعته لاحقاً بعد التحقق من الاتصال.';
+        if (_partial != null) {
+          _partial = _copySnapshot(
+            _partial!,
+            status: 'failed',
+            updatedAt: DateTime.now(),
+          );
+          try {
+            await _persist(generation);
+          } catch (persistError, persistStack) {
+            debugPrint(
+                'Image scan failure state save failed: $persistError\n$persistStack');
+            _lastError =
+                'تعذر حفظ تقدم الفحص على الجهاز. تحقق من مساحة التخزين.';
+          }
+        }
       }
     } finally {
       _running = false;
@@ -285,6 +450,25 @@ class ImageScanProvider extends ChangeNotifier {
     _stopRequested = true;
     _notify();
   }
+
+  /// عند تغيّر المصدر، أعد المطابقة على الكتالوج الحالي تحت معرّف الفحص ذاته.
+  Future<void> continueIncludingChanges() async {
+    if (!_sourceChanged || _running) return;
+    _sourceChanged = false;
+    await start(includeChanges: true);
+  }
+
+  /// إلغاء الفحص الجزئي مع إبقاء آخر نتيجة مكتملة.
+  Future<void> cancelScan() async {
+    if (_running) return;
+    _partial = null;
+    _sourceChanged = false;
+    _lastError = null;
+    await _persist(_generation);
+    _notify();
+  }
+
+  Future<void> startNewScan() => start();
 
   /// مسح النتيجة المحفوظة (عند تسجيل الخروج أو تبديل الحساب)
   Future<void> clearAll() async {
@@ -308,10 +492,13 @@ class ImageScanProvider extends ChangeNotifier {
   Future<Map<String, dynamic>> _fetchPageWithRetry(int offset) async {
     for (var attempt = 1;; attempt++) {
       try {
-        return await ApiService().post(
-          {'action': 'diagnoseImages', 'offset': offset, 'limit': _pageSize},
-          useCache: false,
-        );
+        final loader = _pageLoader;
+        if (loader != null) return await loader(offset, _pageSize);
+        return await ApiService().post({
+          'action': 'diagnoseImages',
+          'offset': offset,
+          'limit': _pageSize,
+        }, useCache: false);
       } catch (error) {
         final retryable = (error is ApiException &&
                 (error.retryable || error.transportFailure)) ||
@@ -323,6 +510,8 @@ class ImageScanProvider extends ChangeNotifier {
   }
 
   Future<File> _stateFile() async {
+    final stateFileProvider = _stateFileProvider;
+    if (stateFileProvider != null) return stateFileProvider();
     final directory = await getApplicationSupportDirectory();
     await directory.create(recursive: true);
     return File('${directory.path}${Platform.pathSeparator}$_fileName');
@@ -334,6 +523,7 @@ class ImageScanProvider extends ChangeNotifier {
       'schema_version': _schemaVersion,
       'last_complete': _lastComplete?.toJson(),
       'partial': _partial?.toJson(),
+      'source_changed': _sourceChanged,
     });
     _writeChain = _writeChain.then((_) async {
       if (generation != _generation) return;
@@ -344,10 +534,35 @@ class ImageScanProvider extends ChangeNotifier {
         await temp.rename(file.path);
       } catch (error, stack) {
         debugPrint('Image scan state save failed: $error\n$stack');
+        rethrow;
       }
     });
     return _writeChain;
   }
+
+  ImageScanSnapshot _copySnapshot(
+    ImageScanSnapshot source, {
+    String? status,
+    DateTime? updatedAt,
+  }) =>
+      ImageScanSnapshot(
+        scannedAt: source.scannedAt,
+        withImage: source.withImage,
+        missing: source.missing,
+        nextOffset: source.nextOffset,
+        expectedTotal: source.expectedTotal,
+        scanId: source.scanId,
+        status: status ?? source.status,
+        startedAt: source.startedAt,
+        updatedAt: updatedAt ?? DateTime.now(),
+        lastProcessedCode: source.lastProcessedCode,
+        catalogSignature: source.catalogSignature,
+        imageIndexSignature: source.imageIndexSignature,
+        lastBatchMilliseconds: source.lastBatchMilliseconds,
+      );
+
+  String _newScanId() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${DateTime.now().millisecondsSinceEpoch}';
 
   void _notifyCompletion() {
     _notify();

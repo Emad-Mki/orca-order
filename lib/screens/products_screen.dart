@@ -946,6 +946,7 @@ class _ProductsScreenState extends State<ProductsScreen>
                   child: ProductImageWidget(
                     imageUrl: product.imageUrl,
                     productName: product.name,
+                    productCode: product.code,
                     width: 84,
                     height: 84,
                     fit: BoxFit.contain,

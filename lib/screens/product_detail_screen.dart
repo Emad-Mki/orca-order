@@ -183,6 +183,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         wholesalePermission == '1' ||
         wholesalePermission == 'true';
     final canEditPrices = role == AppRole.admin || role == AppRole.accountant;
+    final canViewShelfLocation = const {
+      AppRole.admin,
+      AppRole.manager,
+      AppRole.accountant,
+      AppRole.warehouse,
+    }.contains(role);
     final canCreateOrder = PermissionHelper.hasPermission(
       role,
       AppPermission.createOrder,
@@ -219,7 +225,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     _buildStockSummary(context),
                   ],
                   const SizedBox(height: 20),
-                  _buildBasicInfo(context),
+                  _buildBasicInfo(
+                    context,
+                    showShelfLocation: canViewShelfLocation,
+                  ),
                   if (_hasOptionalInfo) ...[
                     const SizedBox(height: 16),
                     _buildOptionalInfo(context),
@@ -587,6 +596,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   child: ProductImageWidget(
                     imageUrl: product.imageUrl,
                     productName: product.name,
+                    productCode: product.code,
                     imageWidth: 1200,
                     fit: BoxFit.contain,
                     heroTag: _heroTag,
@@ -845,7 +855,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
-  Widget _buildBasicInfo(BuildContext context) {
+  Widget _buildBasicInfo(
+    BuildContext context, {
+    required bool showShelfLocation,
+  }) {
     return _infoCard(
       context,
       title: 'معلومات أساسية',
@@ -869,6 +882,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               ? 'غير محدد'
               : product.origin.trim(),
         ),
+        if (showShelfLocation && product.shelfLocation.trim().isNotEmpty)
+          _infoValue(
+            context,
+            label: 'مكان الرف',
+            value: product.shelfLocation.trim(),
+          ),
       ],
     );
   }
@@ -1052,58 +1071,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   void _showFullScreenImage(BuildContext context) {
-    Navigator.push<void>(
+    showProductImageViewer(
       context,
-      MaterialPageRoute(
-        builder: (_) => _ProductImageViewer(
-          imageUrl: product.imageUrl,
-          heroTag: _heroTag,
-          productName: product.name,
-        ),
-      ),
-    );
-  }
-}
-
-class _ProductImageViewer extends StatelessWidget {
-  final String? imageUrl;
-  final String? heroTag;
-  final String productName;
-
-  const _ProductImageViewer({
-    required this.imageUrl,
-    required this.heroTag,
-    required this.productName,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(
-          productName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      body: Center(
-        child: InteractiveViewer(
-          minScale: 0.8,
-          maxScale: 5,
-          boundaryMargin: const EdgeInsets.all(40),
-          child: SizedBox.expand(
-            child: ProductImageWidget(
-              imageUrl: imageUrl,
-              imageWidth: 1200,
-              fit: BoxFit.contain,
-              heroTag: heroTag,
-            ),
-          ),
-        ),
-      ),
+      imageUrl: product.imageUrl,
+      heroTag: _heroTag,
+      productName: product.name,
+      productCode: product.code,
     );
   }
 }

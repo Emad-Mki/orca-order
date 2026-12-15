@@ -24,8 +24,12 @@ import 'sales_returns_screen.dart';
 class SalesInvoicesScreen extends StatefulWidget {
   final Map<String, dynamic> session;
   final String? customerId;
+  final String? initialInvoiceId;
   const SalesInvoicesScreen(
-      {super.key, required this.session, this.customerId});
+      {super.key,
+      required this.session,
+      this.customerId,
+      this.initialInvoiceId});
 
   @override
   State<SalesInvoicesScreen> createState() => _SalesInvoicesScreenState();
@@ -41,6 +45,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
   bool _offline = false;
   String? _storageError;
   int _loadGeneration = 0;
+  bool _requestedInvoiceOpened = false;
   String? _error;
   DateTimeRange? _dateRange;
   String _paymentFilter = 'all';
@@ -155,6 +160,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
           _loading = false;
           _addOfflineFilterChoices(choices);
         });
+        _openRequestedInvoice(cached);
       }
     } catch (error) {
       debugPrint('Invoice cache unavailable: ${error.runtimeType}');
@@ -188,6 +194,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         _offline = false;
         _loading = false;
       });
+      _openRequestedInvoice(invoices);
       try {
         if (invoices.length != invoiceRows.length) {
           throw const FormatException('Invalid invoice snapshot');
@@ -260,6 +267,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
             _loading = false;
             _addOfflineFilterChoices(choices);
           });
+          _openRequestedInvoice(cached);
           return;
         } catch (_) {
           if (active()) {
@@ -453,6 +461,25 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         ],
       ),
     );
+  }
+
+  void _openRequestedInvoice(List<Map<String, dynamic>> invoices) {
+    final requestedId = widget.initialInvoiceId?.trim();
+    if (_requestedInvoiceOpened || requestedId == null || requestedId.isEmpty) {
+      return;
+    }
+    Map<String, dynamic>? requested;
+    for (final invoice in invoices) {
+      if (invoice['invoice_id']?.toString() == requestedId) {
+        requested = invoice;
+        break;
+      }
+    }
+    if (requested == null) return;
+    _requestedInvoiceOpened = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showDetails(requested!);
+    });
   }
 
   bool _canCollectInvoice(Map<String, dynamic> invoice) {
@@ -1476,7 +1503,8 @@ class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
         .toList();
     final methodLabels = payments
         .where((p) => p['action_type'] != 'pay')
-        .map((p) => _methodLabel((p['payment_method'] ?? p['method'])?.toString()))
+        .map((p) =>
+            _methodLabel((p['payment_method'] ?? p['method'])?.toString()))
         .toSet();
     final invoiceNumber =
         invoice['invoice_number']?.toString().trim().isNotEmpty == true
@@ -1514,6 +1542,8 @@ class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
               borderRadius: BorderRadius.circular(8),
               child: ProductImageWidget(
                 imageUrl: product?.imageUrl,
+                productName: product?.name,
+                productCode: product?.code,
                 width: 44,
                 height: 44,
               ),
@@ -1563,13 +1593,14 @@ class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
     }
 
     Widget paymentTile(Map<String, dynamic> payment) {
-      final method = (payment['payment_method'] ?? payment['method'])?.toString();
-      final color =
-          CashBoxColors.forMethod(method) ?? Theme.of(context).colorScheme.outline;
+      final method =
+          (payment['payment_method'] ?? payment['method'])?.toString();
+      final color = CashBoxColors.forMethod(method) ??
+          Theme.of(context).colorScheme.outline;
       final isRefund = payment['action_type'] == 'pay';
       final paymentCurrency = payment['currency']?.toString() ?? 'USD';
-      final date = (payment['payment_date'] ?? payment['created_at'] ?? '')
-          .toString();
+      final date =
+          (payment['payment_date'] ?? payment['created_at'] ?? '').toString();
       final reference = (payment['reference'] ?? '').toString();
       final note = (payment['note'] ?? '').toString();
       return Container(
@@ -1594,7 +1625,8 @@ class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
                   ),
                 ),
                 Text(
-                  formatMoneyShort(payment['amount'], currency: paymentCurrency),
+                  formatMoneyShort(payment['amount'],
+                      currency: paymentCurrency),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ],
@@ -1679,7 +1711,8 @@ class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
                   'تاريخ الاستحقاق',
                   (invoice['due_date'] ?? 'غير محدد').toString(),
                 ),
-                _infoLine(context, 'مرجع داخلي', invoice['invoice_id'].toString()),
+                _infoLine(
+                    context, 'مرجع داخلي', invoice['invoice_id'].toString()),
                 if (creditReason.isNotEmpty)
                   _infoLine(
                     context,
@@ -1688,8 +1721,7 @@ class _InvoiceDetailsContentState extends State<_InvoiceDetailsContent> {
                     color: scheme.error,
                     strong: true,
                   ),
-                if (shipment.isNotEmpty)
-                  _infoLine(context, 'الطرود', shipment),
+                if (shipment.isNotEmpty) _infoLine(context, 'الطرود', shipment),
                 if (invoice['needs_financial_review'] == true)
                   Text(
                     'تنبيه: توجد حركة قديمة تحتاج مراجعة يدوية؛ لم يُخمن سعرها.',

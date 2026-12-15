@@ -4,6 +4,11 @@ import 'package:flutter/services.dart';
 /// نظام الثيمات المركزي لتطبيق Orca Order
 /// يدعم الوضع النهاري والليلي مع تصميم Glassmorphism وتوافق RTL
 class AppTheme {
+  // The Latin-only Times font lets Arabic glyphs fall through to Calibri.
+  static const String latinFontFamily = 'TimesNewRomanLatin';
+  static const String arabicFontFamily = 'Calibri';
+  static const List<String> fontFallback = [arabicFontFamily];
+
   static const Color _orcaTeal = Color(0xFF00658F);
   static const Color _orcaTealLight = Color(0xFF0087BF);
 
@@ -13,6 +18,12 @@ class AppTheme {
   static const Color _darkBackground = Color(0xFF0F172A);
   static const Color _darkSurface = Color(0xFF111827);
   static const Color _darkSurfaceVariant = Color(0xFF1E293B);
+  static const Color _lightImageSurface = Color(0xFFE8EAED);
+  static const Color _darkImageSurface = Color(0xFF3A4149);
+  static const Color darkActionButton = Color(0xFF475569);
+
+  static Color imageSurface(Brightness brightness) =>
+      brightness == Brightness.dark ? _darkImageSurface : _lightImageSurface;
 
   static ThemeData get lightTheme => _buildTheme(Brightness.light);
   static ThemeData get darkTheme => _buildTheme(Brightness.dark);
@@ -43,17 +54,20 @@ class AppTheme {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: colorScheme,
-      fontFamily: 'Tajawal',
+      fontFamily: latinFontFamily,
+      fontFamilyFallback: fontFallback,
       visualDensity: VisualDensity.adaptivePlatformDensity,
       textTheme: baseTextTheme.apply(
         bodyColor: colorScheme.onSurface,
         displayColor: colorScheme.onSurface,
-        fontFamily: 'Tajawal',
+        fontFamily: latinFontFamily,
+        fontFamilyFallback: fontFallback,
       ),
       primaryTextTheme: baseTextTheme.apply(
         bodyColor: colorScheme.onPrimary,
         displayColor: colorScheme.onPrimary,
-        fontFamily: 'Tajawal',
+        fontFamily: latinFontFamily,
+        fontFamilyFallback: fontFallback,
       ),
       scaffoldBackgroundColor: isDark ? _darkBackground : _lightBackground,
       appBarTheme: AppBarTheme(
@@ -122,13 +136,15 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: colorScheme.onSurface,
-          fontFamily: 'Tajawal',
+          fontFamily: latinFontFamily,
+          fontFamilyFallback: fontFallback,
           fontSize: 20,
           fontWeight: FontWeight.w600,
         ),
         contentTextStyle: TextStyle(
           color: colorScheme.onSurface,
-          fontFamily: 'Tajawal',
+          fontFamily: latinFontFamily,
+          fontFamilyFallback: fontFallback,
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
@@ -146,7 +162,8 @@ class AppTheme {
         backgroundColor: const Color(0xFF263449),
         contentTextStyle: const TextStyle(
           color: Colors.white,
-          fontFamily: 'Tajawal',
+          fontFamily: latinFontFamily,
+          fontFamilyFallback: fontFallback,
         ),
         actionTextColor: const Color(0xFF80DEEA),
         behavior: SnackBarBehavior.floating,

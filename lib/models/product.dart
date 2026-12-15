@@ -35,6 +35,7 @@ class Product {
   final String? imageName;
   final String? imageModifiedTime;
   final String? notes;
+  final String shelfLocation;
   final String? barcode;
   final String currency;
   final int stock;
@@ -90,6 +91,7 @@ class Product {
     this.imageName,
     this.imageModifiedTime,
     this.notes,
+    this.shelfLocation = '',
     this.barcode,
     this.currency = 'USD',
     this.stock = 0,
@@ -213,6 +215,7 @@ class Product {
       imageName: json['image_name'],
       imageModifiedTime: json['image_modified_time'],
       notes: json['notes'],
+      shelfLocation: json['shelf_location']?.toString() ?? '',
       barcode: json['barcode']?.toString(),
       currency: json['currency'] ?? 'USD',
       stock: stockValue is num
@@ -227,7 +230,8 @@ class Product {
       factor3: _parseOptionalNumber(json['factor_3']),
       unit3: cleanUnit(json['unit_3']),
       version: int.tryParse(json['version']?.toString() ?? '') ?? 0,
-      minimumStock: _parseOptionalNumber(json['minimum_stock'])?.toDouble() ?? 0,
+      minimumStock:
+          _parseOptionalNumber(json['minimum_stock'])?.toDouble() ?? 0,
     );
   }
 
@@ -377,6 +381,7 @@ class Product {
         'image_name': imageName,
         'image_modified_time': imageModifiedTime,
         'notes': notes,
+        'shelf_location': shelfLocation,
         'currency': currency,
         'stock': stock,
         'description': description,

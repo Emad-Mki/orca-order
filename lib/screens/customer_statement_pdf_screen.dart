@@ -5,6 +5,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import '../services/pdf_font_theme.dart';
+
 class CustomerStatementPdfScreen extends StatefulWidget {
   const CustomerStatementPdfScreen({super.key, required this.data});
 
@@ -70,13 +72,7 @@ class _CustomerStatementPdfScreenState
         .toList();
     final customer =
         Map<String, dynamic>.from(data['customer'] as Map? ?? const {});
-    final regular = pw.Font.ttf(
-      (await rootBundle.load('assets/fonts/Amiri-Regular.ttf')),
-    );
-    final bold = pw.Font.ttf(
-      (await rootBundle.load('assets/fonts/Amiri-Bold.ttf')),
-    );
-    final theme = pw.ThemeData.withFont(base: regular, bold: bold);
+    final theme = await AppPdfFontTheme.load();
     final generatedAt = DateTime.now();
     final numberFormat = NumberFormat('#,##0.00', 'en_US');
     double amount(dynamic value) {

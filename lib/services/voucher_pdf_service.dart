@@ -3,6 +3,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'pdf_font_theme.dart';
+
 /// يبني PDF لسند القبض/الدفع من الصفوف المعروضة في تفاصيل السند.
 class VoucherPdfService {
   VoucherPdfService._();
@@ -13,13 +15,7 @@ class VoucherPdfService {
     required List<(String, String)> rows,
     required String generatedAt,
   }) async {
-    final regular = pw.Font.ttf(
-      await rootBundle.load('assets/fonts/Amiri-Regular.ttf'),
-    );
-    final bold = pw.Font.ttf(
-      await rootBundle.load('assets/fonts/Amiri-Bold.ttf'),
-    );
-    final theme = pw.ThemeData.withFont(base: regular, bold: bold);
+    final theme = await AppPdfFontTheme.load();
     const navy = PdfColor.fromInt(0xFF123047);
     const pale = PdfColor.fromInt(0xFFF0F5F8);
 

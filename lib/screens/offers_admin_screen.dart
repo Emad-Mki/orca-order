@@ -358,7 +358,11 @@ void _preview(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Center(
               child: ProductImageWidget(
-                  imageUrl: product?.imageUrl, width: 120, height: 120)),
+                  imageUrl: product?.imageUrl,
+                  productName: product?.name,
+                  productCode: product?.code,
+                  width: 120,
+                  height: 120)),
           Text('${product?.name ?? ''} (${offer['product_code'] ?? ''})'),
           if (isBundle) ...[
             const SizedBox(height: 8),

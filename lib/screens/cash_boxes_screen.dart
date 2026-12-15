@@ -36,8 +36,9 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
     try {
       final response = await ApiService().sales.getCashBoxBalances();
       final balances = response['balances'];
-      if (balances is! Map)
+      if (balances is! Map) {
         throw StateError('استجابة أرصدة الصناديق غير صالحة');
+      }
       final equivalents = await Future.wait(_sypBoxes.map(_sypUsdEquivalent));
       if (!mounted) return;
       setState(() {
@@ -49,11 +50,12 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
         _loading = false;
       });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _error = _message(error);
           _loading = false;
         });
+      }
     }
   }
 
@@ -64,9 +66,8 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
             boxName: box,
             currency: 'SYP',
           );
-      final movements = (data['movements'] as List? ?? const [])
-          .whereType<Map>()
-          .toList();
+      final movements =
+          (data['movements'] as List? ?? const []).whereType<Map>().toList();
       var total = 0.0;
       var review = data['needs_manual_review'] == true;
       for (final row in movements) {
@@ -195,7 +196,9 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
               children: [
                 ListTile(
                   title: Text('حركة ${_boxName(box)} · $currency'),
-                  subtitle: Text('الرصيد الحالي: ${data['balance']} $currency'),
+                  subtitle: Text(
+                    'الرصيد الحالي: ${_isolateLtr('${formatGroupedValue(data['balance'])} $currency')}',
+                  ),
                 ),
                 if (data['needs_manual_review'] == true)
                   const Padding(
@@ -219,9 +222,19 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                                     ? Theme.of(context).colorScheme.primary
                                     : Theme.of(context).colorScheme.error,
                               ),
-                              title: Text(
-                                '${isReceive ? 'استلام' : 'صرف'} '
-                                '${row['amount']} $currency',
+                              title: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: '${isReceive ? 'استلام' : 'صرف'} ',
+                                    ),
+                                    TextSpan(
+                                      text: _isolateLtr(
+                                        '${formatGroupedValue(row['amount'])} $currency',
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                               subtitle: Text(
                                 '${row['date'] ?? ''} · ${row['method'] ?? ''}\n'
@@ -232,7 +245,10 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
                               ),
                               trailing: row['equivalent_usd'] == null
                                   ? const Text('مراجعة')
-                                  : Text('${row['equivalent_usd']} USD'),
+                                  : Text(
+                                      '${formatGroupedValue(row['equivalent_usd'])} USD',
+                                      textDirection: TextDirection.ltr,
+                                    ),
                             );
                           },
                         ),
@@ -255,10 +271,23 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
 
   String _boxName(String box) => box == 'cash_box' ? 'نقدي' : 'شام كاش';
 
+  String _isolateLtr(String value) => '\u2066$value\u2069';
+
   Widget _balanceText(String box, String currency, ThemeData theme) {
-    final amount = '${_balances[_key(box, currency)] ?? 0} $currency';
+    final amount =
+        '${formatGroupedValue(_balances[_key(box, currency)])} $currency';
+    final amountStyle = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.bold,
+    );
     final equivalent = _sypEquivalents[box];
-    if (currency != 'SYP' || equivalent == null) return Text(amount);
+    if (currency != 'SYP' || equivalent == null) {
+      return Text(
+        amount,
+        style: amountStyle,
+        textDirection: TextDirection.ltr,
+        softWrap: true,
+      );
+    }
     final usd = equivalent.usd;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -266,16 +295,17 @@ class _CashBoxesScreenState extends State<CashBoxesScreen> {
       children: [
         Text(
           amount,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
+          style: amountStyle,
+          textDirection: TextDirection.ltr,
+          softWrap: true,
         ),
         if (usd != null)
           Text(
-            '≈ ${usd.toStringAsFixed(2)} USD',
+            '≈ ${formatGroupedValue(usd)} USD',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.outline,
             ),
+            textDirection: TextDirection.ltr,
           ),
         if (equivalent.review)
           Text(

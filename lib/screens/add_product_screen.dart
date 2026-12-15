@@ -363,7 +363,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
       if (imageBytes != null) {
         final png = await compute(encodeProductImagePng, imageBytes);
         if (png == null) {
-          if (mounted) AppToast.show(context, 'تعذر قراءة الصورة', isError: true);
+          if (mounted)
+            AppToast.show(context, 'تعذر قراءة الصورة', isError: true);
           return;
         }
         payload['image_base64'] = base64Encode(png);
@@ -450,9 +451,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
     try {
       final file = await ImagePicker().pickImage(
         source: source,
-        maxWidth: 2048,
-        maxHeight: 2048,
-        imageQuality: 90,
+        maxWidth: 1024,
+        maxHeight: 1024,
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
@@ -629,9 +629,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ClipRRect(
+        ProductImageWidget(
+          imageUrl: null,
+          imageBytes: bytes,
+          productName: _controllers[ProductFormFields.name]?.text,
+          productCode: _controllers[ProductFormFields.code]?.text,
+          height: 180,
+          fit: BoxFit.contain,
           borderRadius: BorderRadius.circular(8),
-          child: Image.memory(bytes, height: 180, fit: BoxFit.contain),
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -731,26 +736,25 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     required: true, readOnly: _isEdit),
                 _textField(ProductFormFields.name, 'اسم المادة',
                     required: true),
-                _autocompleteField(ProductFormFields.group,
-                    'المجموعة الأساسية', groups,
+                _autocompleteField(
+                    ProductFormFields.group, 'المجموعة الأساسية', groups,
                     required: true),
-                _autocompleteField(ProductFormFields.subGroup,
-                    'المجموعة الفرعية', subGroups,
+                _autocompleteField(
+                    ProductFormFields.subGroup, 'المجموعة الفرعية', subGroups,
                     required: true),
-                _autocompleteField(ProductFormFields.unit1, 'الوحدة الأولى',
-                    units,
+                _autocompleteField(
+                    ProductFormFields.unit1, 'الوحدة الأولى', units,
                     required: true),
                 Row(
                   children: [
                     Expanded(
                       flex: 2,
-                      child: _autocompleteField(ProductFormFields.unit2,
-                          'الوحدة الثانية', units),
+                      child: _autocompleteField(
+                          ProductFormFields.unit2, 'الوحدة الثانية', units),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: _numberField(
-                          ProductFormFields.factor2, 'المعامل'),
+                      child: _numberField(ProductFormFields.factor2, 'المعامل'),
                     ),
                   ],
                 ),
@@ -758,13 +762,12 @@ class _AddProductScreenState extends State<AddProductScreen> {
                   children: [
                     Expanded(
                       flex: 2,
-                      child: _autocompleteField(ProductFormFields.unit3,
-                          'الوحدة الثالثة', units),
+                      child: _autocompleteField(
+                          ProductFormFields.unit3, 'الوحدة الثالثة', units),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: _numberField(
-                          ProductFormFields.factor3, 'المعامل'),
+                      child: _numberField(ProductFormFields.factor3, 'المعامل'),
                     ),
                   ],
                 ),
@@ -775,8 +778,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     required: true),
                 _numberField(ProductFormFields.wholesalePrice, 'سعر الجملة'),
                 _numberField(ProductFormFields.quantityPrice, 'سعر الكمية'),
-                _numberField(
-                    ProductFormFields.quantityThreshold, 'عدد الكمية'),
+                _numberField(ProductFormFields.quantityThreshold, 'عدد الكمية'),
               ]),
               _section('بيانات إضافية', [
                 _textField(_oem, 'OEM'),

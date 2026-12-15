@@ -53,6 +53,10 @@ class AppToast {
     if (error is SocketException) return AppMessages.networkError;
     if (error is ApiException) {
       final code = error.code.toUpperCase();
+      if (code == 'CREDIT_LIMIT_EXCEEDED') return error.message;
+      if (code == 'CREDIT_REVIEW_REQUIRED') {
+        return 'تعذر التحقق من رصيد الحساب؛ تواصل مع المحاسب لمراجعته قبل إرسال الطلب.';
+      }
       if (code == 'TIMEOUT') return AppMessages.timeout;
       if (code == 'BAD_CREDENTIALS' || code == 'INVALID_CREDENTIALS') {
         return 'اسم المستخدم أو كلمة المرور غير صحيح.';
@@ -130,7 +134,7 @@ class AppToast {
       overlayState: overlay,
       type: type,
       style: ToastificationStyle.flatColored,
-      title: Text(title, style: const TextStyle(fontFamily: 'Tajawal')),
+      title: Text(title),
       description: actionLabel != null && onAction != null
           ? TextButton(
               onPressed: () {
@@ -138,13 +142,11 @@ class AppToast {
                 if (_last == item) _last = null;
                 if (context == null || context.mounted) onAction();
               },
-              child: Text(actionLabel,
-                  style: const TextStyle(fontFamily: 'Tajawal')),
+              child: Text(actionLabel),
             )
           : description == null
               ? null
-              : Text(description,
-                  style: const TextStyle(fontFamily: 'Tajawal')),
+              : Text(description),
       autoCloseDuration: duration,
       animationDuration: animationDuration,
       alignment: Alignment.topCenter,

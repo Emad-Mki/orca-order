@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../utils/permissions.dart';
 import '../../utils/order_edit_policy.dart';
+import '../../theme/app_theme.dart';
 
 /// ويدجت أزرار إجراءات الطلب - يعرض الأزرار المتاحة حسب الحالة والدور
 class OrderActionsWidget extends StatelessWidget {
@@ -46,10 +47,13 @@ class OrderActionsWidget extends StatelessWidget {
         PermissionHelper.hasPermission(userRole, AppPermission.shipOrder);
     final canCancel =
         PermissionHelper.hasPermission(userRole, AppPermission.cancelOrder);
-    final canEdit = userRole != AppRole.customer &&
-        OrderEditPolicy.canEdit(userRole, status) &&
-        (userRole == AppRole.warehouse ||
+    final canEdit = OrderEditPolicy.canEdit(userRole, status) &&
+        (userRole == AppRole.customer ||
+            userRole == AppRole.warehouse ||
             PermissionHelper.hasPermission(userRole, AppPermission.editOrder));
+    final printButtonColor = theme.brightness == Brightness.dark
+        ? AppTheme.darkActionButton
+        : theme.colorScheme.onSurfaceVariant;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -117,6 +121,20 @@ class OrderActionsWidget extends StatelessWidget {
                 Colors.blue,
                 isBusy ? null : onEdit),
 
+          if (userRole == AppRole.customer &&
+              !OrderEditPolicy.canEdit(userRole, status))
+            Tooltip(
+              message: 'التعديل متاح فقط قبل التسعير وأثناء مراجعة الطلب',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'التعديل غير متاح في هذه المرحلة',
+                  style: theme.textTheme.labelMedium
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+
           // تأكيد السعر للزبون (إذا كان له صلاحية معينة أو نستخدم canApprove للتبسيط)
           if (userRole == AppRole.customer && _isConfirmableStatus(status))
             _buildActionButton(context, 'موافق على السعر', Icons.check,
@@ -136,7 +154,7 @@ class OrderActionsWidget extends StatelessWidget {
           // زر الطباعة دائماً متاح إذا تم توفيره
           if (onPrint != null)
             _buildActionButton(context, 'طباعة / PDF', Icons.print,
-                theme.colorScheme.onSurfaceVariant, isBusy ? null : onPrint),
+                printButtonColor, isBusy ? null : onPrint),
         ],
       ),
     );

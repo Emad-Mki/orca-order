@@ -48,6 +48,16 @@ class OrderDetailSession {
       role == other.role;
 }
 
+class OrderCreationResult {
+  const OrderCreationResult({
+    required this.orderId,
+    required this.orderNumber,
+  });
+
+  final String orderId;
+  final String orderNumber;
+}
+
 /// مستودع الطلبات المحسن
 /// يدعم العمل بدون إنترنت والمزامنة التلقائية
 class OrderRepository {
@@ -298,7 +308,8 @@ class OrderRepository {
   }
 
   /// إنشاء طلب جديد مع معالجة تكرار الإرسال (Idempotency)
-  Future<String> createOrder(Order order, {String? customerId}) async {
+  Future<OrderCreationResult> createOrder(Order order,
+      {String? customerId}) async {
     try {
       final orderJson = order.toJson();
 
@@ -320,12 +331,46 @@ class OrderRepository {
             response['error'] ?? response['message'] ?? 'فشل إنشاء الطلب');
       }
 
+      final orderId =
+          (response['order_id'] ?? response['id'] ?? '').toString().trim();
+      if (orderId.isEmpty) {
+        throw const ApiException(
+          code: 'INVALID_CREATE_ORDER_RESPONSE',
+          message:
+              'حُفظ الطلب على الأرجح لكن الاستجابة لم تتضمن رقمه؛ جارٍ التحقق من حالته',
+          retryable: true,
+          transportFailure: true,
+        );
+      }
+
       // إذا كان الطلب مكرراً، سيظل الخادم يعيد نفس معرف الطلب (order_id)
-      return response['order_id'] ?? response['id'] ?? '';
+      return OrderCreationResult(
+        orderId: orderId,
+        orderNumber: (response['order_number'] ?? orderId).toString().trim(),
+      );
     } catch (e) {
       print('Error creating order: $e');
       rethrow;
     }
+  }
+
+  Future<OrderCreationResult?> findOrderByClientRequestId(
+      String clientRequestId) async {
+    final response =
+        await _apiService.orders.findOrderByClientRequestId(clientRequestId);
+    if (response['ok'] != true && response['success'] != true) {
+      throw Exception(response['error'] ?? 'تعذر التحقق من حالة الطلب');
+    }
+    if (response['found'] != true) return null;
+    final orderId =
+        (response['order_id'] ?? response['id'] ?? '').toString().trim();
+    if (orderId.isEmpty) {
+      throw const FormatException('استجابة حالة الطلب لا تحتوي على معرفه');
+    }
+    return OrderCreationResult(
+      orderId: orderId,
+      orderNumber: (response['order_number'] ?? orderId).toString().trim(),
+    );
   }
 
   /// تحديث حالة الطلب
@@ -364,11 +409,13 @@ class OrderRepository {
     required String orderId,
     required String note,
     required List<Map<String, dynamic>> items,
+    String? lastUpdatedAt,
   }) async {
     final response = await _apiService.orders.editOrder(
       orderId: orderId,
       note: note,
       items: items,
+      lastUpdatedAt: lastUpdatedAt,
     );
     if (response['ok'] != true && response['success'] != true) {
       throw Exception(response['error'] ?? 'فشل حفظ تعديلات الطلب');

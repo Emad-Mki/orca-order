@@ -302,9 +302,10 @@ class ShamCashSheet extends StatelessWidget {
                     padding: const EdgeInsets.all(8),
                     child: Directionality(
                       textDirection: TextDirection.ltr,
-                      child: Text(groups.join(' '),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontFamily: 'monospace')),
+                      child: Text(
+                        groups.join(' '),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ),
                 ),

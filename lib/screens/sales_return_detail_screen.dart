@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../services/api_service.dart';
+import '../utils/app_toast.dart';
+import '../utils/permissions.dart';
 import 'sales_returns_screen.dart';
 
 const Map<String, String> _returnStatusLabels = {
@@ -29,21 +32,113 @@ String _amount(dynamic value) {
   return number.toStringAsFixed(2);
 }
 
-/// Read-only view of a sales return. Receives the entry returned by
-/// `sales_return_list` (`header`, `items`, `allocations`) and never mutates it.
-class SalesReturnDetailScreen extends StatelessWidget {
+/// Shows a sales return and exposes editing only while it awaits approval.
+class SalesReturnDetailScreen extends StatefulWidget {
   const SalesReturnDetailScreen({required this.entry, super.key});
 
   final Map<String, dynamic> entry;
 
   @override
+  State<SalesReturnDetailScreen> createState() =>
+      _SalesReturnDetailScreenState();
+}
+
+class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
+  late Map<String, dynamic> _entry;
+
+  @override
+  void initState() {
+    super.initState();
+    _entry = Map<String, dynamic>.from(widget.entry);
+  }
+
+  bool get _canEdit {
+    final role = PermissionHelper.fromString(
+      ApiService().currentUser?['role']?.toString() ?? '',
+    );
+    return {
+      AppRole.admin,
+      AppRole.accountant,
+      AppRole.manager,
+    }.contains(role);
+  }
+
+  Future<void> _edit() async {
+    final header = Map<String, dynamic>.from(_entry['header'] as Map? ?? {});
+    if (header['status'] != 'pending_approval' || !_canEdit) return;
+    try {
+      final response = await ApiService().sales.getSalesReturnSources();
+      final sources = response['sources'];
+      if (sources is! List) {
+        throw const FormatException('قائمة مصادر المرتجعات غير صالحة');
+      }
+      final sourceId = _text(header['original_order_id']).isNotEmpty
+          ? _text(header['original_order_id'])
+          : _text(header['original_invoice_id']);
+      final sourceType = _text(header['source_type']).isNotEmpty
+          ? _text(header['source_type'])
+          : _text(header['original_order_id']).isNotEmpty
+              ? 'order'
+              : _text(header['customer_id']) == 'CUS-SHOP'
+                  ? 'cash_sale'
+                  : 'sales_invoice';
+      final matchingSources = sources
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .where((row) =>
+              row['source_id']?.toString() == sourceId &&
+              row['source_type']?.toString() == sourceType);
+      if (matchingSources.isEmpty) {
+        throw const FormatException('مصدر المرتجع غير متاح للتعديل');
+      }
+      final source = matchingSources.first;
+      final items = (source['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      if (!mounted) return;
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (_) => SalesReturnCreateDialog(
+          invoice: Map<String, dynamic>.from(source),
+          items: items,
+          existingReturn: _entry,
+        ),
+      );
+      if (saved != true || !mounted) return;
+      final updated = await ApiService().sales.getSalesReturns(
+            query: _text(header['return_id']),
+          );
+      final returns = updated['returns'];
+      if (returns is! List) {
+        throw const FormatException('استجابة المرتجع بعد التعديل غير صالحة');
+      }
+      final refreshed = returns.whereType<Map>().firstWhere(
+            (row) =>
+                ((row['header'] as Map?)?['return_id']?.toString() ?? '') ==
+                _text(header['return_id']),
+            orElse: () => const {},
+          );
+      if (refreshed.isEmpty) {
+        throw const FormatException('لم يظهر المرتجع المعدل في القائمة');
+      }
+      setState(() => _entry = Map<String, dynamic>.from(refreshed));
+      if (mounted) AppToast.show(context, 'تم حفظ تعديلات المرتجع');
+    } catch (error) {
+      if (!mounted) return;
+      AppToast.show(context, 'تعذر تعديل المرتجع: $error', isError: true);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final header = Map<String, dynamic>.from(entry['header'] as Map? ?? const {});
-    final items = (entry['items'] as List? ?? const [])
+    final header =
+        Map<String, dynamic>.from(_entry['header'] as Map? ?? const {});
+    final items = (_entry['items'] as List? ?? const [])
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
         .toList();
-    final allocations = (entry['allocations'] as List? ?? const [])
+    final allocations = (_entry['allocations'] as List? ?? const [])
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
         .toList();
@@ -55,21 +150,26 @@ class SalesReturnDetailScreen extends StatelessWidget {
         : (isOrder
             ? _text(header['original_order_id'])
             : _text(header['original_invoice_id']));
-    final currency = _text(header['currency']).isEmpty
-        ? 'USD'
-        : _text(header['currency']);
+    final currency =
+        _text(header['currency']).isEmpty ? 'USD' : _text(header['currency']);
 
     return Scaffold(
       appBar: AppBar(
         title: Text('مرتجع ${_text(header['return_id'])}'),
         actions: [
+          if (status == 'pending_approval' && _canEdit)
+            IconButton(
+              tooltip: 'تعديل المرتجع',
+              icon: const Icon(Icons.edit),
+              onPressed: _edit,
+            ),
           if (status == 'settled')
             IconButton(
               tooltip: 'معاينة وطباعة فاتورة المرتجع',
               icon: const Icon(Icons.picture_as_pdf),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => SalesReturnPdfScreen(entry: entry),
+                  builder: (_) => SalesReturnPdfScreen(entry: _entry),
                 ),
               ),
             ),
@@ -127,7 +227,7 @@ class SalesReturnDetailScreen extends StatelessWidget {
                     _settlementLabels[_text(line['allocation_type'])] ??
                         _text(line['allocation_type']),
                     '${_amount(line['amount_usd'])} USD'
-                        '${_text(line['currency']) == 'SYP' ? ' · ${_text(line['amount'])} SYP' : ''}',
+                    '${_text(line['currency']) == 'SYP' ? ' · ${_text(line['amount'])} SYP' : ''}',
                   ),
               _Row('المنشئ', _text(header['created_by'])),
               _Row('المعتمد', _text(header['approved_by'])),
