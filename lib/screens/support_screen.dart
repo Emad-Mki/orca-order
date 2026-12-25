@@ -26,19 +26,26 @@ class SupportScreen extends StatefulWidget {
 class _SupportScreenState extends State<SupportScreen> {
   final _descriptionController = TextEditingController();
   final _faqSearchController = TextEditingController();
+  final _relatedDocumentIdController = TextEditingController();
+  final _errorCodeController = TextEditingController();
+  final _operationRequestIdController = TextEditingController();
   String _ticketType = 'bug';
   bool _includeDiagnostics = false;
+  bool _includeOperationContext = false;
+  String _relatedDocumentType = 'order';
   bool _sending = false;
-  String? _ticketRequestId;
+  Map<String, dynamic>? _pendingTicketPayload;
   bool _loadingTickets = true;
   bool _loadingContent = true;
   String? _ticketError;
   String? _contentError;
+  String? _contentCacheError;
   List<Map<String, dynamic>> _tickets = [];
   List<Map<String, dynamic>> _faq = [];
   Map<String, dynamic> _contact = {};
   Uint8List? _attachment;
   String? _attachmentName;
+  bool get _ticketLocked => _sending || _pendingTicketPayload != null;
 
   bool get _isAdmin =>
       PermissionHelper.fromString(widget.session['role']?.toString() ?? '') ==
@@ -55,6 +62,9 @@ class _SupportScreenState extends State<SupportScreen> {
   void dispose() {
     _descriptionController.dispose();
     _faqSearchController.dispose();
+    _relatedDocumentIdController.dispose();
+    _errorCodeController.dispose();
+    _operationRequestIdController.dispose();
     super.dispose();
   }
 
@@ -79,7 +89,14 @@ class _SupportScreenState extends State<SupportScreen> {
       // The server remains the source of truth when the local cache is invalid.
     }
     try {
-      final content = await PublicAppContent.refresh();
+      if (_contentCacheError != null && mounted) {
+        setState(() => _contentCacheError = null);
+      }
+      final content = await PublicAppContent.refresh(
+        onCacheError: (error) {
+          if (mounted) setState(() => _contentCacheError = error.toString());
+        },
+      );
       if (!mounted) return;
       setState(() {
         _contact = _asMap(content['contact_info']);
@@ -142,20 +159,36 @@ class _SupportScreenState extends State<SupportScreen> {
   }
 
   Future<Map<String, dynamic>> _diagnostics() async {
-    final package = await PackageInfo.fromPlatform();
-    final device = kIsWeb
-        ? 'Web'
-        : '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
-    return {
-      'app_version': package.version,
-      'build_number': package.buildNumber,
-      'device': device,
+    final result = <String, dynamic>{
       'user_id':
           widget.session['user_id'] ?? widget.session['customer_id'] ?? '',
     };
+    if (_includeDiagnostics) {
+      final package = await PackageInfo.fromPlatform();
+      result.addAll({
+        'app_version': package.version,
+        'build_number': package.buildNumber,
+        'device': kIsWeb
+            ? 'Web'
+            : '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      });
+    }
+    if (_includeOperationContext) {
+      result['operation_context'] = {
+        'document_type': _relatedDocumentType,
+        'document_id': _relatedDocumentIdController.text.trim(),
+        'error_code': _errorCodeController.text.trim(),
+        'request_id': _operationRequestIdController.text.trim(),
+      };
+    }
+    return result;
   }
 
   Future<void> _submitTicket() async {
+    if (_pendingTicketPayload != null) {
+      await _sendPendingTicket();
+      return;
+    }
     final description = _descriptionController.text.trim();
     if (description.isEmpty) {
       _message('اكتب وصفًا للمشكلة قبل الإرسال.');
@@ -167,29 +200,57 @@ class _SupportScreenState extends State<SupportScreen> {
     }
     setState(() => _sending = true);
     try {
-      _ticketRequestId ??= ClientRequestId.create();
-      final response = await ApiService().post({
+      final includeAnyDiagnostics =
+          _includeDiagnostics || _includeOperationContext;
+      final payload = <String, dynamic>{
         'action': 'support_ticket_create',
-        'client_request_id': _ticketRequestId,
+        'client_request_id': ClientRequestId.create(),
         'type': _ticketType,
         'description': description,
-        'attach_diagnostics': _includeDiagnostics,
-        if (_includeDiagnostics) 'diagnostics': await _diagnostics(),
+        'attach_diagnostics': includeAnyDiagnostics,
+        if (includeAnyDiagnostics) 'diagnostics': await _diagnostics(),
         if (_attachment != null)
           'attachment_base64': base64Encode(_attachment!),
-      });
+      };
+      if (!mounted) return;
+      setState(() => _pendingTicketPayload = Map.unmodifiable(payload));
+      await _sendPendingTicket(alreadySending: true);
+    } catch (error) {
+      if (mounted) {
+        _message('تعذر تجهيز البلاغ للإرسال: $error', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _sendPendingTicket({bool alreadySending = false}) async {
+    final payload = _pendingTicketPayload;
+    if (payload == null || (_sending && !alreadySending)) return;
+    if (!alreadySending) setState(() => _sending = true);
+    try {
+      final response = await ApiService().post(payload);
       if (!mounted) return;
       _descriptionController.clear();
       setState(() {
-        _ticketRequestId = null;
+        _pendingTicketPayload = null;
         _attachment = null;
         _attachmentName = null;
         _includeDiagnostics = false;
+        _includeOperationContext = false;
+        _relatedDocumentIdController.clear();
+        _errorCodeController.clear();
+        _operationRequestIdController.clear();
       });
       _message('تم إرسال البلاغ ${response['ticket_id'] ?? ''}.');
       await _loadTickets();
     } catch (error) {
-      if (mounted) _message('تعذر إرسال البلاغ: $error', isError: true);
+      if (mounted) {
+        _message(
+          'لم يتأكد تسجيل البلاغ. إعادة المحاولة سترسل البيانات نفسها: $error',
+          isError: true,
+        );
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -199,6 +260,7 @@ class _SupportScreenState extends State<SupportScreen> {
     String ticketId,
     String status,
     String response,
+    String expectedUpdatedAt,
   ) async {
     try {
       await ApiService().post({
@@ -206,12 +268,23 @@ class _SupportScreenState extends State<SupportScreen> {
         'ticket_id': ticketId,
         'status': status,
         'response': response,
+        'expected_updated_at': expectedUpdatedAt,
       });
       if (!mounted) return;
       _message('تم تحديث البلاغ.');
       await _loadTickets();
     } catch (error) {
-      if (mounted) _message('تعذر تحديث البلاغ: $error', isError: true);
+      if (mounted) {
+        _message(
+          error is ApiException && error.code == 'TICKET_CONFLICT'
+              ? 'تغير البلاغ على الخادم. حدّث القائمة وراجع التعارض قبل الحفظ.'
+              : 'تعذر تحديث البلاغ: $error',
+          isError: true,
+        );
+        if (error is ApiException && error.code == 'TICKET_CONFLICT') {
+          await _loadTickets();
+        }
+      }
     }
   }
 
@@ -297,6 +370,11 @@ class _SupportScreenState extends State<SupportScreen> {
                     : 'تعذر تحديث معلومات الدعم؛ قد تظهر بيانات محفوظة على الجهاز.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+            if (_contentCacheError != null)
+              Text(
+                'تم تحديث معلومات الدعم من الخادم، لكن تعذر حفظ نسخة للاستخدام دون اتصال.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             const SizedBox(height: 8),
             _sectionTitle('أبلغ عن مشكلة'),
             Card(
@@ -323,7 +401,7 @@ class _SupportScreenState extends State<SupportScreen> {
                             value: 'suggestion', child: Text('اقتراح ميزة')),
                         DropdownMenuItem(value: 'other', child: Text('أخرى')),
                       ],
-                      onChanged: _sending
+                      onChanged: _ticketLocked
                           ? null
                           : (value) {
                               if (value != null) {
@@ -337,7 +415,7 @@ class _SupportScreenState extends State<SupportScreen> {
                       minLines: 3,
                       maxLines: 7,
                       maxLength: 3000,
-                      enabled: !_sending,
+                      enabled: !_ticketLocked,
                       decoration: const InputDecoration(
                         labelText: 'وصف المشكلة أو الاقتراح',
                         border: OutlineInputBorder(),
@@ -355,7 +433,7 @@ class _SupportScreenState extends State<SupportScreen> {
                         ),
                       ),
                       TextButton.icon(
-                        onPressed: _sending
+                        onPressed: _ticketLocked
                             ? null
                             : () => setState(() {
                                   _attachment = null;
@@ -368,7 +446,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       value: _includeDiagnostics,
-                      onChanged: _sending
+                      onChanged: _ticketLocked
                           ? null
                           : (value) => setState(
                                 () => _includeDiagnostics = value ?? false,
@@ -378,10 +456,86 @@ class _SupportScreenState extends State<SupportScreen> {
                         'نسخة التطبيق ونظام الجهاز ورقم الحساب فقط؛ لا تُرفق كلمات مرور.',
                       ),
                     ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _includeOperationContext,
+                      onChanged: _ticketLocked
+                          ? null
+                          : (value) => setState(
+                                () => _includeOperationContext = value ?? false,
+                              ),
+                      title: const Text('إرفاق سياق عملية اختياري'),
+                      subtitle: const Text(
+                        'بموافقتك فقط؛ أرقام المستندات ورموز الأخطاء ومعرّف الطلب. '
+                        'لا تُدخل كلمة مرور أو رمز دخول.',
+                      ),
+                    ),
+                    if (_includeOperationContext) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: _relatedDocumentType,
+                        decoration: const InputDecoration(
+                          labelText: 'نوع المستند المرتبط',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'order',
+                            child: Text('طلب'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'sales_invoice',
+                            child: Text('فاتورة مبيعات'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'inventory_receipt',
+                            child: Text('مستند استلام'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'product',
+                            child: Text('مادة'),
+                          ),
+                        ],
+                        onChanged: _ticketLocked
+                            ? null
+                            : (value) {
+                                if (value != null) {
+                                  setState(() => _relatedDocumentType = value);
+                                }
+                              },
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _relatedDocumentIdController,
+                        enabled: !_ticketLocked,
+                        maxLength: 100,
+                        decoration: const InputDecoration(
+                          labelText: 'رقم المستند (اختياري)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      TextField(
+                        controller: _errorCodeController,
+                        enabled: !_ticketLocked,
+                        maxLength: 100,
+                        decoration: const InputDecoration(
+                          labelText: 'رمز الخطأ (اختياري)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      TextField(
+                        controller: _operationRequestIdController,
+                        enabled: !_ticketLocked,
+                        maxLength: 100,
+                        decoration: const InputDecoration(
+                          labelText: 'معرّف الطلب المتعطل (اختياري)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: OutlinedButton.icon(
-                        onPressed: _sending ? null : _chooseScreenshot,
+                        onPressed: _ticketLocked ? null : _chooseScreenshot,
                         icon: const Icon(Icons.image_outlined),
                         label: const Text(
                             'إرفاق لقطة شاشة اختيارية (30 كيلوبايت كحد أقصى)'),
@@ -400,7 +554,11 @@ class _SupportScreenState extends State<SupportScreen> {
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.send_outlined),
-                        label: const Text('إرسال البلاغ'),
+                        label: Text(
+                          _pendingTicketPayload != null
+                              ? 'إعادة محاولة إرسال البلاغ نفسه'
+                              : 'إرسال البلاغ',
+                        ),
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -550,7 +708,12 @@ class _AdminTicketCard extends StatefulWidget {
   });
 
   final Map<String, dynamic> ticket;
-  final Future<void> Function(String id, String status, String response) onSave;
+  final Future<void> Function(
+    String id,
+    String status,
+    String response,
+    String expectedUpdatedAt,
+  ) onSave;
 
   @override
   State<_AdminTicketCard> createState() => _AdminTicketCardState();
@@ -559,14 +722,88 @@ class _AdminTicketCard extends StatefulWidget {
 class _AdminTicketCardState extends State<_AdminTicketCard> {
   late final TextEditingController _responseController;
   late String _status;
+  late String _baselineStatus;
+  late String _baselineResponse;
+  late String _expectedUpdatedAt;
+  Uint8List? _attachmentBytes;
+  bool _invalidAttachmentEncoding = false;
+  bool _responseConflict = false;
+  bool _statusConflict = false;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _status = widget.ticket['status']?.toString() ?? 'open';
-    _responseController = TextEditingController(
-        text: widget.ticket['response']?.toString() ?? '');
+    _baselineStatus = _status;
+    _baselineResponse = widget.ticket['response']?.toString() ?? '';
+    _expectedUpdatedAt = widget.ticket['updated_at']?.toString() ?? '';
+    _responseController = TextEditingController(text: _baselineResponse);
+    _decodeAttachment();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AdminTicketCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldAttachment =
+        oldWidget.ticket['attachment_base64']?.toString() ?? '';
+    final newAttachment = widget.ticket['attachment_base64']?.toString() ?? '';
+    if (oldAttachment != newAttachment) _decodeAttachment();
+
+    final newStatus = widget.ticket['status']?.toString() ?? 'open';
+    final newResponse = widget.ticket['response']?.toString() ?? '';
+    final newUpdatedAt = widget.ticket['updated_at']?.toString() ?? '';
+    if (newUpdatedAt != _expectedUpdatedAt ||
+        newStatus != _baselineStatus ||
+        newResponse != _baselineResponse) {
+      final statusDirty = _status != _baselineStatus;
+      final responseDirty = _responseController.text != _baselineResponse;
+      if (statusDirty) {
+        _statusConflict = _status != newStatus;
+      } else {
+        _status = newStatus;
+      }
+      if (responseDirty) {
+        _responseConflict = _responseController.text != newResponse;
+      } else {
+        _responseController.text = newResponse;
+      }
+      _baselineStatus = newStatus;
+      _baselineResponse = newResponse;
+      _expectedUpdatedAt = newUpdatedAt;
+    }
+  }
+
+  void _decodeAttachment() {
+    final encoded = widget.ticket['attachment_base64']?.toString().trim() ?? '';
+    _invalidAttachmentEncoding = false;
+    _attachmentBytes = null;
+    if (encoded.isEmpty) return;
+    if (encoded.length > 40000) {
+      _invalidAttachmentEncoding = true;
+      return;
+    }
+    try {
+      _attachmentBytes = base64Decode(encoded);
+    } on FormatException {
+      _invalidAttachmentEncoding = true;
+    }
+  }
+
+  void _useLatestTicketValues() {
+    setState(() {
+      _status = _baselineStatus;
+      _responseController.text = _baselineResponse;
+      _statusConflict = false;
+      _responseConflict = false;
+    });
+  }
+
+  void _keepDraftAgainstLatestValues() {
+    setState(() {
+      _statusConflict = false;
+      _responseConflict = false;
+    });
   }
 
   @override
@@ -584,7 +821,10 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
   @override
   Widget build(BuildContext context) {
     final ticketId = widget.ticket['ticket_id']?.toString() ?? '';
-    final attachment = widget.ticket['attachment_base64']?.toString() ?? '';
+    final attachment =
+        widget.ticket['attachment_base64']?.toString().trim() ?? '';
+    final diagnostics = widget.ticket['diagnostics_json']?.toString() ?? '';
+    final conflicts = _responseConflict || _statusConflict;
     return Card(
       child: ExpansionTile(
         title: Text('$ticketId · ${_statusLabel(_status)}'),
@@ -597,17 +837,66 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
             alignment: AlignmentDirectional.centerStart,
             child: Text(widget.ticket['description']?.toString() ?? ''),
           ),
-          if (attachment.isNotEmpty)
+          if (diagnostics.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text('معلومات التشخيص',
+                  style: Theme.of(context).textTheme.titleSmall),
+            ),
+            const SizedBox(height: 4),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SelectableText(() {
+                try {
+                  final decoded = jsonDecode(diagnostics);
+                  return const JsonEncoder.withIndent('  ').convert(decoded);
+                } on FormatException {
+                  return 'تعذر قراءة معلومات التشخيص المرفقة.';
+                }
+              }()),
+            ),
+          ],
+          if (_attachmentBytes != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Image.memory(
-                base64Decode(attachment),
+                _attachmentBytes!,
                 height: 180,
-                errorBuilder: (_, __, ___) => const Text('تعذر عرض المرفق'),
+                errorBuilder: (_, __, ___) => const Text(
+                    'ترميز المرفق صالح، لكن البيانات لا تمثل صورة قابلة للعرض.'),
               ),
             ),
+          if (attachment.isNotEmpty && _invalidAttachmentEncoding)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('ترميز المرفق غير صالح أو يتجاوز الحجم المسموح.'),
+            ),
+          if (conflicts) ...[
+            const SizedBox(height: 8),
+            Text(
+              'تغيرت حالة البلاغ أو رده على الخادم أثناء تحرير هذه البطاقة. '
+              'لن تُرسل التعديلات حتى تراجع القيم الأحدث.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            Text('الحالة الحالية على الخادم: ${_statusLabel(_baselineStatus)}'),
+            if (_responseConflict)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text('الرد الحالي على الخادم: $_baselineResponse'),
+              ),
+            TextButton(
+              onPressed: _saving ? null : _useLatestTicketValues,
+              child: const Text('استخدام أحدث بيانات الخادم'),
+            ),
+            TextButton(
+              onPressed: _saving ? null : _keepDraftAgainstLatestValues,
+              child: const Text('الاحتفاظ بتعديلاتي بعد مراجعة الخادم'),
+            ),
+          ],
           TextField(
             controller: _responseController,
+            enabled: !_saving,
             maxLength: 2000,
             minLines: 2,
             maxLines: 5,
@@ -618,6 +907,7 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
+            key: ValueKey(_status),
             initialValue:
                 const {'open', 'in_progress', 'resolved'}.contains(_status)
                     ? _status
@@ -635,14 +925,16 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
             onChanged: _saving
                 ? null
                 : (value) {
-                    if (value != null) setState(() => _status = value);
+                    if (value != null) {
+                      setState(() => _status = value);
+                    }
                   },
           ),
           const SizedBox(height: 10),
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: FilledButton(
-              onPressed: _saving
+              onPressed: _saving || conflicts || _expectedUpdatedAt.isEmpty
                   ? null
                   : () async {
                       setState(() => _saving = true);
@@ -650,6 +942,7 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
                         ticketId,
                         _status,
                         _responseController.text.trim(),
+                        _expectedUpdatedAt,
                       );
                       if (mounted) setState(() => _saving = false);
                     },

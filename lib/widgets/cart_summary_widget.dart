@@ -1,5 +1,6 @@
 import 'dart:math' show min;
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../models/order_item.dart';
 import '../models/product.dart';
 import '../utils/number_utils.dart';
@@ -7,6 +8,8 @@ import '../utils/app_toast.dart';
 import 'product_image_widget.dart';
 import 'guided_tour.dart';
 import '../services/guide_coordinator.dart';
+import 'product_price_display.dart';
+import '../providers/currency_provider.dart';
 
 /// يعرض عدد عناصر السلة، ويفتح محررها، ويرسلها مباشرة عند التأكيد.
 class CartSummaryWidget extends StatelessWidget {
@@ -382,22 +385,21 @@ class CartSummaryWidget extends StatelessWidget {
                                     spacing: 12,
                                     runSpacing: 4,
                                     children: [
-                                      Text(
-                                          item.hasConfiguredUnitPrice
-                                              ? 'سعر الوحدة: ${formatMoneyShort(item.displayPrice, currency: item.currency)}'
-                                              : 'سعر هذه الوحدة غير مضبوط',
-                                          style: TextStyle(
-                                            color: item.hasConfiguredUnitPrice
-                                                ? Theme.of(context)
-                                                    .colorScheme
-                                                    .onSurfaceVariant
-                                                : Theme.of(context)
-                                                    .colorScheme
-                                                    .error,
-                                          )),
-                                      Text(
-                                        formatMoneyShort(item.total,
-                                            currency: item.currency),
+                                      if (item.hasConfiguredUnitPrice)
+                                        PriceText(
+                                            amount: item.displayPrice,
+                                            currency: item.currency,
+                                            prefix: 'سعر الوحدة: ',
+                                            style: TextStyle(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            )),
+                                      if (!item.hasConfiguredUnitPrice)
+                                        Text('سعر هذه الوحدة غير مضبوط'),
+                                      PriceText(
+                                        amount: item.total,
+                                        currency: item.currency,
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: Theme.of(context)
@@ -420,14 +422,31 @@ class CartSummaryWidget extends StatelessWidget {
                         'يمكنك مراجعة الإجمالي أثناء تعديل محتويات السلة.',
                         Align(
                           alignment: AlignmentDirectional.centerEnd,
-                          child: Text(
-                            'الإجمالي: ${formatMoneyShort(cartItems.fold<double>(0, (sum, item) => sum + item.total), currency: cartItems.isEmpty ? 'USD' : cartItems.first.currency)}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
+                          child: Builder(
+                            builder: (context) {
+                              final currency =
+                                  Provider.of<CurrencyProvider?>(context);
+                              final total = cartItems.fold<double>(
+                                0,
+                                (sum, item) =>
+                                    sum +
+                                    (currency?.convertPrice(
+                                            item.total, item.currency) ??
+                                        item.total),
+                              );
+                              return PriceText(
+                                amount: total,
+                                currency: currency?.displayCurrency.code ??
+                                    (cartItems.isEmpty
+                                        ? 'USD'
+                                        : cartItems.first.currency),
+                                prefix: 'الإجمالي: ',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              );
+                            },
                           ),
                         )),
                   ],

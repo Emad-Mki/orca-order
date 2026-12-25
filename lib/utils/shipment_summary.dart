@@ -3,30 +3,12 @@ import 'dart:convert';
 class ShipmentSummary {
   static List<Map<String, dynamic>> packageTypes(
       Map<String, dynamic> shipment) {
-    final raw = shipment['package_types_json'] ?? shipment['package_types'];
-    if (raw is List) {
-      final parsed = raw
-          .whereType<Map>()
-          .map((item) => Map<String, dynamic>.from(item))
-          .where((item) => _count(item['count']) > 0)
-          .toList();
-      if (parsed.isNotEmpty) return parsed;
-    }
-
-    if (raw is String && raw.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is List) {
-          final parsed = decoded
-              .whereType<Map>()
-              .map((item) => Map<String, dynamic>.from(item))
-              .where((item) => _count(item['count']) > 0)
-              .toList();
-          if (parsed.isNotEmpty) return parsed;
-        }
-      } on FormatException {
-        // Old rows may contain arbitrary text; fall back to their numeric fields.
-      }
+    for (final raw in [
+      shipment['package_types_json'],
+      shipment['package_types'],
+    ]) {
+      final parsed = _parsePackageTypes(raw);
+      if (parsed != null && parsed.isNotEmpty) return parsed;
     }
 
     final legacy = <Map<String, dynamic>>[];
@@ -116,6 +98,24 @@ class ShipmentSummary {
           ? value.toInt()
           : 0;
     }
-    return int.tryParse(value?.toString().trim() ?? '') ?? 0;
+    final parsed = int.tryParse(value?.toString().trim() ?? '');
+    return parsed != null && parsed >= 0 ? parsed : 0;
+  }
+
+  static List<Map<String, dynamic>>? _parsePackageTypes(dynamic raw) {
+    dynamic value = raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        value = jsonDecode(raw);
+      } on FormatException {
+        return null;
+      }
+    }
+    if (value is! List) return null;
+    return value
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .where((item) => _count(item['count']) > 0)
+        .toList();
   }
 }

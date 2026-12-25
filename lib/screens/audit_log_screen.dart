@@ -8,6 +8,7 @@ import '../providers/audit_log_provider.dart';
 import '../services/api_service.dart';
 import '../services/audit_export_service.dart';
 import '../core/app_toast.dart';
+import '../utils/permissions.dart';
 import 'audit_filters_screen.dart';
 import 'audit_log_detail_screen.dart';
 
@@ -19,6 +20,7 @@ class AuditLogScreen extends StatelessWidget {
   final String? entity;
   final String? entityId;
   final String? title;
+  final AuditLogProvider? provider;
 
   const AuditLogScreen({
     super.key,
@@ -26,22 +28,30 @@ class AuditLogScreen extends StatelessWidget {
     this.entity,
     this.entityId,
     this.title,
+    this.provider,
   });
 
   @override
   Widget build(BuildContext context) {
     final entityMode = entity != null && entityId != null;
+    final view = _AuditLogView(
+      session: session,
+      title: title ?? 'سجل العمليات',
+      entityMode: entityMode,
+    );
+    if (provider != null) {
+      return ChangeNotifierProvider<AuditLogProvider>.value(
+        value: provider!,
+        child: view,
+      );
+    }
     return ChangeNotifierProvider<AuditLogProvider>(
       create: (_) => AuditLogProvider(
         entity: entity,
         entityId: entityId,
         persistFilters: !entityMode,
       )..init(),
-      child: _AuditLogView(
-        session: session,
-        title: title ?? 'سجل العمليات',
-        entityMode: entityMode,
-      ),
+      child: view,
     );
   }
 }
@@ -146,14 +156,43 @@ class _AuditLogViewState extends State<_AuditLogView> {
     try {
       final res = await ApiService().admin.verifyAuditIntegrity();
       if (!mounted) return;
-      final ok = res['ok'] == true;
+      final checked = res['checked'];
+      final archiveChecked = res['archive_checked'];
+      final brokenCount = res['broken_count'];
+      final archiveBroken = res['archive_broken_rows'];
+      final validResponse = res['ok'] is bool &&
+          checked is num &&
+          checked.isFinite &&
+          checked >= 0 &&
+          archiveChecked is num &&
+          archiveChecked.isFinite &&
+          archiveChecked >= 0 &&
+          brokenCount is num &&
+          brokenCount.isFinite &&
+          brokenCount >= 0 &&
+          res['broken_rows'] is List &&
+          archiveBroken is List;
+      if (!validResponse) {
+        AppToast.warning(
+          'تعذر تأكيد نتيجة فحص السلامة',
+          'استجابة الخادم ناقصة أو غير مطابقة؛ لم يتم تأكيد سلامة السجل أو وجود تلاعب.',
+        );
+        return;
+      }
+      final totalBroken = brokenCount.toInt();
+      final ok = res['ok'] == true && totalBroken == 0 && archiveBroken.isEmpty;
       final details = 'تم فحص ${res['checked'] ?? 0} سجل في الورقة الحالية '
           'و${res['archive_checked'] ?? 0} سجل في الأرشيف.\n'
-          'السجلات المتلفة: ${res['broken_count'] ?? 0} (الأرشيف: ${res['archive_broken_rows'] ?? 0})';
+          'السجلات المتلفة: ${brokenCount.toInt()} (الأرشيف: ${archiveBroken.length})';
       if (ok) {
         AppToast.success('سلامة السجل سليمة', details);
-      } else {
+      } else if (totalBroken > 0) {
         AppToast.warning('تم اكتشاف تلاعب في السجل', details);
+      } else {
+        AppToast.warning(
+          'لم تكتمل نتيجة فحص السلامة',
+          'لم يثبت الفحص سلامة السجل أو وجود تلاعب.\n$details',
+        );
       }
     } catch (e) {
       if (mounted) AppToast.showError(e);
@@ -163,23 +202,40 @@ class _AuditLogViewState extends State<_AuditLogView> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AuditLogProvider>();
+    final role = PermissionHelper.fromString(
+      widget.session?['role']?.toString() ?? 'user',
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
-          if (!widget.entityMode && widget.session?['role'] == 'admin')
+          if (widget.entityMode && provider.isSessionCurrent)
+            IconButton(
+              tooltip: 'سجل العمليات العام',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AuditLogScreen(session: widget.session),
+                ),
+              ),
+              icon: const Icon(Icons.list_alt_outlined),
+            ),
+          if (!widget.entityMode &&
+              provider.isSessionCurrent &&
+              PermissionHelper.hasPermission(
+                  role, AppPermission.verifyAuditIntegrity))
             IconButton(
               tooltip: 'فحص سلامة السجل',
               onPressed: _verifyIntegrity,
               icon: const Icon(Icons.verified_user_outlined),
             ),
-          if (!widget.entityMode)
+          if (!widget.entityMode && provider.isSessionCurrent)
             IconButton(
               tooltip: 'تصدير CSV',
               onPressed: () => _exportCsv(provider),
               icon: const Icon(Icons.ios_share),
             ),
-          if (!widget.entityMode)
+          if (!widget.entityMode && provider.isSessionCurrent)
             IconButton(
               tooltip: 'الفلاتر',
               onPressed: _openFilters,
@@ -203,10 +259,22 @@ class _AuditLogViewState extends State<_AuditLogView> {
   }
 
   List<Widget> _buildChildren(AuditLogProvider provider) {
+    if (!provider.isSessionCurrent) {
+      return [
+        const Padding(
+          padding: EdgeInsets.all(24),
+          child: Text('تغيّرت الجلسة، يرجى إعادة فتح سجل العمليات'),
+        ),
+      ];
+    }
     final children = <Widget>[];
     if (!widget.entityMode) {
       children
-        ..add(_SummaryCard(summary: provider.summary))
+        ..add(_SummaryCard(
+          summary: provider.summary,
+          available: provider.hasSummary,
+          isOffline: provider.isOffline,
+        ))
         ..add(const SizedBox(height: 10))
         ..add(_SearchField(
             controller: _searchController, onChanged: _onSearchChanged))
@@ -215,7 +283,7 @@ class _AuditLogViewState extends State<_AuditLogView> {
         ..add(const SizedBox(height: 8));
     }
     if (provider.isOffline) {
-      children.add(const _OfflineBanner());
+      children.add(_OfflineBanner(cachedAt: provider.cachedAt));
     }
     if (provider.isLoading && provider.logs.isEmpty) {
       children.addAll(List.generate(6, (_) => const _SkeletonTile()));
@@ -236,6 +304,19 @@ class _AuditLogViewState extends State<_AuditLogView> {
         padding: EdgeInsets.all(16),
         child: Center(child: CircularProgressIndicator()),
       ));
+    } else if (provider.error != null && provider.logs.isNotEmpty) {
+      children.add(
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.error_outline, color: Colors.red),
+            title: Text(provider.error!),
+            trailing: TextButton(
+              onPressed: provider.hasMore ? provider.loadMore : null,
+              child: const Text('إعادة المحاولة'),
+            ),
+          ),
+        ),
+      );
     }
     return children;
   }
@@ -343,31 +424,48 @@ String auditModuleLabel(String module) {
 
 class _SummaryCard extends StatelessWidget {
   final AuditLogSummary summary;
+  final bool available;
+  final bool isOffline;
 
-  const _SummaryCard({required this.summary});
+  const _SummaryCard({
+    required this.summary,
+    required this.available,
+    required this.isOffline,
+  });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final topUser =
-        summary.topUsers.isEmpty ? '—' : summary.topUsers.first.user;
+    final topUser = !available || isOffline
+        ? 'غير متاح'
+        : summary.topUsers.isEmpty
+            ? '—'
+            : summary.topUsers.first.user;
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        child: Row(
+        child: Column(
           children: [
-            _StatTile(
-                label: 'عمليات اليوم',
-                value: '${summary.todayCount}',
-                color: scheme.primary),
-            _StatTile(
-                label: 'فاشلة اليوم',
-                value: '${summary.todayFailed}',
-                color: scheme.error),
-            _StatTile(
-                label: 'الأكثر نشاطاً',
-                value: topUser,
-                color: scheme.onSurface),
+            if (isOffline)
+              Text(available
+                  ? 'ملخص محفوظ وقت آخر تحديث، وليس أرقام اليوم الحالية'
+                  : 'الملخص غير متاح في النسخة المحفوظة'),
+            Row(
+              children: [
+                _StatTile(
+                    label: 'عمليات اليوم',
+                    value: available ? '${summary.todayCount}' : 'غير متاح',
+                    color: scheme.primary),
+                _StatTile(
+                    label: 'فاشلة اليوم',
+                    value: available ? '${summary.todayFailed}' : 'غير متاح',
+                    color: scheme.error),
+                _StatTile(
+                    label: 'الأكثر نشاطاً',
+                    value: topUser,
+                    color: scheme.onSurface),
+              ],
+            ),
           ],
         ),
       ),
@@ -481,11 +579,11 @@ class _AuditTileState extends State<_AuditTile> {
     final scheme = Theme.of(context).colorScheme;
     final visual = auditVisualFor(entry);
     final title =
-        entry.description.isNotEmpty ? entry.description : entry.action;
+        entry.safeDescription.isNotEmpty ? entry.safeDescription : entry.action;
     final who = [
       if (entry.module.isNotEmpty) auditModuleLabel(entry.module),
       if (entry.role.isNotEmpty) auditRoleLabel(entry.role),
-      if (entry.userName.isNotEmpty) entry.userName,
+      if (entry.safeUserName.isNotEmpty) entry.safeUserName,
     ].join(' · ');
     final relative = auditRelativeTime(entry.timestamp, entry.timestampDisplay);
 
@@ -642,10 +740,20 @@ class _ErrorState extends StatelessWidget {
 }
 
 class _OfflineBanner extends StatelessWidget {
-  const _OfflineBanner();
+  const _OfflineBanner({this.cachedAt});
+
+  final DateTime? cachedAt;
 
   @override
   Widget build(BuildContext context) {
+    final loadedAt = cachedAt?.toLocal();
+    final timestamp = loadedAt == null
+        ? ''
+        : ' (آخر تحميل: ${loadedAt.year.toString().padLeft(4, '0')}-'
+            '${loadedAt.month.toString().padLeft(2, '0')}-'
+            '${loadedAt.day.toString().padLeft(2, '0')} '
+            '${loadedAt.hour.toString().padLeft(2, '0')}:'
+            '${loadedAt.minute.toString().padLeft(2, '0')})';
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
@@ -653,11 +761,13 @@ class _OfflineBanner extends StatelessWidget {
         color: Colors.orange.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(Icons.cloud_off, color: Colors.orange, size: 20),
-          SizedBox(width: 8),
-          Expanded(child: Text('أنت غير متصل، تعرض آخر بيانات محفوظة')),
+          const Icon(Icons.cloud_off, color: Colors.orange, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('أنت غير متصل، تعرض آخر بيانات محفوظة$timestamp'),
+          ),
         ],
       ),
     );

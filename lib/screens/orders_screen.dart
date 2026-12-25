@@ -56,6 +56,8 @@ class _OrdersScreenState extends State<OrdersScreen>
             OrderStatusMapper.approved,
             OrderStatusMapper.preparing,
             OrderStatusMapper.readyForShipping,
+            OrderStatusMapper.shipping,
+            OrderStatusMapper.delivered,
             OrderStatusMapper.completed,
           ]
         : [
@@ -65,6 +67,8 @@ class _OrdersScreenState extends State<OrdersScreen>
             OrderStatusMapper.approved,
             OrderStatusMapper.preparing,
             OrderStatusMapper.readyForShipping,
+            OrderStatusMapper.shipping,
+            OrderStatusMapper.delivered,
             OrderStatusMapper.completed,
             OrderStatusMapper.cancelled,
           ];

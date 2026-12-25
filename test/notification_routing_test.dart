@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orca_order/models/notification_model.dart';
 import 'package:orca_order/services/deep_link_service.dart';
 import 'package:orca_order/services/fcm_service.dart';
+import 'package:orca_order/services/local_notification_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -82,6 +83,98 @@ void main() {
     );
   });
 
+  test('foreground FCM content is hidden from another account', () {
+    expect(
+      FcmService.foregroundNotificationContent(
+        session: {'role': 'customer', 'user_id': 'customer-b'},
+        data: {
+          'target_role': 'customer',
+          'target_user_id': 'customer-a',
+        },
+        title: 'معلومات حساسة',
+        body: 'تفاصيل تخص الحساب أ',
+      ),
+      isNull,
+    );
+    expect(
+      FcmService.foregroundNotificationContent(
+        session: {'role': 'customer', 'user_id': 'customer-b'},
+        data: {'target_role': 'warehouse', 'target_user_id': 'customer-b'},
+        title: 'معلومات حساسة',
+        body: 'تفاصيل',
+      ),
+      isNull,
+    );
+  });
+
+  test('untargeted foreground messages use generic non-sensitive content', () {
+    expect(
+      FcmService.foregroundNotificationContent(
+        session: {'role': 'customer', 'user_id': 'customer-b'},
+        data: {'order_id': 'order-a'},
+        title: 'اسم العميل والمبلغ',
+        body: 'تفاصيل الطلب الحساسة',
+      ),
+      {
+        'title': 'إشعار جديد',
+        'body': 'لديك إشعار جديد في Orca Order.',
+      },
+    );
+    expect(
+      FcmService.foregroundNotificationContent(
+        session: null,
+        data: const {},
+      ),
+      isNull,
+    );
+  });
+
+  test('registration deduplication distinguishes session and target', () {
+    String key({
+      int generation = 1,
+      String type = 'fid',
+      String user = 'user-a',
+    }) =>
+        FcmService.registrationDeduplicationKey(
+          environment: 'firebase-app',
+          userId: user,
+          sessionGeneration: generation,
+          targetType: type,
+          installationId: 'installation',
+          force: false,
+        );
+
+    expect(key(), isNot(key(generation: 2)));
+    expect(key(), isNot(key(type: 'token')));
+    expect(key(), isNot(key(user: 'user-b')));
+    expect(
+      key(),
+      isNot(
+        FcmService.registrationDeduplicationKey(
+          environment: 'other-firebase-app',
+          userId: 'user-a',
+          sessionGeneration: 1,
+          targetType: 'fid',
+          installationId: 'installation',
+          force: false,
+        ),
+      ),
+    );
+    expect(
+      key(),
+      isNot(
+        FcmService.registrationDeduplicationKey(
+          environment: 'firebase-app',
+          userId: 'user-a',
+          sessionGeneration: 1,
+          targetType: 'fid',
+          installationId: 'installation',
+          force: true,
+        ),
+      ),
+    );
+  });
+
   test('logout clears notification routes queued for the previous account',
       () async {
     DeepLinkService.navigationReady = false;
@@ -94,5 +187,15 @@ void main() {
     DeepLinkService.clearSession();
     expect(DeepLinkService.hasPendingNotification, isFalse);
     expect(DeepLinkService.navigationReady, isFalse);
+  });
+
+  test('invalid local notification payloads are ignored safely', () {
+    expect(
+      LocalNotificationService.decodePayload('{"screenRoute":"/orders"}'),
+      {'screenRoute': '/orders'},
+    );
+    expect(LocalNotificationService.decodePayload('{invalid json'), isNull);
+    expect(LocalNotificationService.decodePayload('["not", "an", "object"]'),
+        isNull);
   });
 }

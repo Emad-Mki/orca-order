@@ -53,6 +53,9 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
 
     final generation = ++_fetchGeneration;
     _fetchingOrderId = orderId;
+    if (_currentOrder?.orderId != orderId) {
+      _clearOrderData();
+    }
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
@@ -71,7 +74,7 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
       try {
         final cached = await _orderRepository.getCachedOrderDetails(orderId);
         if (generation != _fetchGeneration) return;
-        if (cached != null) {
+        if (cached != null && cached.orderId == orderId) {
           _currentOrder = cached;
           _items = cached.items ?? [];
           _discount = cached.discount;
@@ -86,6 +89,11 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
       final order = await _orderRepository.getOrderDetails(orderId);
       if (generation != _fetchGeneration) return;
       if (order != null) {
+        if (order.orderId != orderId) {
+          throw const FormatException(
+            'استجابة تفاصيل الطلب لا تطابق الطلب المطلوب',
+          );
+        }
         _currentOrder = order;
         _items = order.items ?? [];
         _discount = order.discount;
@@ -93,13 +101,16 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
         _shipmentData = order.shipmentData;
         _isStale = _orderRepository.lastDetailFromCache;
         _errorMessage = _orderRepository.detailCacheError;
+      } else {
+        _clearOrderData();
       }
     } catch (e) {
       if (generation == _fetchGeneration) {
         _errorMessage = e.toString();
-        if (e is! ApiException || !e.transportFailure) {
-          _currentOrder = null;
-          _items = [];
+        if (e is ApiException && e.transportFailure) {
+          _isStale = _currentOrder?.orderId == orderId;
+        } else {
+          _clearOrderData();
         }
       }
     } finally {
@@ -108,6 +119,16 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void _clearOrderData() {
+    _currentOrder = null;
+    _items = [];
+    _isStale = false;
+    _discount = null;
+    _shippingCost = null;
+    _shipmentData = null;
+    _balanceInfo = null;
   }
 
   Future<bool> cancelOrder({String? reason}) async {
@@ -194,6 +215,8 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
   /// حفظ تسعير الطلب
   Future<bool> savePricing({
     required BuildContext context,
+    required String expectedOrderId,
+    List<OrderItem>? items,
     double? subtotal,
     double? total,
     String? discountInput,
@@ -202,7 +225,21 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
     bool submitForCustomer = false,
     bool confirmOfferPriceOverride = false,
   }) async {
-    if (_currentOrder == null) return false;
+    if (_currentOrder == null || _isLoading) return false;
+    final orderSnapshot = _currentOrder!;
+    if (orderSnapshot.orderId != expectedOrderId) {
+      _errorMessage = 'تغير الطلب أثناء التسعير؛ أعد تحميله قبل الحفظ.';
+      notifyListeners();
+      return false;
+    }
+    final orderId = orderSnapshot.orderId;
+    final fetchGeneration = _fetchGeneration;
+    final itemsSnapshot = List<OrderItem>.unmodifiable(items ?? _items);
+    if (itemsSnapshot.isEmpty) {
+      _errorMessage = 'لا يمكن إرسال تسعير طلب بلا بنود.';
+      notifyListeners();
+      return false;
+    }
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final currentUser = authProvider.currentUser;
@@ -223,13 +260,14 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
     try {
       final calculatedDiscount = calculateOrderDiscount(
         input: discountInput ??
-            _currentOrder!.discountInput ??
-            (_currentOrder!.discount?.toString() ?? ''),
-        subtotal: subtotal ?? _items.fold(0, (sum, item) => sum + item.total),
-        currencyDecimals: _currentOrder!.currencyDecimals ?? 2,
+            orderSnapshot.discountInput ??
+            (orderSnapshot.discount?.toString() ?? ''),
+        subtotal:
+            subtotal ?? itemsSnapshot.fold(0, (sum, item) => sum + item.total),
+        currencyDecimals: orderSnapshot.currencyDecimals ?? 2,
       );
       // تجهيز البيانات بالتنسيق الذي يتوقعه Backend
-      final itemsData = _items
+      final itemsData = itemsSnapshot
           .map((item) => {
                 'code': item.code,
                 'quantity_approved':
@@ -252,8 +290,8 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
               })
           .toList();
 
-      await _orderRepository.saveOrderPricing(
-        orderId: _currentOrder!.orderId,
+      final saved = await _orderRepository.saveOrderPricing(
+        orderId: orderId,
         items: itemsData,
         subtotal: subtotal,
         total: total,
@@ -265,9 +303,17 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
             ? {'confirm_offer_price_override': true}
             : null,
       );
+      if (!saved) {
+        throw StateError('رفض المستودع حفظ تسعير الطلب');
+      }
 
+      if (_currentOrder?.orderId != orderId ||
+          _fetchGeneration != fetchGeneration) {
+        return true;
+      }
+      _items = List<OrderItem>.of(itemsSnapshot);
       _discount = calculatedDiscount.amount;
-      _currentOrder = _currentOrder!.copyWith(
+      _currentOrder = orderSnapshot.copyWith(
         invoiceSubtotal: calculatedDiscount.subtotal,
         invoiceDiscount: calculatedDiscount.amount,
         invoiceNetTotal: calculatedDiscount.netTotal,
@@ -282,9 +328,12 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _isLoading = false;
-      _errorMessage = e.toString();
-      notifyListeners();
+      if (_currentOrder?.orderId == orderId &&
+          _fetchGeneration == fetchGeneration) {
+        _isLoading = false;
+        _errorMessage = e.toString();
+        notifyListeners();
+      }
       return false;
     }
   }
@@ -373,12 +422,11 @@ class OrderDetailProvider extends ChangeNotifier with AsyncSessionNotifier {
 
   /// إعادة تعيين البيانات
   void reset() {
-    _currentOrder = null;
-    _items = [];
-    _discount = null;
-    _shippingCost = null;
-    _shipmentData = null;
-    _balanceInfo = null;
+    ++_fetchGeneration;
+    _fetchRequest = null;
+    _fetchingOrderId = null;
+    _clearOrderData();
+    _isLoading = false;
     _errorMessage = null;
     notifyListeners();
   }

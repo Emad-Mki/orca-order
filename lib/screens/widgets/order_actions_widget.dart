@@ -37,6 +37,7 @@ class OrderActionsWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final normalizedStatus = status.trim().toLowerCase();
     final canPrice =
         PermissionHelper.hasPermission(userRole, AppPermission.priceOrder);
     final canApprove =
@@ -45,9 +46,11 @@ class OrderActionsWidget extends StatelessWidget {
         PermissionHelper.hasPermission(userRole, AppPermission.prepareOrder);
     final canShip =
         PermissionHelper.hasPermission(userRole, AppPermission.shipOrder);
+    final canDeliver =
+        PermissionHelper.hasPermission(userRole, AppPermission.deliverOrder);
     final canCancel =
         PermissionHelper.hasPermission(userRole, AppPermission.cancelOrder);
-    final canEdit = OrderEditPolicy.canEdit(userRole, status) &&
+    final canEdit = OrderEditPolicy.canEdit(userRole, normalizedStatus) &&
         (userRole == AppRole.customer ||
             userRole == AppRole.warehouse ||
             PermissionHelper.hasPermission(userRole, AppPermission.editOrder));
@@ -73,20 +76,20 @@ class OrderActionsWidget extends StatelessWidget {
         alignment: WrapAlignment.center,
         children: [
           // أزرار الإدارة (تسعير، اعتماد، إلخ)
-          if (canPrice && _isPricableStatus(status))
+          if (canPrice && _isPricableStatus(normalizedStatus))
             _buildActionButton(context, 'تسعير الفاتورة', Icons.attach_money,
                 Colors.blue, isBusy ? null : onPrice),
 
-          if (canApprove && _isApprovableStatus(status))
+          if (canApprove && _isApprovableStatus(normalizedStatus))
             _buildActionButton(context, 'اعتماد الطلب', Icons.check_circle,
                 Colors.green, isBusy ? null : onApprove),
 
-          if (canPrepare && _isPreparableStatus(status))
+          if (canPrepare && _isPreparableStatus(normalizedStatus))
             _buildActionButton(
               context,
               userRole == AppRole.warehouse
                   ? 'متابعة التعبئة'
-                  : status == 'approved'
+                  : normalizedStatus == 'approved'
                       ? 'بدء التجهيز'
                       : 'متابعة التعبئة',
               Icons.inventory_2,
@@ -94,17 +97,15 @@ class OrderActionsWidget extends StatelessWidget {
               isBusy ? null : onPrepare,
             ),
 
-          if (canShip && _isShippableStatus(status))
+          if (canShip && _isShippableStatus(normalizedStatus))
             _buildActionButton(context, 'شحن', Icons.local_shipping,
                 Colors.indigo, isBusy ? null : onShip),
 
-          if (canApprove &&
-              _isDeliverableStatus(
-                  status)) // Using canApprove as proxy for delivery/manage permissions for now
+          if (canDeliver && _isDeliverableStatus(normalizedStatus))
             _buildActionButton(context, 'تسليم', Icons.delivery_dining,
                 Colors.teal, isBusy ? null : onDeliver),
 
-          if (canCancel && _isCancellableStatus(status, userRole))
+          if (canCancel && _isCancellableStatus(normalizedStatus, userRole))
             _buildActionButton(
                 context,
                 isBusy ? 'جارٍ التنفيذ...' : 'إلغاء',
@@ -122,7 +123,7 @@ class OrderActionsWidget extends StatelessWidget {
                 isBusy ? null : onEdit),
 
           if (userRole == AppRole.customer &&
-              !OrderEditPolicy.canEdit(userRole, status))
+              !OrderEditPolicy.canEdit(userRole, normalizedStatus))
             Tooltip(
               message: 'التعديل متاح فقط قبل التسعير وأثناء مراجعة الطلب',
               child: Padding(
@@ -136,13 +137,14 @@ class OrderActionsWidget extends StatelessWidget {
             ),
 
           // تأكيد السعر للزبون (إذا كان له صلاحية معينة أو نستخدم canApprove للتبسيط)
-          if (userRole == AppRole.customer && _isConfirmableStatus(status))
+          if (userRole == AppRole.customer &&
+              _isConfirmableStatus(normalizedStatus))
             _buildActionButton(context, 'موافق على السعر', Icons.check,
                 Colors.green, isBusy ? null : onApprove),
 
           if (const {AppRole.admin, AppRole.manager, AppRole.accountant}
                   .contains(userRole) &&
-              _isConfirmableStatus(status))
+              _isConfirmableStatus(normalizedStatus))
             _buildActionButton(
               context,
               'تأكيد السعر نيابةً عن الزبون',
@@ -201,7 +203,6 @@ class OrderActionsWidget extends StatelessWidget {
   }
 
   bool _isCancellableStatus(String status, AppRole role) {
-    final normalized = status.trim().toLowerCase();
     if (role == AppRole.customer) {
       return const {
         'pending',
@@ -209,14 +210,14 @@ class OrderActionsWidget extends StatelessWidget {
         'processing',
         'customer_changed',
         'priced',
-      }.contains(normalized);
+      }.contains(status);
     }
     if (const {
       AppRole.admin,
       AppRole.manager,
       AppRole.accountant,
     }.contains(role)) {
-      return !const {'cancelled', 'canceled', 'deleted'}.contains(normalized);
+      return !const {'cancelled', 'canceled', 'deleted'}.contains(status);
     }
     return false;
   }

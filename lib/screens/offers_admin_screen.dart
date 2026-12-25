@@ -83,15 +83,15 @@ class _OffersAdminScreenState extends State<OffersAdminScreen> {
     }
   }
 
-  Future<void> _mutate(Map<String, dynamic> body) async {
-    if (_busy || _loading || !_authorized) return;
+  Future<String?> _mutate(Map<String, dynamic> body) async {
+    if (_busy || _loading || !_authorized) return 'تعذر بدء العملية الآن.';
     setState(() => _busy = true);
     try {
       await _post(body);
       offersRevision.value++;
-      if (!mounted) return;
+      if (!mounted) return null;
       await _load();
-      if (!mounted) return;
+      if (!mounted) return null;
       AppToast.show(
         context,
         _error == null
@@ -99,17 +99,20 @@ class _OffersAdminScreenState extends State<OffersAdminScreen> {
             : 'تم التغيير، لكن تعذر تحديث القائمة. حاول التحديث.',
         isError: _error != null,
       );
+      return null;
     } catch (e) {
+      final uncertain = e is ApiException && e.transportFailure;
+      final message = uncertain
+          ? 'تعذر تأكيد نتيجة العملية: $e. حدّث القائمة قبل إعادة المحاولة.'
+          : 'تعذر تنفيذ العملية: $e';
       if (mounted) {
-        final uncertain = e is ApiException && e.transportFailure;
         AppToast.show(
           context,
-          uncertain
-              ? 'تعذر تأكيد نتيجة العملية: $e. حدّث القائمة قبل إعادة المحاولة.'
-              : 'تعذر تنفيذ العملية: $e',
+          message,
           isError: true,
         );
       }
+      return message;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -119,18 +122,19 @@ class _OffersAdminScreenState extends State<OffersAdminScreen> {
       [Map<String, dynamic>? offer, bool duplicate = false]) async {
     if (_busy || _loading || _dialogOpen || !_authorized) return;
     _dialogOpen = true;
-    Map<String, dynamic>? result;
     try {
-      result = await Navigator.of(context).push<Map<String, dynamic>>(
+      await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => _OfferEditor(offer: offer, duplicate: duplicate),
+          builder: (_) => _OfferEditor(
+            offer: offer,
+            duplicate: duplicate,
+            onSave: (result) =>
+                _mutate({'action': 'offer_save', 'offer': result}),
+          ),
         ),
       );
     } finally {
       _dialogOpen = false;
-    }
-    if (result != null && mounted) {
-      await _mutate({'action': 'offer_save', 'offer': result});
     }
   }
 
@@ -428,9 +432,14 @@ class _BundleDraftItem {
 }
 
 class _OfferEditor extends StatefulWidget {
-  const _OfferEditor({this.offer, required this.duplicate});
+  const _OfferEditor({
+    this.offer,
+    required this.duplicate,
+    required this.onSave,
+  });
   final Map<String, dynamic>? offer;
   final bool duplicate;
+  final Future<String?> Function(Map<String, dynamic>) onSave;
 
   @override
   State<_OfferEditor> createState() => _OfferEditorState();
@@ -454,6 +463,8 @@ class _OfferEditorState extends State<_OfferEditor> {
   DateTime? _end;
   bool _invalidStart = false;
   bool _invalidEnd = false;
+  bool _saving = false;
+  String? _saveError;
 
   @override
   void initState() {
@@ -836,9 +847,33 @@ class _OfferEditorState extends State<_OfferEditor> {
     return result;
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
     final result = _buildOffer();
-    if (result != null) Navigator.pop(context, result);
+    if (result == null) return;
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      final error = await widget.onSave(result);
+      if (!mounted) return;
+      if (error == null) {
+        Navigator.pop(context);
+      } else {
+        setState(() {
+          _saving = false;
+          _saveError = error;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveError = 'تعذر حفظ العرض: $error';
+        });
+      }
+    }
   }
 
   @override
@@ -999,14 +1034,32 @@ class _OfferEditorState extends State<_OfferEditor> {
                 ),
               ),
             const SizedBox(height: 16),
+            if (_saveError != null) ...[
+              Text(
+                _saveError!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+              const SizedBox(height: 8),
+            ],
             OutlinedButton(
-              onPressed: () {
-                final offer = _buildOffer();
-                if (offer != null) _preview(context, offer, _product);
-              },
+              onPressed: _saving
+                  ? null
+                  : () {
+                      final offer = _buildOffer();
+                      if (offer != null) _preview(context, offer, _product);
+                    },
               child: const Text('معاينة العرض'),
             ),
-            FilledButton(onPressed: _submit, child: const Text('حفظ العرض')),
+            FilledButton(
+              onPressed: _saving ? null : _submit,
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('حفظ العرض'),
+            ),
           ]),
         ),
       ),

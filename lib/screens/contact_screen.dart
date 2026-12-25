@@ -18,6 +18,7 @@ class _ContactScreenState extends State<ContactScreen> {
   Map<String, dynamic> _contact = {};
   bool _loading = true;
   String? _error;
+  String? _cacheWarning;
 
   @override
   void initState() {
@@ -38,7 +39,11 @@ class _ContactScreenState extends State<ContactScreen> {
       // A damaged local cache should not prevent a server refresh.
     }
     try {
-      final content = await PublicAppContent.refresh();
+      final content = await PublicAppContent.refresh(
+        onCacheError: (error) {
+          if (mounted) setState(() => _cacheWarning = error.toString());
+        },
+      );
       if (!mounted) return;
       setState(() {
         _contact = _asMap(content['contact_info']);
@@ -58,6 +63,24 @@ class _ContactScreenState extends State<ContactScreen> {
       value is Map ? Map<String, dynamic>.from(value) : {};
 
   String _value(String key) => (_contact[key] ?? '').toString().trim();
+
+  bool get _hasValidMapUrl {
+    final uri = Uri.tryParse(_value('location_url'));
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return false;
+    const mapHosts = {
+      'maps.app.goo.gl',
+      'maps.google.com',
+      'goo.gl',
+      'google.com',
+      'www.google.com',
+      'maps.apple.com',
+      'openstreetmap.org',
+      'www.openstreetmap.org',
+    };
+    final host = uri.host.toLowerCase();
+    return mapHosts.contains(host) &&
+        (host != 'goo.gl' || uri.path.toLowerCase().startsWith('/maps'));
+  }
 
   Future<void> _open(String label, Uri uri) async {
     try {
@@ -189,16 +212,41 @@ class _ContactScreenState extends State<ContactScreen> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+            if (_cacheWarning != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  'تعذر تحديث النسخة المحلية؛ بيانات الخادم معروضة.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             if (_value('working_hours').isNotEmpty)
               _infoCard(Icons.schedule, 'ساعات العمل', _value('working_hours')),
             if (_value('address').isNotEmpty)
               _infoCard(
                   Icons.location_on_outlined, 'العنوان', _value('address')),
+            if (_value('location_name').isNotEmpty)
+              _locationCard(_value('location_name')),
           ],
         ),
       ),
     );
   }
+
+  Widget _locationCard(String name) => Card(
+        margin: const EdgeInsets.only(top: 8),
+        child: ListTile(
+          leading: const Icon(Icons.location_on_outlined),
+          title: Text(name),
+          trailing: _hasValidMapUrl ? const Icon(Icons.map_outlined) : null,
+          onTap: _hasValidMapUrl
+              ? () => _open(
+                    'الموقع على الخرائط',
+                    Uri.parse(_value('location_url')),
+                  )
+              : null,
+        ),
+      );
 
   Widget _channel({
     required IconData icon,

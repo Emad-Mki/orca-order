@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -62,6 +60,34 @@ void main() {
       expect(validateProductDraft(draft).containsKey('factor_2'), isTrue);
     });
 
+    test('unit names must be distinct after whitespace and case normalization',
+        () {
+      final secondUnit = ProductFormDraft(
+        code: '1',
+        name: 'n',
+        group: 'g',
+        subGroup: 's',
+        unit1: 'قطعة',
+        unit2: '  قطعة  ',
+        factor2: '12',
+        displayPrice: '1',
+      );
+      final thirdUnit = ProductFormDraft(
+        code: '1',
+        name: 'n',
+        group: 'g',
+        subGroup: 's',
+        unit1: 'piece',
+        unit2: 'Carton',
+        factor2: '12',
+        unit3: ' carton ',
+        factor3: '24',
+        displayPrice: '1',
+      );
+      expect(validateProductDraft(secondUnit)['unit_2'], isNotNull);
+      expect(validateProductDraft(thirdUnit)['unit_3'], isNotNull);
+    });
+
     test('quantity price and threshold must be provided together', () {
       final onlyPrice = ProductFormDraft(
         code: '1',
@@ -104,24 +130,52 @@ void main() {
       expect(format('0').text, '0');
     });
 
-    test('keeps a single decimal point and drops extra ones', () {
-      expect(format('1.2.3').text, '1.23');
+    test('normalizes Arabic and Persian numerals and Arabic decimal separator',
+        () {
+      expect(format('12٫5').text, '12.5');
+      expect(format('١٢٫٥').text, '12.5');
+      expect(format('۱۲٫۵').text, '12.5');
     });
 
-    test('strips non-numeric characters', () {
-      expect(format('12a-3').text, '123');
+    test('accepts properly grouped thousands separators', () {
+      expect(format('1,234.5').text, '1234.5');
+      expect(format('١٬٢٣٤٫٥').text, '1234.5');
+    });
+
+    test('rejects malformed or ambiguous values without changing their value',
+        () {
+      expect(format('12a-3').text, '12a-3');
+      expect(parseProductNumber(format('12a-3').text), isNull);
+      expect(format('12,5').text, '12,5');
+      expect(parseProductNumber(format('12,5').text), isNull);
+      expect(format('1,23').text, '1,23');
+      expect(parseProductNumber(format('1,23').text), isNull);
     });
 
     test('prefixes zero before a leading dot', () {
       expect(format('.5').text, '0.5');
+    });
+
+    test(
+        'preserves a pasted negative sign for validation instead of dropping it',
+        () {
+      expect(format('-5').text, '-5');
+      expect(
+        validateProductDraft(_validDraft(displayPrice: format('-5').text))
+            .containsKey('display_price'),
+        isTrue,
+      );
     });
   });
 
   group('parseProductNumber', () {
     test('parses numbers and rejects empty or invalid text', () {
       expect(parseProductNumber(' 12.5 '), 12.5);
+      expect(parseProductNumber('١٢٫٥'), 12.5);
+      expect(parseProductNumber('1,234.5'), 1234.5);
       expect(parseProductNumber(''), isNull);
       expect(parseProductNumber('abc'), isNull);
+      expect(parseProductNumber('12,5'), isNull);
     });
   });
 
@@ -227,6 +281,15 @@ void main() {
       expect(
         encodeProductImagePng(Uint8List.fromList([1, 2, 3, 4])),
         isNull,
+      );
+    });
+
+    test('rejects an oversized encoded source before decoding', () {
+      expect(
+        () => encodeProductImagePng(
+          Uint8List(maxProductImageSourceBytes + 1),
+        ),
+        throwsA(isA<FormatException>()),
       );
     });
   });

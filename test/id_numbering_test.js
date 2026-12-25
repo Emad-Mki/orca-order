@@ -76,9 +76,14 @@ function createBackend(options = {}) {
   makeSheet('Audit_Log', [['log_id']]);
   makeSheet('Sales_Invoice_Audit', [['audit_id']]);
   makeSheet('Notifications', [['notification_id']]);
-  makeSheet('Counters', [
-    ['prefix', 'series', 'year', 'last_number', 'updated_at'],
-  ]);
+  if (!options.omitCounters) {
+    makeSheet(
+      'Counters',
+      options.emptyCounters
+        ? []
+        : [['prefix', 'series', 'year', 'last_number', 'updated_at']],
+    );
+  }
 
   const context = {
     Date,
@@ -157,6 +162,22 @@ test('resumes from matching IDs already present without renumbering legacy rows'
   backend.sheets.get('Customers').rows.push(['CUS-A2600000007']);
   assert.equal(backend.context.generateId('CUS'), 'CUS-A2600000008');
   assert.equal(backend.sheets.get('Users').rows[1][0], 'USR-00001');
+});
+
+test('initializes a missing counter sheet with one header row', () => {
+  const backend = createBackend({ omitCounters: true });
+  assert.equal(backend.context.generateId('PAY'), 'PAY-A2600000001');
+  const rows = backend.sheets.get('Counters').rows;
+  assert.deepEqual(rows[0], ['prefix', 'series', 'year', 'last_number', 'updated_at']);
+  assert.equal(rows.length, 2);
+});
+
+test('initializes an empty counter sheet with one header row', () => {
+  const backend = createBackend({ emptyCounters: true });
+  assert.equal(backend.context.generateId('PAY'), 'PAY-A2600000001');
+  const rows = backend.sheets.get('Counters').rows;
+  assert.deepEqual(rows[0], ['prefix', 'series', 'year', 'last_number', 'updated_at']);
+  assert.equal(rows.length, 2);
 });
 
 test('rejects invalid prefixes, invalid batches, and exhausted sequences', () => {

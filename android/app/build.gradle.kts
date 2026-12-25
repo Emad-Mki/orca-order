@@ -63,7 +63,8 @@ android {
     }
 
     buildTypes {
-        release {
+        getByName("release") {
+            // Fallback to debug signing for local testing if production keys are not provided
             signingConfig = if (hasOriginalReleaseKey) {
                 signingConfigs.getByName("originalRelease")
             } else {

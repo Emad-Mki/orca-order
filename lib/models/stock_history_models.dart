@@ -55,21 +55,56 @@ class StockHistoryPage {
     required this.hasMore,
   });
 
-  factory StockHistoryPage.fromJson(Map<String, dynamic> json) {
+  factory StockHistoryPage.fromJson(
+    Map<String, dynamic> json, {
+    required String expectedCode,
+  }) {
+    final code = json['code']?.toString().trim() ?? '';
+    if (code.isEmpty || code != expectedCode.trim()) {
+      throw const FormatException('رمز المادة في استجابة السجل غير مطابق');
+    }
+
+    final page = _intOf(json['page']);
+    if (page == null || page < 1) {
+      throw const FormatException('رقم الصفحة في استجابة السجل غير صالح');
+    }
+
     final rows = json['items'];
+    if (rows is! List) {
+      throw const FormatException('قائمة حركات المخزون غير صالحة');
+    }
+    final items = <StockMovement>[];
+    for (final row in rows) {
+      if (row is! Map) {
+        throw const FormatException('إحدى حركات المخزون غير صالحة');
+      }
+      final movementJson = Map<String, dynamic>.from(row);
+      final movementId = movementJson['movement_id']?.toString().trim() ?? '';
+      final delta = _numOf(movementJson['delta']);
+      if (movementId.isEmpty || delta == null || !delta.isFinite) {
+        throw const FormatException(
+          'معرّف الحركة أو فرق الكمية في استجابة المخزون غير صالح',
+        );
+      }
+      items.add(StockMovement.fromJson(movementJson));
+    }
+
     return StockHistoryPage(
-      code: json['code']?.toString() ?? '',
-      items: rows is List
-          ? rows
-              .whereType<Map>()
-              .map((e) => StockMovement.fromJson(Map<String, dynamic>.from(e)))
-              .toList()
-          : const [],
+      code: code,
+      items: items,
       total: int.tryParse(json['total']?.toString() ?? '') ?? 0,
-      page: int.tryParse(json['page']?.toString() ?? '') ?? 1,
+      page: page,
       hasMore: json['has_more'] == true,
     );
   }
+}
+
+int? _intOf(dynamic value) {
+  if (value is int) return value;
+  if (value is num && value.isFinite && value == value.roundToDouble()) {
+    return value.toInt();
+  }
+  return int.tryParse(value?.toString() ?? '');
 }
 
 double? _numOf(dynamic value) {

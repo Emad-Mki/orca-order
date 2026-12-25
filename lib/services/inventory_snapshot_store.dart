@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,14 +27,39 @@ class InventorySnapshotStore {
     Map<String, dynamic> session, {
     String environment = 'production',
   }) async {
-    final identity =
-        session['user_id'] ?? session['customer_id'] ?? 'anonymous';
-    final prefix =
-        'inventory_snapshot_v1_${environment}_${identity.toString().replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_')}_';
+    final prefix = _accountPrefix(session, environment);
     final preferences = await SharedPreferences.getInstance();
     for (final key in preferences.getKeys()) {
-      if (key.startsWith(prefix)) await preferences.remove(key);
+      if (key.startsWith(prefix) ||
+          key.startsWith(_legacySessionPrefix(session, environment))) {
+        await preferences.remove(key);
+      }
     }
+  }
+
+  static String _digest(List<Object?> values) =>
+      sha256.convert(utf8.encode(jsonEncode(values))).toString();
+
+  static String _accountPrefix(
+    Map<String, dynamic> session,
+    String environment,
+  ) {
+    final identity =
+        session['user_id'] ?? session['customer_id'] ?? 'anonymous';
+    return 'inventory_snapshot_v2_${_digest([environment, identity])}_';
+  }
+
+  static String _legacySessionPrefix(
+    Map<String, dynamic> session,
+    String environment,
+  ) {
+    final identity =
+        session['user_id'] ?? session['customer_id'] ?? 'anonymous';
+    final sanitizedEnvironment =
+        environment.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
+    final sanitizedIdentity =
+        identity.toString().replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
+    return 'inventory_snapshot_v1_${sanitizedEnvironment}_${sanitizedIdentity}_';
   }
 
   static String _makeKey(
@@ -41,14 +67,13 @@ class InventorySnapshotStore {
     String resource,
     String environment,
   ) {
-    final identity = [
-      environment,
-      session['user_id'] ?? session['customer_id'] ?? 'anonymous',
+    final accountPrefix = _accountPrefix(session, environment);
+    final scopeDigest = _digest([
       session['role'] ?? 'anonymous',
       session['warehouse_id'] ?? session['branch_id'] ?? '',
       resource,
-    ].join('_');
-    return 'inventory_snapshot_v1_${identity.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_')}';
+    ]);
+    return '${accountPrefix}scope_$scopeDigest';
   }
 
   Future<InventorySnapshot<dynamic>?> read() async {

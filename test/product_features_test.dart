@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -296,6 +297,7 @@ void main() {
     var fileBytes = <int>[];
     final service = ProductShareService(
       download: (_) async => original,
+      cachedImage: (_) async => null,
       temporaryDirectory: () async => directory,
       cleanupDelay: Duration.zero,
       share: (params) async {
@@ -409,9 +411,18 @@ void main() {
     final driveProduct = product(
         imageUrl: 'https://drive.google.com/thumbnail?id=file1&sz=w600');
     var shares = 0;
+    var indexedCalls = 0;
+    final lookedUpCacheKeys = <String>[];
     final service = ProductShareService(
-      downloadIndexed: (_) async => bytes,
+      downloadIndexed: (_) async {
+        indexedCalls++;
+        return bytes;
+      },
       download: (_) async => throw StateError('unexpected network fallback'),
+      cachedImage: (key) async {
+        lookedUpCacheKeys.add(key);
+        return null;
+      },
       temporaryDirectory: () async => directory,
       cleanupDelay: Duration.zero,
       share: (params) async {
@@ -421,9 +432,19 @@ void main() {
       },
     );
     expect(await service.share(driveProduct), isTrue);
+    expect(indexedCalls, 1);
+    expect(lookedUpCacheKeys.first, driveProduct.imageUrl);
+    expect(
+      lookedUpCacheKeys,
+      contains('https://drive.google.com/thumbnail?id=file1&sz=w300'),
+    );
+    var networkCalls = 0;
     final cached = ProductShareService(
       downloadIndexed: (_) async => throw const FormatException('unavailable'),
-      download: (_) async => Uint8List.fromList('<!doctype html>'.codeUnits),
+      download: (_) async {
+        networkCalls++;
+        throw const FormatException('network must not be used on cache hit');
+      },
       cachedImage: (_) async => bytes,
       temporaryDirectory: () async => directory,
       cleanupDelay: Duration.zero,
@@ -433,8 +454,32 @@ void main() {
       },
     );
     expect(await cached.share(driveProduct), isTrue);
+    expect(networkCalls, 0);
     expect(shares, 2);
     await Future<void>.delayed(const Duration(milliseconds: 50));
+  });
+
+  test('image preparation has a total deadline across network fallbacks',
+      () async {
+    final indexedRequest = Completer<Uint8List>();
+    var networkCalls = 0;
+    final service = ProductShareService(
+      downloadIndexed: (_) => indexedRequest.future,
+      download: (_) async {
+        networkCalls++;
+        throw const FormatException('unexpected fallback');
+      },
+      cachedImage: (_) async => null,
+      imagePreparationTimeout: const Duration(milliseconds: 30),
+    );
+    final stopwatch = Stopwatch()..start();
+    final shared = await service.share(product(
+      imageUrl: 'https://drive.google.com/thumbnail?id=file1&sz=w600',
+    ));
+    stopwatch.stop();
+    expect(shared, isFalse);
+    expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 250)));
+    expect(networkCalls, 0);
   });
 
   testWidgets('product toolbar uses contrasting foreground', (tester) async {

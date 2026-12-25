@@ -86,6 +86,8 @@ void main() {
         );
     expect(valid(value), isTrue);
     expect(valid(value, quantity: 1), isFalse);
+    expect(valid(value, quantity: double.infinity), isFalse);
+    expect(valid(value, quantity: double.nan), isFalse);
     expect(valid(value, unit: 'قطعة'), isFalse);
     expect(valid(OrderOffer(offer(price: 0))), isFalse);
     expect(valid(OrderOffer({...offer(), 'status': 'paused'})), isFalse);

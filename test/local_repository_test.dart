@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orca_order/models/order_draft.dart';
+import 'package:orca_order/models/customer.dart';
 import 'package:orca_order/models/product.dart';
 import 'package:orca_order/repositories/local_repository.dart';
 import 'package:orca_order/services/database_service.dart';
@@ -31,6 +32,21 @@ void main() {
     final products = await repository.getProducts();
     expect(products.map((product) => product.code), ['updated']);
     expect(products.single.price, 4);
+  });
+
+  test('saving refreshed customers replaces stale snapshot rows', () async {
+    await repository.saveCustomers([
+      Customer(id: 'old', name: 'Old'),
+      Customer(id: 'current', name: 'Current'),
+    ]);
+
+    await repository.saveCustomers([
+      Customer(id: 'current', name: 'Updated'),
+    ]);
+
+    final customers = await repository.getCustomers();
+    expect(customers.map((customer) => customer.id), ['current']);
+    expect(customers.single.name, 'Updated');
   });
 
   test('clearing product cache preserves account drafts', () async {
@@ -67,6 +83,45 @@ void main() {
 
     final drafts = await repository.getAllDrafts();
     expect(drafts.single.items.single.originalProduct?.code, product.code);
+  });
+
+  test('a corrupt draft does not hide valid drafts or delete saved data',
+      () async {
+    final goodId = await repository.saveDraft(OrderDraft(
+      customerId: 'customer-1',
+      customerName: 'Good',
+      updatedAt: DateTime(2026),
+      items: const [],
+    ));
+    final badId = await repository.saveDraft(OrderDraft(
+      customerId: 'customer-2',
+      customerName: 'Damaged',
+      updatedAt: DateTime(2026),
+      items: [
+        DraftItem(
+          productCode: 'P-1',
+          productName: 'Item',
+          unit: 'piece',
+          quantity: 1,
+          price: 2,
+          originalProduct: _product('P-1', price: 2),
+        ),
+      ],
+    ));
+    await database.customStatement(
+      "UPDATE order_draft_items SET product_data_json = '{invalid' WHERE draft_id = ?",
+      [badId],
+    );
+
+    final drafts = await repository.getAllDrafts();
+    expect(drafts.map((draft) => draft.id), [goodId]);
+    expect(repository.lastDraftLoadWarning, contains('$badId'));
+    expect(
+      await (database.select(database.orderDrafts)
+            ..where((row) => row.id.equals(badId)))
+          .getSingleOrNull(),
+      isNotNull,
+    );
   });
 
   test('upgrades legacy draft items missing product_data_json', () async {

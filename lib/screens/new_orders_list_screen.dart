@@ -4,8 +4,7 @@ import '../models/order.dart';
 import '../repositories/order_repository.dart';
 import 'order_details_screen.dart';
 
-/// شاشة قائمة الطلبات الجديدة
-/// تعرض الطلبات الحديثة التي لم يتم قراءتها بعد (is_new = true أو is_read = false)
+/// Inbox of orders that are new or unread; the full order history is elsewhere.
 class NewOrdersListScreen extends StatefulWidget {
   const NewOrdersListScreen({super.key});
 
@@ -19,9 +18,10 @@ class _NewOrdersListScreenState extends State<NewOrdersListScreen> {
 
   List<Order> _allOrders = [];
   List<Order> _filteredOrders = [];
-  bool _isLoading = false;
+  bool _isLoading = true;
   String? _error;
   String _filterStatus = 'all'; // all, new, unread
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -31,40 +31,44 @@ class _NewOrdersListScreenState extends State<NewOrdersListScreen> {
 
   @override
   void dispose() {
+    _loadGeneration++;
     _searchController.dispose();
     super.dispose();
   }
 
   /// جلب الطلبات الجديدة
   Future<void> _loadOrders() async {
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
     try {
-      final allOrders = await _orderRepository.getOrders();
+      final allOrders = await _orderRepository.getOrders(forceRefresh: true);
       final newOrders = allOrders.where((order) {
         return order.isNew || !order.isRead;
       }).toList();
 
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _allOrders = newOrders;
-        _filteredOrders = newOrders;
+        _filteredOrders = _filterOrders();
         _isLoading = false;
       });
-
-      _applyFilters();
     } catch (e) {
-      setState(() {
-        _error = 'فشل جلب الطلبات الجديدة: $e';
-        _isLoading = false;
-      });
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _error = 'فشل جلب الطلبات الجديدة: $e';
+          _isLoading = false;
+        });
+      }
     }
   }
 
   /// تطبيق الفلاتر والبحث
-  void _applyFilters() {
+  List<Order> _filterOrders() {
     var filtered = _allOrders;
 
     if (_filterStatus == 'new') {
@@ -81,9 +85,11 @@ class _NewOrdersListScreenState extends State<NewOrdersListScreen> {
       }).toList();
     }
 
-    setState(() {
-      _filteredOrders = filtered;
-    });
+    return filtered;
+  }
+
+  void _applyFilters() {
+    setState(() => _filteredOrders = _filterOrders());
   }
 
   String _formatDate(DateTime? date) {

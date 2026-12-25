@@ -1,8 +1,11 @@
+import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/api_service.dart';
 import '../services/invoice_print_format.dart';
@@ -11,9 +14,14 @@ import '../utils/entity_ids.dart';
 import '../utils/app_toast.dart';
 import '../utils/number_utils.dart';
 import '../utils/permissions.dart';
+import '../utils/recoverable_write_queue.dart';
+import 'invoice_html_preview.dart';
 import 'sales_return_detail_screen.dart';
 
 String _text(dynamic value) => value == null ? '' : value.toString();
+
+bool _sameExchangeRate(double first, double second) =>
+    (first - second).abs() <= math.max(first.abs(), second.abs()) * 1e-12;
 
 class SalesReturnsScreen extends StatefulWidget {
   const SalesReturnsScreen({super.key});
@@ -29,6 +37,10 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
   List<Map<String, dynamic>> _unappliedReceipts = const [];
   String _search = '';
   String _statusFilter = 'all';
+  final Map<String, Map<String, dynamic>> _pendingApprovalRequests = {};
+  final Set<String> _approvingReturns = {};
+  final RecoverableWriteQueue _approvalRequestWrites = RecoverableWriteQueue();
+  bool _approvalRequestsLoaded = false;
 
   @override
   void initState() {
@@ -54,12 +66,13 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
     }).toList();
   }
 
-  void _openDetail(Map<String, dynamic> entry) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+  Future<void> _openDetail(Map<String, dynamic> entry) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
         builder: (_) => SalesReturnDetailScreen(entry: entry),
       ),
     );
+    if (changed == true && mounted) await _load();
   }
 
   Future<void> _load() async {
@@ -68,6 +81,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
       _error = null;
     });
     try {
+      await _loadPendingApprovalRequests();
       final response = await ApiService().sales.getSalesReturns();
       final values = response['returns'];
       final receipts = response['unapplied_receipts'];
@@ -92,6 +106,129 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
         _error = 'تعذر تحميل المرتجعات: $error';
         _loading = false;
       });
+    }
+  }
+
+  String get _approvalRequestsStorageKey {
+    final user = ApiService().currentUser;
+    final userId = (user?['user_id'] ?? user?['username'])?.toString().trim();
+    if (userId == null || userId.isEmpty) {
+      throw StateError('لا يمكن تحديد المستخدم لحفظ طلبات اعتماد المرتجعات');
+    }
+    return 'sales_return_pending_approvals_v1_'
+        '${base64Url.encode(utf8.encode(userId))}';
+  }
+
+  Future<void> _loadPendingApprovalRequests() async {
+    if (_approvalRequestsLoaded) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_approvalRequestsStorageKey);
+    if (raw != null && raw.isNotEmpty) {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        throw const FormatException(
+            'طلبات اعتماد المرتجعات المحفوظة غير صالحة');
+      }
+      for (final entry in decoded.entries) {
+        final value = entry.value;
+        if (value is! Map ||
+            value['client_request_id'] is! String ||
+            (value['client_request_id'] as String).isEmpty ||
+            value['allocations'] is! List) {
+          throw const FormatException('حمولة اعتماد مرتجع محفوظة غير صالحة');
+        }
+        final request = Map<String, dynamic>.from(value);
+        request['allocations'] = (value['allocations'] as List)
+            .map((allocation) => Map<String, dynamic>.from(allocation as Map))
+            .toList();
+        _pendingApprovalRequests[entry.key.toString()] = request;
+      }
+    }
+    _approvalRequestsLoaded = true;
+  }
+
+  Future<void> _savePendingApprovalRequests() async {
+    await _approvalRequestWrites.enqueue(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _approvalRequestsStorageKey;
+      if (_pendingApprovalRequests.isEmpty) {
+        final removed = await prefs.remove(key);
+        if (!removed) {
+          throw StateError('تعذر إزالة طلبات اعتماد المرتجعات المحلية');
+        }
+      } else {
+        final saved = await prefs.setString(
+          key,
+          jsonEncode(_pendingApprovalRequests),
+        );
+        if (!saved) {
+          throw StateError('تعذر حفظ طلبات اعتماد المرتجعات محليًا');
+        }
+      }
+    });
+  }
+
+  Future<void> _approveReturnRequest(
+    String returnId, {
+    List<Map<String, dynamic>>? allocations,
+    String reason = '',
+    required String failureMessage,
+  }) async {
+    if (!_approvingReturns.add(returnId)) return;
+    try {
+      await _loadPendingApprovalRequests();
+      var request = _pendingApprovalRequests[returnId];
+      if (request == null) {
+        if (allocations == null) {
+          throw StateError('لا يوجد طلب محفوظ لإعادة إرساله');
+        }
+        request = {
+          'client_request_id': ClientRequestId.create(),
+          'allocations': allocations,
+          'reason': reason,
+        };
+        _pendingApprovalRequests[returnId] = request;
+      }
+      await _savePendingApprovalRequests();
+      final requestAllocations = (request['allocations'] as List)
+          .map((allocation) => Map<String, dynamic>.from(allocation as Map))
+          .toList();
+      await ApiService().sales.approveSalesReturn(
+            returnId: returnId,
+            allocations: requestAllocations,
+            clientRequestId: request['client_request_id'] as String,
+            reason: request['reason']?.toString() ?? '',
+          );
+      _pendingApprovalRequests.remove(returnId);
+      try {
+        await _savePendingApprovalRequests();
+      } catch (_) {
+        _pendingApprovalRequests[returnId] = request;
+        rethrow;
+      }
+      if (mounted) await _load();
+    } on ApiException catch (error) {
+      var message = error.toString();
+      if (!error.retryable && !error.transportFailure) {
+        final request = _pendingApprovalRequests.remove(returnId);
+        if (request != null) {
+          try {
+            await _savePendingApprovalRequests();
+          } catch (clearError) {
+            _pendingApprovalRequests[returnId] = request;
+            message = '$message. تعذر إزالة طلب الإعادة المحلي: $clearError';
+          }
+        }
+      }
+      if (mounted) {
+        AppToast.show(context, '$failureMessage: $message', isError: true);
+      }
+    } catch (error) {
+      if (mounted) {
+        AppToast.show(context, '$failureMessage: $error', isError: true);
+      }
+    } finally {
+      _approvingReturns.remove(returnId);
     }
   }
 
@@ -152,6 +289,13 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
     final amount = double.tryParse('${header['net_total'] ?? ''}');
     final returnId = (header['return_id'] ?? '').toString();
     if (amount == null || amount < 0 || returnId.isEmpty) return;
+    if (_pendingApprovalRequests.containsKey(returnId)) {
+      await _approveReturnRequest(
+        returnId,
+        failureMessage: 'تعذر اعتماد/تسوية المرتجع',
+      );
+      return;
+    }
     try {
       final allocations = <Map<String, dynamic>>[];
       final effectiveAllocationType =
@@ -181,12 +325,11 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
           'amount_usd': amount,
         });
       }
-      await ApiService().sales.approveSalesReturn(
-            returnId: returnId,
-            allocations: allocations,
-            clientRequestId: ClientRequestId.create(),
-          );
-      await _load();
+      await _approveReturnRequest(
+        returnId,
+        allocations: allocations,
+        failureMessage: 'تعذر اعتماد/تسوية المرتجع',
+      );
     } catch (error) {
       if (!mounted) return;
       AppToast.show(context, 'تعذر اعتماد/تسوية المرتجع: $error',
@@ -234,6 +377,13 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
     final amount = double.tryParse('${header['net_total'] ?? ''}');
     final returnId = (header['return_id'] ?? '').toString();
     if (amount == null || amount <= 0 || returnId.isEmpty) return;
+    if (_pendingApprovalRequests.containsKey(returnId)) {
+      await _approveReturnRequest(
+        returnId,
+        failureMessage: 'تعذر صرف المرتجع',
+      );
+      return;
+    }
     try {
       final due = await _originalInvoiceDue(header);
       final invoiceCredit = amount < due ? amount : due;
@@ -269,6 +419,12 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
                     'يُخصم أولًا من الدين القائم: '
                     '${invoiceCredit.toStringAsFixed(usdDecimals)} USD. '
                     'المتبقي للصرف: ${refundUsd.toStringAsFixed(usdDecimals)} USD.',
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'المبلغ الفعلي المقرب يُسجل في الصندوق بعملته، بينما '
+                    'يبقى المقابل بالدولار مرجع تسوية المرتجع؛ يتحقق الخادم '
+                    'من توافقهما ويحسب سعر الصرف الفعلي.',
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -374,21 +530,19 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
         if (currency == 'SYP') 'exchange_rate': rate,
         'exchange_source': currency != 'SYP'
             ? 'payment_currency'
-            : configuredRate > 0 && rate == configuredRate
+            : configuredRate > 0 && _sameExchangeRate(rate, configuredRate)
                 ? 'sales_configuration'
                 : 'manual',
         'reference': selection['reference'],
       });
-      await ApiService().sales.approveSalesReturn(
-            returnId: returnId,
-            allocations: allocations,
-            clientRequestId: ClientRequestId.create(),
-            reason: selection['reference']!.isEmpty
-                ? 'رد نقدي للمرتجع $returnId'
-                : 'رد نقدي؛ مرجع ${selection['reference']}',
-          );
-      if (!mounted) return;
-      await _load();
+      await _approveReturnRequest(
+        returnId,
+        allocations: allocations,
+        reason: selection['reference']!.isEmpty
+            ? 'رد نقدي للمرتجع $returnId'
+            : 'رد نقدي؛ مرجع ${selection['reference']}',
+        failureMessage: 'تعذر صرف المرتجع',
+      );
     } catch (error) {
       if (!mounted) return;
       AppToast.show(context, 'تعذر صرف المرتجع: $error', isError: true);
@@ -1007,16 +1161,41 @@ class SalesReturnPdfScreen extends StatefulWidget {
   State<SalesReturnPdfScreen> createState() => _SalesReturnPdfScreenState();
 }
 
+class _SalesReturnPdfDocument {
+  const _SalesReturnPdfDocument(this.bytes, this.previewHtml);
+
+  final Uint8List bytes;
+  final String previewHtml;
+}
+
 class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
-  late final Future<Uint8List> _document = _generate();
+  late Future<_SalesReturnPdfDocument> _document;
   bool _exporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _document = _generate();
+  }
+
+  void _retryGeneration() {
+    setState(() {
+      _document = _generate();
+    });
+  }
 
   Future<void> _export({required bool print}) async {
     setState(() => _exporting = true);
     try {
-      final bytes = await _generate();
+      final document = await _document;
+      final bytes = document.bytes;
       final id = (widget.entry['header'] as Map?)?['return_id'] ?? '';
-      final filename = 'sales_return_$id.pdf';
+      final safeId = id
+          .toString()
+          .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final filename = 'invoice ${safeId.isEmpty ? 'invoice' : safeId}.pdf';
       if (print) {
         await Printing.layoutPdf(
             onLayout: (_) async => bytes,
@@ -1035,7 +1214,7 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
     }
   }
 
-  Future<Uint8List> _generate() async {
+  Future<_SalesReturnPdfDocument> _generate() async {
     final header =
         Map<String, dynamic>.from(widget.entry['header'] as Map? ?? const {});
     final items = (widget.entry['items'] as List? ?? const [])
@@ -1086,42 +1265,80 @@ class _SalesReturnPdfScreenState extends State<SalesReturnPdfScreen> {
       'net_total': header['net_total'] ?? 0,
       'items': items,
     };
-    final template = await ApiService().invoiceTemplateStore.current();
-    return SalesInvoicePdf.build(
+    final api = ApiService();
+    final template = await api.invoiceTemplateStore.current();
+    var currencyDecimals =
+        SalesInvoicePdf.parseCurrencyDecimals(header['currency_decimals']);
+    if (currencyDecimals == null) {
+      try {
+        final configuration = await api.sales.getConfiguration();
+        currencyDecimals = SalesInvoicePdf.currencyDecimalsFromConfiguration(
+          (header['currency'] ?? 'USD').toString(),
+          configuration,
+        );
+      } catch (error, stack) {
+        debugPrint(
+          'Sales return PDF currency configuration unavailable; '
+          'using 2 decimals: $error\n$stack',
+        );
+        currencyDecimals = 2;
+      }
+    }
+    final includeAccountantNotes = const {
+      AppRole.admin,
+      AppRole.manager,
+      AppRole.accountant
+    }.contains(PermissionHelper.fromString(
+        ApiService().currentUser?['role']?.toString() ?? ''));
+    final previewHtml = await SalesInvoicePdf.prepareHtml(
       document,
       template: template.toMap(),
       logoBytes: template.logoBytes,
+      currencyDecimals: currencyDecimals,
+      includeAccountantNotes: includeAccountantNotes,
     );
+    final bytes = await SalesInvoicePdf.buildFromHtml(previewHtml);
+    return _SalesReturnPdfDocument(bytes, previewHtml);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('فاتورة المرتجع PDF')),
-        body: FutureBuilder<Uint8List>(
+        body: FutureBuilder<_SalesReturnPdfDocument>(
           future: _document,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Center(
-                child: Text(SalesInvoicePdf.friendlyError(
-                    snapshot.error!, snapshot.stackTrace)),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        SalesInvoicePdf.friendlyError(
+                          snapshot.error!,
+                          snapshot.stackTrace,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        onPressed: _retryGeneration,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                ),
               );
             }
             if (!snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             }
-            final id = (widget.entry['header'] as Map?)?['return_id'] ?? '';
             return Column(children: [
               Expanded(
-                  child: PdfPreview(
-                build: (_) async => snapshot.data!,
-                initialPageFormat: PdfPageFormat.a4,
-                canChangePageFormat: false,
-                canChangeOrientation: false,
-                canDebug: false,
-                allowPrinting: false,
-                allowSharing: false,
-                pdfFileName: 'sales_return_$id.pdf',
-              )),
+                child: buildInvoiceHtmlPreview(snapshot.data!.previewHtml),
+              ),
               Wrap(spacing: 12, children: [
                 TextButton.icon(
                   onPressed: _exporting ? null : () => _export(print: true),

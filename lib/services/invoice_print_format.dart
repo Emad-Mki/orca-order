@@ -15,12 +15,14 @@ class InvoiceDecimal {
         .replaceAll(RegExp(r'\s|USD|SYP|\$', caseSensitive: false), '');
     final match = RegExp(r'^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$')
         .firstMatch(text);
-    if (match == null)
+    if (match == null) {
       throw FormatException('قيمة رقمية غير صالحة للطباعة: $value');
+    }
     final fraction = match[3] ?? '';
     final exponent = int.tryParse(match[4] ?? '0') ?? 0;
-    if (exponent.abs() > 100)
+    if (exponent.abs() > 100) {
       throw FormatException('قيمة رقمية كبيرة للغاية: $value');
+    }
     var coefficient = BigInt.parse('${match[1]}${match[2]}$fraction');
     var scale = fraction.length - exponent;
     if (scale < 0) {
@@ -45,6 +47,52 @@ class InvoiceDecimal {
   InvoiceDecimal operator *(InvoiceDecimal other) =>
       InvoiceDecimal(coefficient * other.coefficient, scale + other.scale);
 
+  BigInt minorUnits(int decimals, {bool ceiling = false}) {
+    if (decimals < 0 || decimals > 8) {
+      throw RangeError.range(decimals, 0, 8, 'decimals');
+    }
+    final divisor = BigInt.from(10).pow(scale);
+    final numerator = coefficient * BigInt.from(10).pow(decimals);
+    var units = numerator ~/ divisor;
+    if (ceiling &&
+        numerator > BigInt.zero &&
+        numerator.remainder(divisor) != BigInt.zero) {
+      units += BigInt.one;
+    } else if (!ceiling &&
+        (numerator.remainder(divisor).abs() * BigInt.from(2)) >= divisor) {
+      units += numerator.isNegative ? -BigInt.one : BigInt.one;
+    }
+    return units;
+  }
+
+  String formatAtScale(int decimals, {bool ceiling = false}) =>
+      formatScaled(minorUnits(decimals, ceiling: ceiling), decimals);
+
+  String formatExact() {
+    final negative = coefficient < BigInt.zero;
+    final digits = coefficient.abs().toString().padLeft(scale + 1, '0');
+    if (scale == 0) return '${negative ? '-' : ''}$digits';
+    final whole = digits.substring(0, digits.length - scale);
+    final fraction = digits.substring(digits.length - scale);
+    final trimmedFraction = fraction.replaceFirst(RegExp(r'0+$'), '');
+    if (trimmedFraction.isEmpty) return '${negative ? '-' : ''}$whole';
+    return '${negative ? '-' : ''}$whole.$trimmedFraction';
+  }
+
+  String formatExactWithoutRounding(int decimals) {
+    final exact = formatExact();
+    if (exact.contains('.')) {
+      final parts = exact.split('.');
+      final fraction = parts[1];
+      if (fraction.length < decimals) {
+        return '${parts[0]}.${fraction.padRight(decimals, '0')}';
+      }
+      return exact;
+    }
+    if (decimals == 0) return exact;
+    return '$exact.${'0' * decimals}';
+  }
+
   BigInt cents({bool ceiling = false, int increment = 1}) {
     final divisor = BigInt.from(10).pow(scale) * BigInt.from(increment);
     final numerator = coefficient * BigInt.from(100);
@@ -58,9 +106,19 @@ class InvoiceDecimal {
   }
 
   static String formatCents(BigInt cents) {
-    final negative = cents < BigInt.zero;
-    final digits = cents.abs().toString().padLeft(3, '0');
-    return '${negative ? '-' : ''}${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}';
+    return formatScaled(cents, 2);
+  }
+
+  static String formatScaled(BigInt units, int decimals) {
+    if (decimals < 0 || decimals > 8) {
+      throw RangeError.range(decimals, 0, 8, 'decimals');
+    }
+    if (decimals == 0) return units.toString();
+    final negative = units < BigInt.zero;
+    final digits = units.abs().toString().padLeft(decimals + 1, '0');
+    return '${negative ? '-' : ''}'
+        '${digits.substring(0, digits.length - decimals)}.'
+        '${digits.substring(digits.length - decimals)}';
   }
 
   String format({bool ceiling = false, int increment = 1}) =>
@@ -88,8 +146,9 @@ class InvoicePrintFormat {
           var hour = int.parse(localized[4] ?? '0');
           final suffix = (localized[7] ?? '').toUpperCase();
           if (suffix.isNotEmpty) {
-            if (hour < 1 || hour > 12)
+            if (hour < 1 || hour > 12) {
               throw FormatException('تاريخ غير صالح: $text');
+            }
             hour = hour % 12 + (suffix == 'م' || suffix == 'PM' ? 12 : 0);
           }
           date = DateTime.utc(
@@ -107,6 +166,19 @@ class InvoicePrintFormat {
             throw FormatException('تاريخ غير صالح: $text');
           }
         } else {
+          final isoDate =
+              RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]|$)').firstMatch(text);
+          if (isoDate != null) {
+            final year = int.parse(isoDate[1]!);
+            final month = int.parse(isoDate[2]!);
+            final day = int.parse(isoDate[3]!);
+            final calendarDate = DateTime.utc(year, month, day);
+            if (calendarDate.year != year ||
+                calendarDate.month != month ||
+                calendarDate.day != day) {
+              throw FormatException('تاريخ غير صالح: $text');
+            }
+          }
           final hasZone = RegExp(r'(?:Z|[+-]\d\d:?\d\d)$', caseSensitive: false)
               .hasMatch(text);
           final parsed = DateTime.tryParse(text);

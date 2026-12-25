@@ -15,6 +15,7 @@ class OrderItem {
   final double? finalPrice;
   final double? savedLineTotal;
   final String currency;
+  final String? priceCurrency;
   final String status;
   final String? customerNote;
   final String? accountantNote;
@@ -67,6 +68,7 @@ class OrderItem {
     required this.finalPrice,
     this.savedLineTotal,
     required this.currency,
+    this.priceCurrency,
     required this.status,
     this.customerNote,
     this.accountantNote,
@@ -143,6 +145,7 @@ class OrderItem {
       finalPrice: parseNullableDouble(json['final_price']),
       savedLineTotal: parseNullableDouble(json['total_price']),
       currency: textValue(json['currency'], fallback: 'USD'),
+      priceCurrency: _nullableText(json['price_currency']),
       status: textValue(json['status']),
       customerNote: _nullableText(json['customer_note'] ?? json['note']),
       accountantNote: _nullableText(json['accountant_note']),
@@ -229,6 +232,7 @@ class OrderItem {
       defaultPrice: unitPrice,
       finalPrice: null,
       currency: product.currency,
+      priceCurrency: product.priceCurrency,
       status: 'pending',
       stockAvailable: product.availableForSale,
       imageUrl: product.imageUrl,
@@ -304,6 +308,7 @@ class OrderItem {
     double? finalPrice,
     double? savedLineTotal,
     String? currency,
+    String? priceCurrency,
     String? status,
     String? customerNote,
     String? accountantNote,
@@ -351,6 +356,7 @@ class OrderItem {
       finalPrice: finalPrice ?? this.finalPrice,
       savedLineTotal: savedLineTotal ?? this.savedLineTotal,
       currency: currency ?? this.currency,
+      priceCurrency: priceCurrency ?? this.priceCurrency,
       status: status ?? this.status,
       customerNote: customerNote ?? this.customerNote,
       accountantNote: accountantNote ?? this.accountantNote,
@@ -404,6 +410,7 @@ class OrderItem {
         'final_price': finalPrice,
         'total_price': savedLineTotal,
         'currency': currency,
+        if (priceCurrency != null) 'price_currency': priceCurrency,
         'status': status,
         'customer_note': customerNote,
         'accountant_note': accountantNote,

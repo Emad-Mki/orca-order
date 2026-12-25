@@ -236,7 +236,7 @@ class OrderRepository {
       return orders;
     } catch (e) {
       lastFetchError = e.toString();
-      print('Error fetching orders: $e');
+      debugPrint('Error fetching orders: $e');
       if (_apiService.token != requestToken) rethrow;
       if (e is FormatException) rethrow;
 
@@ -349,7 +349,7 @@ class OrderRepository {
         orderNumber: (response['order_number'] ?? orderId).toString().trim(),
       );
     } catch (e) {
-      print('Error creating order: $e');
+      debugPrint('Error creating order: $e');
       rethrow;
     }
   }
@@ -380,16 +380,18 @@ class OrderRepository {
       bool proxyForCustomer = false}) async {
     try {
       // استخدام الخدمة المنفصلة للطلبات
-      final response = await _apiService.orders.updateOrderStatus(
-        orderId,
-        status,
-        reason: reason,
-        creditOverrideReason: creditOverrideReason,
-        proxyForCustomer: proxyForCustomer,
-      );
+      final response = status.trim().toLowerCase() == 'delivered'
+          ? await _apiService.orders.deliverOrder(orderId)
+          : await _apiService.orders.updateOrderStatus(
+              orderId,
+              status,
+              reason: reason,
+              creditOverrideReason: creditOverrideReason,
+              proxyForCustomer: proxyForCustomer,
+            );
       return response['ok'] == true || response['success'] == true;
     } catch (e) {
-      print('Error updating order status: $e');
+      debugPrint('Error updating order status: $e');
       rethrow;
     }
   }
@@ -462,7 +464,7 @@ class OrderRepository {
       );
       return response['ok'] == true || response['success'] == true;
     } catch (e) {
-      print('Error saving order pricing: $e');
+      debugPrint('Error saving order pricing: $e');
       rethrow;
     }
   }

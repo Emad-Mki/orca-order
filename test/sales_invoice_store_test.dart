@@ -132,12 +132,19 @@ void main() {
     expect((await store.list()).length, 2);
   });
 
-  test('rejects corrupt cache instead of replacing it', () async {
+  test('quarantines corrupt cache and rebuilds it from a valid response',
+      () async {
     await store.merge([invoice('one')]);
     final file = (await directory.list().toList()).single as File;
     await file.writeAsString('not json');
     await expectLater(store.list(), throwsFormatException);
-    await expectLater(store.merge([invoice('two')]), throwsFormatException);
-    expect(await file.readAsString(), 'not json');
+    await store.merge([invoice('two')]);
+    expect(await store.list(), [invoice('two')]);
+    final files = await directory.list().toList();
+    expect(files, hasLength(2));
+    final quarantine = files.whereType<File>().singleWhere(
+          (entry) => entry.path.contains('.corrupt-'),
+        );
+    expect(await quarantine.readAsString(), 'not json');
   });
 }

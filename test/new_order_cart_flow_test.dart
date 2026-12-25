@@ -133,6 +133,17 @@ void main() {
     );
   }
 
+  Future<void> confirmOrderReview(WidgetTester tester) async {
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ملخص الطلب'), findsOneWidget);
+    await tester.tap(find.text('تأكيد الطلب'));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
   testWidgets('initial product addition merges matching line and persists',
       (tester) async {
     tester.view.physicalSize = const Size(390, 950);
@@ -306,8 +317,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
-    expect(find.text('تأكيد الطلب'), findsNothing);
-    expect(find.text('تعديل محتويات السلة'), findsNothing);
+    await confirmOrderReview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -320,6 +330,7 @@ void main() {
     expect(find.textContaining('نتيجة الإرسال غير مؤكدة'), findsOneWidget);
 
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmOrderReview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -367,6 +378,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmOrderReview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -405,6 +417,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmOrderReview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();
@@ -455,6 +468,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد وإرسال'));
+    await confirmOrderReview(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)));
     await tester.pumpAndSettle();

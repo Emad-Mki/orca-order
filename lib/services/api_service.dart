@@ -15,6 +15,9 @@ import '../utils/permissions.dart';
 import 'invoice_template_store.dart';
 import 'inventory_snapshot_store.dart';
 import 'sham_cash_service.dart';
+import 'currency_service.dart';
+import 'vouchers_api.dart';
+import 'audit_log_storage.dart';
 
 class ApiException implements Exception {
   final String code;
@@ -35,6 +38,39 @@ class ApiException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class CurrencyApiService {
+  CurrencyApiService(this._apiService);
+
+  final ApiService _apiService;
+
+  Future<Map<String, dynamic>> getSettings() =>
+      _apiService.post({'action': 'currency_settings_get'});
+
+  Future<Map<String, dynamic>> updateSettings(
+    Map<String, dynamic> settings,
+  ) =>
+      _apiService.post({
+        'action': 'currency_settings_update',
+        ...settings,
+      });
+
+  Future<List<ExchangeRate>> getRateHistory() async {
+    final response =
+        await _apiService.post({'action': 'exchange_rate_history'});
+    final rows = response['rates'];
+    if (rows is! List) {
+      throw const ApiException(
+        code: 'INVALID_RESPONSE',
+        message: 'استجابة سجل أسعار الصرف غير صالحة',
+      );
+    }
+    return rows
+        .whereType<Map>()
+        .map((row) => ExchangeRate.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
 }
 
 class _TimedProductResponse {
@@ -333,6 +369,13 @@ class OrderApiService {
     });
   }
 
+  // The server stores read state on the order itself, shared by staff.
+  Future<Map<String, dynamic>> markOrderAsRead(String orderId) =>
+      _apiService.post({
+        'action': 'markOrderAsRead',
+        'order_id': orderId,
+      }, useCache: false);
+
   /// إنشاء طلب جديد
   Future<Map<String, dynamic>> createOrder(
       Map<String, dynamic> orderData) async {
@@ -363,6 +406,13 @@ class OrderApiService {
       if (creditOverrideReason != null)
         'credit_override_reason': creditOverrideReason,
       if (proxyForCustomer) 'proxy_for_customer': true,
+    });
+  }
+
+  Future<Map<String, dynamic>> deliverOrder(String orderId) async {
+    return _apiService.post({
+      'action': 'deliver_order',
+      'order_id': orderId,
     });
   }
 
@@ -600,16 +650,29 @@ class AuthApiService {
       ..['id'] = rawSession['id'] ?? rawSession['user_id']
       ..['full_name'] = rawSession['full_name'] ?? rawSession['name']
       ..['name'] = rawSession['name'] ?? rawSession['full_name'];
+
+    // 1. تثبيت الجلسة الأساسية (حالة حرجة)
     await _apiService.setSession(session['token'] as String, session);
-    await _apiService._secureStorage.write(
-      key: 'orca_last_username',
-      value: username,
-    );
+
+    // 2. العمليات التيسيرية (فشلها لا يجب أن يوقف الدخول لكن يتم التعامل معه)
+    try {
+      await _apiService._secureStorage.write(
+        key: 'orca_last_username',
+        value: username,
+      );
+    } catch (e) {
+      debugPrint('Warning: Could not save last username: $e');
+    }
+
     if (rotatedBiometricToken != null) {
       try {
         await _writeBiometricCredentials(username, rotatedBiometricToken);
-      } on PlatformException {
-        await forgetBiometricData();
+      } catch (e) {
+        debugPrint('Warning: Could not update biometric credentials: $e');
+        // في حال فشل تحديث البصمة، نفضل مسحها محلياً لتجنب حالة غير متسقة
+        try {
+          await forgetBiometricData();
+        } catch (_) {}
       }
     }
     return session;
@@ -659,21 +722,73 @@ class AuthApiService {
     }
     final username = _apiService._currentUser?['username']?.toString() ?? '';
     try {
+      // 1. كتابة بيانات الاعتماد المحمية (الخطوة الأكثر عرضة للفشل بسبب القيود الأمنية)
       await _writeBiometricCredentials(username, token);
-      await _apiService._secureStorage.write(
-        key: 'orca_biometric_enabled',
-        value: 'true',
-      );
+
+      // 2. كتابة اسم المستخدم المرتبط
       await _apiService._secureStorage.write(
         key: 'orca_biometric_username',
         value: username,
       );
-    } on PlatformException {
+
+      // 3. علامة التفعيل (آخر خطوة لضمان عدم اعتماد الحالة قبل اكتمال الحفظ)
+      await _apiService._secureStorage.write(
+        key: 'orca_biometric_enabled',
+        value: 'true',
+      );
+    } catch (e) {
+      debugPrint('Biometric local storage failed: $e');
+      // تنظيف الآثار المحلية؛ يُكمل الإبطال الخادمي حتى لو فشل التنظيف
+      try {
+        await forgetBiometricData();
+      } catch (cleanupError) {
+        debugPrint('Warning: Local biometric cleanup failed: $cleanupError');
+      }
+      final revoked = await _revokeRemoteBiometric(deviceId);
+      if (e is PlatformException) rethrow;
+      throw ApiException(
+        code: 'BIOMETRIC_LOCAL_STORAGE_FAILED',
+        message: revoked
+            ? 'تم تسجيل الاعتماد ولكن تعذر حفظه محلياً: $e'
+            : 'تعذر حفظ البصمة محلياً، ولم يُؤكَّد إبطال الاعتماد على الخادم.',
+      );
+    }
+  }
+
+  static const _revokePendingKey = 'orca_biometric_revoke_pending';
+
+  /// يعيد true إذا بقي إبطال اعتماد البصمة على الخادم غير مؤكد.
+  Future<bool> biometricRevocationPending() async =>
+      await _apiService._secureStorage.read(key: _revokePendingKey) != null;
+
+  /// يحاول إبطال الاعتماد المعلق على الخادم، ويعيد true عند التأكيد.
+  Future<bool> retryPendingBiometricRevoke() async {
+    final deviceId =
+        await _apiService._secureStorage.read(key: _revokePendingKey);
+    if (deviceId == null) return true;
+    if (_apiService.token == null) return false;
+    return _revokeRemoteBiometric(deviceId);
+  }
+
+  /// يرسل الإبطال للخادم، ويحفظ علامة الإبطال المعلق عند الفشل.
+  /// يعيد true فقط عند تأكيد الإبطال.
+  Future<bool> _revokeRemoteBiometric(String deviceId) async {
+    try {
       await _apiService.post({
         'action': 'biometric_credential_forget',
         'device_id': deviceId,
       });
-      rethrow;
+      await _apiService._secureStorage.delete(key: _revokePendingKey);
+      return true;
+    } catch (error) {
+      debugPrint('Warning: Could not confirm server-side revocation: $error');
+      try {
+        await _apiService._secureStorage
+            .write(key: _revokePendingKey, value: deviceId);
+      } catch (markError) {
+        debugPrint('Warning: Could not persist pending revocation: $markError');
+      }
+      return false;
     }
   }
 
@@ -773,15 +888,18 @@ class AuthApiService {
     await _apiService._secureStorage.delete(key: 'orca_biometric_prompted');
   }
 
-  Future<void> forgetBiometricCredential() async {
+  /// يعيد true عند تأكيد الإبطال على الخادم، ويمسح الآثار المحلية دائمًا.
+  Future<bool> forgetBiometricCredential() async {
     final deviceId = await _apiService._stableDeviceId();
+    var revoked = false;
     if (_apiService.token != null) {
-      await _apiService.post({
-        'action': 'biometric_credential_forget',
-        'device_id': deviceId,
-      });
+      revoked = await _revokeRemoteBiometric(deviceId);
+    } else {
+      await _apiService._secureStorage
+          .write(key: _revokePendingKey, value: deviceId);
     }
     await forgetBiometricData();
+    return revoked;
   }
 
   static const FlutterSecureStorage _biometricStorage = FlutterSecureStorage(
@@ -801,7 +919,6 @@ class AuthApiService {
     String? deviceId,
     bool keepBiometrics = false,
   }) async {
-    Object? logoutError;
     final biometricDeviceId = await _apiService._stableDeviceId();
     if (_apiService.token != null && !keepBiometrics) {
       try {
@@ -810,7 +927,8 @@ class AuthApiService {
           'device_id': biometricDeviceId,
         });
       } catch (error) {
-        logoutError = error;
+        debugPrint(
+            'Warning: Biometric revocation failed during logout: $error');
       }
     }
     try {
@@ -821,13 +939,12 @@ class AuthApiService {
         });
       }
     } catch (error) {
-      logoutError ??= error;
+      debugPrint('Warning: Server-side logout failed: $error');
     }
 
     await _apiService.setSession(null);
     if (!keepBiometrics) await forgetBiometricData();
     await ApiService._cacheManager.emptyCache();
-    if (logoutError != null) throw logoutError;
     return {'success': true};
   }
 
@@ -1052,6 +1169,23 @@ class AdminApiService {
     );
   }
 
+  /// تسجيل جلسة جرد تشمل المواد المطابقة والفروقات دون تعديل المخزون.
+  Future<Map<String, dynamic>> createStocktakeSession({
+    required String requestId,
+    required String note,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    return _apiService.post(
+      {
+        'action': 'stocktake_session_create',
+        'request_id': requestId,
+        'note': note,
+        'items': items,
+      },
+      useCache: false,
+    );
+  }
+
   /// قائمة دفعات المخزون (المدير يرى الكل، غيره دفعاته فقط)
   Future<Map<String, dynamic>> getStockBatches({
     String status = 'all',
@@ -1130,7 +1264,7 @@ class AdminApiService {
   }
 }
 
-class SalesApiService {
+class SalesApiService implements VouchersApi {
   final ApiService _apiService;
 
   SalesApiService(this._apiService);
@@ -1192,6 +1326,7 @@ class SalesApiService {
       _apiService.post({'action': 'payment_voucher_create', ...voucher});
 
   /// قائمة السندات الموحدة (قبض ودفع) مع فلاتر وصفحات وملخص
+  @override
   Future<Map<String, dynamic>> getVouchers({
     int page = 1,
     int pageSize = 30,
@@ -1210,7 +1345,15 @@ class SalesApiService {
   }) =>
       _apiService.post({'action': 'voucher_summary', ...filters});
 
+  @override
+  Future<Map<String, dynamic>> getVoucherById(String paymentId) =>
+      _apiService.post({
+        'action': 'voucher_get_by_id',
+        'payment_id': paymentId,
+      }, useCache: false);
+
   /// إلغاء سند (عكس الحركة) — المدير والمحاسب فقط، والخادم يتحقق من الصلاحية
+  @override
   Future<Map<String, dynamic>> reversePayment({
     required String paymentId,
     required String reason,
@@ -1264,6 +1407,7 @@ class SalesApiService {
     required String reason,
     double? exchangeRate,
     required String clientRequestId,
+    String? expectedSessionToken,
   }) =>
       _apiService.post({
         'action': 'cash_box_opening_balance',
@@ -1273,7 +1417,7 @@ class SalesApiService {
         'reason': reason,
         if (exchangeRate != null) 'exchange_rate': exchangeRate,
         'client_request_id': clientRequestId,
-      });
+      }, expectedSessionToken: expectedSessionToken);
 
   Future<List<Map<String, dynamic>>> getSalespeople() async {
     final response = await _apiService.post({'action': 'salespeople_list'});
@@ -1406,6 +1550,7 @@ class SalesApiService {
     String? financialStatus,
     String? customerId,
     String? sellerId,
+    bool receiptBalances = false,
   }) =>
       _apiService.post({
         'action': 'sales_invoice_list',
@@ -1417,6 +1562,7 @@ class SalesApiService {
         if (financialStatus != null) 'financial_status': financialStatus,
         if (customerId != null) 'customer_id': customerId,
         if (sellerId != null) 'seller_id': sellerId,
+        if (receiptBalances) 'receipt_balances': true,
       });
 
   Future<Map<String, dynamic>> getSummary({
@@ -1438,6 +1584,15 @@ class NotificationApiService {
   final ApiService _apiService;
 
   NotificationApiService(this._apiService);
+
+  Future<Map<String, dynamic>> previewNotification(
+    Map<String, dynamic> data,
+  ) async {
+    return _apiService.post({
+      'action': 'notification_preview',
+      ...data,
+    }, useCache: false);
+  }
 
   Future<Map<String, dynamic>> getNotifications({String? sinceTime}) async {
     return _apiService.post({
@@ -1489,6 +1644,7 @@ class ApiService {
   late final AuthApiService auth;
   late final AdminApiService admin;
   late final SalesApiService sales;
+  late final CurrencyApiService currency;
   late final NotificationApiService notifications;
 
   String? _sessionToken;
@@ -1539,6 +1695,7 @@ class ApiService {
     auth = AuthApiService(this);
     admin = AdminApiService(this);
     sales = SalesApiService(this);
+    currency = CurrencyApiService(this);
     notifications = NotificationApiService(this);
   }
 
@@ -1692,22 +1849,49 @@ class ApiService {
     final previousProductsCacheKey = _productsCacheKey;
     final previousSessionUser =
         Map<String, dynamic>.from(_currentUser ?? const {});
+    final previousAuditScope =
+        AuditLogStorage.scopeIdentity(_currentUser, previousToken);
     final previousUserId = _currentUser?['user_id']?.toString();
     final previousCustomerId = _currentUser?['customer_id']?.toString();
+    final previousRole = _currentUser?['role']?.toString();
     final prefs = await SharedPreferences.getInstance();
-    if (token == null) {
-      _sessionToken = null;
-      _currentUser = null;
-      await _secureStorage.delete(key: 'orca_session');
-    } else {
-      final sessionUser = Map<String, dynamic>.from(user ?? _currentUser ?? {});
-      sessionUser['token'] = token;
-      await _secureStorage.write(
-        key: 'orca_session',
-        value: jsonEncode({'token': token, 'user': sessionUser}),
-      );
-      _sessionToken = token;
-      _currentUser = sessionUser;
+    try {
+      if (token == null) {
+        _sessionToken = null;
+        _currentUser = null;
+        await _secureStorage.delete(key: 'orca_session');
+      } else {
+        final sessionUser =
+            Map<String, dynamic>.from(user ?? _currentUser ?? {});
+        sessionUser['token'] = token;
+        await _secureStorage.write(
+          key: 'orca_session',
+          value: jsonEncode({'token': token, 'user': sessionUser}),
+        );
+        _sessionToken = token;
+        _currentUser = sessionUser;
+      }
+    } finally {
+      if (previousToken != _sessionToken ||
+          previousUserId != _currentUser?['user_id']?.toString() ||
+          previousCustomerId != _currentUser?['customer_id']?.toString() ||
+          previousRole != _currentUser?['role']?.toString()) {
+        ShamCashService.changes.value++;
+      }
+      final currentAuditScope =
+          AuditLogStorage.scopeIdentity(_currentUser, _sessionToken);
+      if (token == null || previousAuditScope != currentAuditScope) {
+        AuditLogStorage.sessionChanges.value++;
+        try {
+          await AuditLogStorage.purgeSession(previousAuditScope);
+        } catch (error) {
+          debugPrint('Audit cache cleanup failed: $error');
+          throw const ApiException(
+            code: 'AUDIT_CACHE_DELETE_FAILED',
+            message: 'تعذر حذف بيانات سجل التدقيق المحلية',
+          );
+        }
+      }
     }
     if (previousToken != _sessionToken) products.clearCachedResponses();
     if (previousToken != null &&
@@ -1729,6 +1913,7 @@ class ApiService {
     if (previousToken != null &&
         (previousToken != token ||
             changedIdentity ||
+            previousRole != _currentUser?['role']?.toString() ||
             !ShamCashService.canView)) {
       try {
         await ShamCashService.clear(previousToken);
@@ -1884,6 +2069,7 @@ class ApiService {
     Map<String, dynamic> body, {
     bool useCache = true,
     bool forceRefresh = false,
+    String? expectedSessionToken,
   }) async {
     final requestedAction = body['action']?.toString();
     if (requestedAction == null || requestedAction.isEmpty) {
@@ -1902,12 +2088,20 @@ class ApiService {
     const publicActions = {'login', 'login_status', 'biometric_login'};
     if (!publicActions.contains(action)) {
       final token = _sessionToken;
+      if (expectedSessionToken != null && token != expectedSessionToken) {
+        throw const ApiException(
+          code: 'SESSION_CHANGED',
+          message: 'تغيرت الجلسة أثناء تحميل البيانات',
+        );
+      }
       if (token == null || token.isEmpty) {
         throw const ApiException(
           code: 'AUTH_REQUIRED',
           message: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً',
         );
       }
+      // مسار انتقالي: يبقى الرمز في الحمولة لأن Apps Script (doPost) لا يقرأ ترويسات HTTP.
+      // الهدف لاحقاً نقله إلى ترويسة Authorization بعد تعديل الخادم والعميل معاً.
       requestBody.remove('sessionToken');
       requestBody['token'] = token;
     } else {

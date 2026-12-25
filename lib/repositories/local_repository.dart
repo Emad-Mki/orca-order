@@ -19,6 +19,9 @@ class LocalRepository {
   }
 
   String get draftScope => '$_env\u0000$_accountId';
+  String? lastDraftLoadWarning;
+  List<int> _invalidDraftIds = const [];
+  List<int> get invalidDraftIds => List<int>.unmodifiable(_invalidDraftIds);
 
   // Products
   Future<void> saveProducts(List<Product> products) async {
@@ -127,6 +130,8 @@ class LocalRepository {
   }
 
   Future<List<OrderDraft>> getAllDrafts() async {
+    lastDraftLoadWarning = null;
+    _invalidDraftIds = const [];
     final query = _db.select(_db.orderDrafts)
       ..where(
           (t) => t.environment.equals(_env) & t.accountId.equals(_accountId))
@@ -136,46 +141,56 @@ class LocalRepository {
 
     final rows = await query.get();
     List<OrderDraft> drafts = [];
+    final invalidDraftIds = <int>[];
 
     for (var row in rows) {
-      final itemsQuery = _db.select(_db.orderDraftItems)
-        ..where((t) => t.draftId.equals(row.id));
-      final itemRows = await itemsQuery.get();
+      try {
+        final itemsQuery = _db.select(_db.orderDraftItems)
+          ..where((t) => t.draftId.equals(row.id));
+        final itemRows = await itemsQuery.get();
 
-      drafts.add(OrderDraft(
-        id: row.id,
-        customerId: row.customerId,
-        customerName: row.customerName,
-        note: row.note,
-        updatedAt: row.updatedAt,
-        currency: row.currency,
-        customTitle: row.customTitle,
-        clientRequestId: row.clientRequestId,
-        items: itemRows.map((i) {
-          final snapshot = i.productDataJson == null
-              ? null
-              : Map<String, dynamic>.from(jsonDecode(i.productDataJson!));
-          return DraftItem(
-            id: i.id,
-            productCode: i.productCode,
-            productName: i.productName,
-            unit: i.unit,
-            quantity: i.quantityMicros / 1000000,
-            price: i.priceMicros / 1000000,
-            note: i.note,
-            originalProduct:
-                snapshot != null && snapshot['_draft_no_product'] != true
-                    ? Product.fromJson(snapshot)
-                    : null,
-            offer: snapshot?['_draft_offer'] is Map
-                ? OrderOffer(
-                    Map<String, dynamic>.from(snapshot!['_draft_offer']))
-                : null,
-            expectedUnitPrice:
-                (snapshot?['_draft_expected_unit_price'] as num?)?.toDouble(),
-          );
-        }).toList(),
-      ));
+        drafts.add(OrderDraft(
+          id: row.id,
+          customerId: row.customerId,
+          customerName: row.customerName,
+          note: row.note,
+          updatedAt: row.updatedAt,
+          currency: row.currency,
+          customTitle: row.customTitle,
+          clientRequestId: row.clientRequestId,
+          items: itemRows.map((i) {
+            final snapshot = i.productDataJson == null
+                ? null
+                : Map<String, dynamic>.from(jsonDecode(i.productDataJson!));
+            return DraftItem(
+              id: i.id,
+              productCode: i.productCode,
+              productName: i.productName,
+              unit: i.unit,
+              quantity: i.quantityMicros / 1000000,
+              price: i.priceMicros / 1000000,
+              note: i.note,
+              originalProduct:
+                  snapshot != null && snapshot['_draft_no_product'] != true
+                      ? Product.fromJson(snapshot)
+                      : null,
+              offer: snapshot?['_draft_offer'] is Map
+                  ? OrderOffer(
+                      Map<String, dynamic>.from(snapshot!['_draft_offer']))
+                  : null,
+              expectedUnitPrice:
+                  (snapshot?['_draft_expected_unit_price'] as num?)?.toDouble(),
+            );
+          }).toList(),
+        ));
+      } catch (e) {
+        invalidDraftIds.add(row.id);
+      }
+    }
+    if (invalidDraftIds.isNotEmpty) {
+      _invalidDraftIds = List<int>.unmodifiable(invalidDraftIds);
+      lastDraftLoadWarning =
+          'تعذر تحميل المسودات ${invalidDraftIds.join(', ')} بسبب بيانات تالفة. بقيت محفوظة ولم تُحذف.';
     }
     return drafts;
   }
@@ -188,8 +203,8 @@ class LocalRepository {
     );
   }
 
-  Future<void> updateDraftNote(int id, String note) async {
-    await _db.updateDraftNote(
+  Future<int> updateDraftNote(int id, String note) async {
+    return _db.updateDraftNote(
       id,
       note,
       environment: _env,
@@ -281,21 +296,28 @@ class LocalRepository {
   Future<void> saveCustomers(List<Customer> customers) async {
     final environment = _env;
     final accountId = _accountId;
-    await _db.batch((batch) {
-      batch.insertAll(
-        _db.localCustomers,
-        customers.map((c) => LocalCustomersCompanion.insert(
-              id: c.id,
-              environment: environment,
-              accountId: accountId,
-              name: c.name,
-              phone: Value(c.phone),
-              balanceMicros:
-                  Value(c.balance != null ? (c.balance! * 1000000).toInt() : 0),
-              jsonData: jsonEncode(c.toJson()),
-            )),
-        mode: InsertMode.insertOrReplace,
-      );
+    await _db.transaction(() async {
+      await (_db.delete(_db.localCustomers)
+            ..where((row) =>
+                row.environment.equals(environment) &
+                row.accountId.equals(accountId)))
+          .go();
+      await _db.batch((batch) {
+        batch.insertAll(
+          _db.localCustomers,
+          customers.map((c) => LocalCustomersCompanion.insert(
+                id: c.id,
+                environment: environment,
+                accountId: accountId,
+                name: c.name,
+                phone: Value(c.phone),
+                balanceMicros: Value(
+                    c.balance != null ? (c.balance! * 1000000).toInt() : 0),
+                jsonData: jsonEncode(c.toJson()),
+              )),
+          mode: InsertMode.insertOrReplace,
+        );
+      });
     });
   }
 

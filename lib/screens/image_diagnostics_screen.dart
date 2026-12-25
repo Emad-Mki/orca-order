@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:provider/provider.dart';
@@ -19,8 +21,19 @@ class ImageDiagnosticsScreen extends StatefulWidget {
 class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
   final TextEditingController _searchController = TextEditingController();
   late final ImageScanProvider _scan;
+  Timer? _indexStatusTimer;
+  Future<String>? _indexStatusRequest;
   String _query = '';
   bool _busy = false;
+  bool _indexBuilding = false;
+  String? _indexStatusError;
+  String? _indexStatus;
+
+  static const _activeIndexStatuses = {
+    'pending',
+    'running',
+    'continuing',
+  };
 
   @override
   void initState() {
@@ -28,16 +41,104 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     // الفحص لا يبدأ عند الدخول، بل بالضغط على زر «فحص الصور» فقط
     _scan = context.read<ImageScanProvider>();
     _scan.setScreenVisible(true);
+    unawaited(_refreshIndexStatus());
+    _indexStatusTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _refreshIndexStatus(),
+    );
   }
 
   @override
   void dispose() {
     _scan.setScreenVisible(false);
+    _indexStatusTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
+  Future<String> _queryIndexStatus({bool fresh = false}) {
+    final pending = _indexStatusRequest;
+    if (!fresh && pending != null) return pending;
+    late final Future<String> request;
+    request = () async {
+      final response = await ApiService().post(
+        {'action': 'image_index_status'},
+        useCache: false,
+      );
+      final status = response['status'];
+      if (response['success'] != true ||
+          status is! String ||
+          !{
+            'idle',
+            'pending',
+            'running',
+            'continuing',
+            'completed',
+            'completed_with_errors',
+            'failed',
+            'cancelled',
+          }.contains(status)) {
+        throw const FormatException('استجابة حالة فهرس الصور غير صالحة.');
+      }
+      if (mounted) {
+        setState(() {
+          _indexStatus = status;
+          _indexBuilding = _activeIndexStatuses.contains(status);
+          _indexStatusError = null;
+        });
+      }
+      return status;
+    }();
+    _indexStatusRequest = request;
+    return request.whenComplete(() {
+      if (identical(_indexStatusRequest, request)) {
+        _indexStatusRequest = null;
+      }
+    });
+  }
+
+  Future<void> _refreshIndexStatus() async {
+    if (!mounted || _busy) return;
+    try {
+      await _queryIndexStatus();
+    } catch (error, stack) {
+      debugPrint('Image index status check failed: $error\n$stack');
+      if (mounted) {
+        setState(() => _indexStatusError =
+            'تعذر التحقق من حالة فهرس الصور. لن يبدأ الفحص قبل التحقق.');
+      }
+    }
+  }
+
+  Future<void> _runScan(Future<void> Function() run) async {
+    if (_busy || _scan.isRunning) return;
+    setState(() => _busy = true);
+    try {
+      final status = await _queryIndexStatus(fresh: true);
+      if (_activeIndexStatuses.contains(status)) {
+        if (mounted) {
+          AppToast.show(
+              context, 'فهرس الصور قيد البناء؛ لا يمكن بدء الفحص الآن',
+              isError: true);
+        }
+        return;
+      }
+      await run();
+    } catch (error, stack) {
+      debugPrint('Image scan start check failed: $error\n$stack');
+      if (mounted) {
+        setState(() => _indexStatusError =
+            'تعذر التحقق من حالة فهرس الصور. لن يبدأ الفحص قبل التحقق.');
+        AppToast.show(context, 'تعذر التحقق من جاهزية فهرس الصور',
+            isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _rebuild() async {
+    if (_busy) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -57,8 +158,30 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await ApiService()
-          .post({'action': 'image_index_restart', 'confirmed': true});
+      final status = await _queryIndexStatus(fresh: true);
+      if (_activeIndexStatuses.contains(status)) {
+        if (mounted) {
+          AppToast.show(context, 'فهرس الصور قيد البناء بالفعل');
+        }
+        return;
+      }
+      final response = await ApiService().post(
+        {'action': 'image_index_restart', 'confirmed': true},
+        useCache: false,
+      );
+      final newStatus = response['status'];
+      if (response['success'] != true ||
+          newStatus is! String ||
+          !_activeIndexStatuses.contains(newStatus)) {
+        throw const FormatException('تعذر تأكيد بدء إعادة بناء فهرس الصور.');
+      }
+      if (mounted) {
+        setState(() {
+          _indexStatus = newStatus;
+          _indexBuilding = true;
+          _indexStatusError = null;
+        });
+      }
       ApiService().products.clearCachedResponses();
       if (mounted) {
         AppToast.show(
@@ -75,6 +198,7 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
   }
 
   Future<void> _clearCache() async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await ProductImageCacheManager.instance.emptyCache();
@@ -91,6 +215,7 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
 
   /// تصدير CSV من النتيجة المكتملة المحفوظة محلياً (لا طلبات إضافية للخادم)
   Future<void> _exportCsv() async {
+    if (_busy) return;
     final missing = _scan.lastComplete?.missing ?? const <ImageMissingItem>[];
     if (missing.isEmpty) {
       AppToast.show(context, 'لا توجد مواد بلا صور لتصديرها');
@@ -160,6 +285,7 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
   }
 
   Future<void> _cancelScan() async {
+    if (_busy) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -178,7 +304,14 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
         ],
       ),
     );
-    if (confirmed == true) await _scan.cancelScan();
+    if (confirmed == true && mounted) {
+      setState(() => _busy = true);
+      try {
+        await _scan.cancelScan();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
   }
 
   Widget _buildStatusCard(ImageScanProvider scan, ThemeData theme) {
@@ -271,7 +404,9 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       children: [
         FilledButton.icon(
           onPressed:
-              scan.isRunning || scan.sourceChanged ? null : scan.startNewScan,
+              busy || scan.isRunning || scan.sourceChanged || _indexBuilding
+                  ? null
+                  : () => _runScan(scan.startNewScan),
           icon: scan.isRunning
               ? const SizedBox(
                   width: 16,
@@ -294,35 +429,41 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
           ),
         if (scan.canResume && !scan.sourceChanged)
           OutlinedButton.icon(
-            onPressed: () => scan.start(resume: true),
+            onPressed: busy || _indexBuilding
+                ? null
+                : () => _runScan(() => scan.start(resume: true)),
             icon: const Icon(Icons.play_arrow),
             label: const Text('متابعة الفحص السابق'),
           ),
         if (scan.sourceChanged) ...[
           FilledButton.icon(
-            onPressed: scan.isRunning ? null : scan.continueIncludingChanges,
+            onPressed: busy || scan.isRunning || _indexBuilding
+                ? null
+                : () => _runScan(scan.continueIncludingChanges),
             icon: const Icon(Icons.sync),
             label: const Text('متابعة ومطابقة التغييرات'),
           ),
           OutlinedButton.icon(
-            onPressed: scan.isRunning ? null : scan.startNewScan,
+            onPressed: busy || scan.isRunning || _indexBuilding
+                ? null
+                : () => _runScan(scan.startNewScan),
             icon: const Icon(Icons.restart_alt),
             label: const Text('بدء فحص جديد'),
           ),
         ],
         if (scan.canResume)
           OutlinedButton.icon(
-            onPressed: _cancelScan,
+            onPressed: busy ? null : _cancelScan,
             icon: const Icon(Icons.delete_outline),
             label: const Text('إلغاء الفحص'),
           ),
         OutlinedButton.icon(
           onPressed: canExport ? _exportCsv : null,
           icon: const Icon(Icons.table_chart_outlined),
-          label: const Text('تصدير CSV'),
+          label: const Text('تصدير نتيجة الفحص كاملة'),
         ),
         OutlinedButton(
-            onPressed: busy ? null : _rebuild,
+            onPressed: busy || _indexBuilding ? null : _rebuild,
             child: const Text('إعادة بناء فهرس الصور')),
         OutlinedButton(
             onPressed: _busy ? null : _clearCache,
@@ -516,6 +657,14 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
     final children = <Widget>[
       _buildStatusCard(scan, theme),
       const SizedBox(height: 12),
+      if (_indexBuilding)
+        _notice(
+          'فهرس الصور قيد البناء (${_indexStatus ?? 'غير معروف'}). لن يبدأ الفحص حتى اكتمال العملية.',
+          isError: false,
+          theme: theme,
+        ),
+      if (_indexStatusError != null)
+        _notice(_indexStatusError!, isError: true, theme: theme),
       _buildActions(scan, busy, result),
       const SizedBox(height: 12),
       if (scan.lastError != null)
@@ -545,6 +694,11 @@ class _ImageDiagnosticsScreenState extends State<ImageDiagnosticsScreen> {
       if (result != null && missing.isEmpty)
         _emptyText('جميع المواد لها صور ✓', theme),
       if (hasList) ...[
+        _notice(
+          'التصدير يشمل جميع المواد بلا صور في آخر فحص مكتمل، ولا يتأثر ببحث هذه القائمة.',
+          isError: false,
+          theme: theme,
+        ),
         TextField(
           controller: _searchController,
           onChanged: (value) => setState(() => _query = value),

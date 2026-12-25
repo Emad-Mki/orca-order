@@ -6,6 +6,8 @@ class OrderStatusMapper {
   static const String approved = 'approved'; // تمت الموافقة
   static const String preparing = 'preparing'; // قيد التجهيز
   static const String readyForShipping = 'ready_for_shipping';
+  static const String shipping = 'shipping';
+  static const String delivered = 'delivered';
   static const String completed = 'completed'; // منتهي
   static const String cancelled = 'cancelled'; // ملغي
 
@@ -46,12 +48,16 @@ class OrderStatusMapper {
       return preparing;
     }
 
-    // منتهي
-    if (s == completed ||
-        s == 'shipping' ||
-        s == 'delivered' ||
-        s == 'shipped' ||
-        s == 'finished') {
+    if (s == 'shipping' || s == 'shipped') {
+      return shipping;
+    }
+
+    if (s == delivered) {
+      return delivered;
+    }
+
+    // مغلق تشغيليًا
+    if (s == completed || s == 'finished') {
       return completed;
     }
 
@@ -70,6 +76,8 @@ class OrderStatusMapper {
         normalized == approved ||
         normalized == preparing ||
         normalized == readyForShipping ||
+        normalized == shipping ||
+        normalized == delivered ||
         normalized == completed;
   }
 
@@ -78,6 +86,8 @@ class OrderStatusMapper {
       approved,
       preparing,
       readyForShipping,
+      shipping,
+      delivered,
       completed,
     }.contains(normalizeStatus(status));
   }
@@ -101,7 +111,11 @@ class OrderStatusMapper {
       case readyForShipping:
         return 'جاهز للشحن';
       case completed:
-        return 'منتهي';
+        return 'مغلق تشغيليًا';
+      case shipping:
+        return 'قيد الشحن';
+      case delivered:
+        return 'تم التسليم';
       case cancelled:
         return 'ملغي';
       default:
@@ -125,6 +139,10 @@ class OrderStatusMapper {
         return 0xFF2196F3;
       case completed:
         return 0xFF009688; // Teal
+      case shipping:
+        return 0xFF3F51B5;
+      case delivered:
+        return 0xFF009688;
       case cancelled:
         return 0xFFF44336; // Red
       default:
@@ -148,6 +166,10 @@ class OrderStatusMapper {
         return 'inventory';
       case completed:
         return 'local_shipping';
+      case shipping:
+        return 'local_shipping';
+      case delivered:
+        return 'task_alt';
       case cancelled:
         return 'cancel';
       default:
@@ -158,7 +180,9 @@ class OrderStatusMapper {
   // التحقق مما إذا كانت الحالة نهائية
   static bool isFinalStatus(String? status) {
     final normalized = normalizeStatus(status);
-    return normalized == completed || normalized == cancelled;
+    return normalized == delivered ||
+        normalized == completed ||
+        normalized == cancelled;
   }
 
   // التحقق مما إذا كان يمكن تعديل الطلب

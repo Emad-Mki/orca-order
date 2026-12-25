@@ -125,6 +125,20 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ],
             ),
           ),
+          if (provider.lastUnreadSyncAt != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  'غير المقروء: ${provider.unreadCount} · آخر مزامنة: '
+                  '${MaterialLocalizations.of(context).formatTimeOfDay(
+                    TimeOfDay.fromDateTime(provider.lastUnreadSyncAt!),
+                  )}',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ),
+            ),
           if (provider.error != null)
             MaterialBanner(
               content: Text(provider.error!),

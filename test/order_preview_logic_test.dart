@@ -153,6 +153,40 @@ void main() {
       );
       expect(errors.containsKey('item:0:price'), isTrue);
     });
+
+    test('invalid discount and negative fees reject an invalid net', () {
+      final excessiveDiscount = validateOrderForSubmission(
+        customerId: 'c1',
+        isStaffOrder: false,
+        items: [_item()],
+        discount: 21,
+      );
+      final negativeFees = validateOrderForSubmission(
+        customerId: 'c1',
+        isStaffOrder: false,
+        items: [_item()],
+        fees: -1,
+      );
+      expect(excessiveDiscount.containsKey('amounts'), isTrue);
+      expect(negativeFees.containsKey('amounts'), isTrue);
+    });
+
+    test('unsupported or mismatched document currency is rejected', () {
+      final unsupported = validateOrderForSubmission(
+        customerId: 'c1',
+        isStaffOrder: false,
+        items: [_item()],
+        currency: 'EUR',
+      );
+      final mismatched = validateOrderForSubmission(
+        customerId: 'c1',
+        isStaffOrder: false,
+        items: [_item()],
+        currency: 'SYP',
+      );
+      expect(unsupported.containsKey('amounts'), isTrue);
+      expect(mismatched.containsKey('amounts'), isTrue);
+    });
   });
 
   group('sortOrderProducts', () {

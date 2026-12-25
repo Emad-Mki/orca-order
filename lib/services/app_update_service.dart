@@ -149,6 +149,7 @@ class AppUpdateService extends ChangeNotifier {
       : _manifestUrl = manifestUrl ?? AppConfig.updateManifestUrl;
 
   static const Duration automaticCheckInterval = Duration(hours: 6);
+  static const Duration automaticRetryInterval = Duration(minutes: 15);
   static const Duration requestTimeout = Duration(seconds: 20);
   static const Duration downloadReadTimeout = Duration(seconds: 60);
   static const MethodChannel _platform =
@@ -260,10 +261,19 @@ class AppUpdateService extends ChangeNotifier {
   }
 
   Future<bool> _automaticCheckDue() async {
-    final lastCheck = (await _preferences).getInt(_lastAutomaticCheckKey);
-    if (lastCheck == null) return true;
-    return DateTime.now().difference(
-          DateTime.fromMillisecondsSinceEpoch(lastCheck),
+    final prefs = await _preferences;
+    final lastAttempt = prefs.getInt(_lastAutomaticCheckKey);
+    final lastSuccess = prefs.getInt(_lastSuccessfulCheckKey);
+    if (lastAttempt == null) return true;
+
+    final now = DateTime.now();
+    final attemptedAt = DateTime.fromMillisecondsSinceEpoch(lastAttempt);
+    if (lastSuccess == null || lastAttempt > lastSuccess) {
+      return now.difference(attemptedAt) >= automaticRetryInterval;
+    }
+
+    return now.difference(
+          DateTime.fromMillisecondsSinceEpoch(lastSuccess),
         ) >=
         automaticCheckInterval;
   }

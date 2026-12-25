@@ -13,11 +13,15 @@ class ShamCashEntry extends StatefulWidget {
     this.menu = false,
     this.floating = false,
     this.summary = false,
+    this.cacheLoader,
+    this.refreshLoader,
   });
 
   final bool menu;
   final bool floating;
   final bool summary;
+  final Future<Map<String, dynamic>?> Function()? cacheLoader;
+  final Future<Map<String, dynamic>?> Function()? refreshLoader;
 
   @override
   State<ShamCashEntry> createState() => _ShamCashEntryState();
@@ -27,6 +31,28 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
   Map<String, dynamic>? _settings;
   bool _loading = true;
   String? _error;
+  bool _stale = false;
+  int _generation = 0;
+  String? _identity;
+  final ValueNotifier<int> _updates = ValueNotifier<int>(0);
+  bool _sheetOpen = false;
+  bool _updatesDisposed = false;
+
+  String get _sessionIdentity {
+    final api = ApiService();
+    return jsonEncode([
+      api.token,
+      api.currentUser?['user_id'],
+      api.currentUser?['customer_id'],
+      api.currentUser?['role'],
+    ]);
+  }
+
+  void _update(VoidCallback change) {
+    if (!mounted) return;
+    setState(change);
+    _updates.value++;
+  }
 
   @override
   void initState() {
@@ -38,104 +64,145 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
   @override
   void dispose() {
     ShamCashService.changes.removeListener(_load);
+    _generation++;
+    _settings = null;
+    if (_sheetOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_updatesDisposed) _updates.value++;
+      });
+    } else {
+      _disposeUpdates();
+    }
     super.dispose();
   }
 
+  void _disposeUpdates() {
+    if (_updatesDisposed) return;
+    _updatesDisposed = true;
+    _updates.dispose();
+  }
+
   Future<void> _load() async {
-    if (!ShamCashService.canView) {
-      if (mounted) {
-        setState(() {
-          _settings = null;
-          _loading = false;
-        });
+    final generation = ++_generation;
+    final identity = _sessionIdentity;
+    final identityChanged = _identity != null && _identity != identity;
+    bool active() =>
+        mounted && generation == _generation && identity == _sessionIdentity;
+    _update(() {
+      if (_identity != identity) {
+        _settings = null;
+        _stale = false;
       }
+      _identity = identity;
+      _loading = true;
+      _error = null;
+    });
+    if (!ShamCashService.canView) {
+      _update(() {
+        _settings = null;
+        _loading = false;
+        _error = 'سجّل الدخول لعرض شام كاش';
+      });
       return;
     }
     try {
-      final api = ApiService();
-      final token = api.token;
-      final userId = api.currentUser?['user_id'];
-      final customerId = api.currentUser?['customer_id'];
-      final role = api.currentUser?['role'];
-      final cached = await ShamCashService.readCache();
-      if (mounted &&
-          cached != null &&
-          ShamCashService.canView &&
-          api.token == token &&
-          api.currentUser?['user_id'] == userId &&
-          api.currentUser?['customer_id'] == customerId &&
-          api.currentUser?['role'] == role) {
-        setState(() => _settings = cached);
-      }
-      final current = await ShamCashService.refresh();
-      if (mounted) {
-        setState(() {
-          _settings = current;
-          _error = null;
+      final cached = identityChanged
+          ? null
+          : await (widget.cacheLoader?.call() ?? ShamCashService.readCache());
+      if (!active()) return;
+      if (cached != null && _settings == null) {
+        _update(() {
+          _settings = cached;
+          _stale = true;
         });
       }
+      final current =
+          await (widget.refreshLoader?.call() ?? ShamCashService.refresh());
+      if (!active()) return;
+      _update(() {
+        _settings = current;
+        _stale = false;
+        _error = current == null ? 'خدمة شام كاش معطّلة حاليًا' : null;
+      });
     } on ApiException catch (error) {
-      if (mounted) {
-        setState(() {
-          if (!error.transportFailure) _settings = null;
-          _error = error.transportFailure ? null : error.message;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
+      if (!active()) return;
+      _update(() {
+        if (error.transportFailure) {
+          _stale = _settings != null;
+          _error = 'تعذر الاتصال؛ تحقق من الإنترنت';
+        } else {
           _settings = null;
-          _error = 'تعذر تحميل بيانات شام كاش';
-        });
-      }
+          _stale = false;
+          _error = const {
+            'SHAM_CASH_FORBIDDEN',
+            'ROLE_NOT_ALLOWED',
+            'AUTH_REQUIRED',
+          }.contains(error.code.toUpperCase())
+              ? 'ليست لديك صلاحية عرض شام كاش'
+              : 'تعذر تحميل شام كاش من الخادم: ${error.message}';
+        }
+      });
+    } catch (error) {
+      if (!active()) return;
+      _update(() {
+        _settings = null;
+        _stale = false;
+        _error = 'تعذر تحميل بيانات شام كاش من الخادم';
+      });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (active()) _update(() => _loading = false);
     }
   }
 
   void _open() {
-    final settings = _settings;
-    if (settings == null) return;
-    final request = ShamCashService.refresh();
-    request.then((current) {
-      if (mounted) setState(() => _settings = current);
-    }, onError: (Object error, StackTrace stack) {
-      if (mounted && (error is! ApiException || !error.transportFailure)) {
-        setState(() => _settings = null);
-      }
-    });
+    if (_sheetOpen) return;
+    _load();
+    _sheetOpen = true;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => FutureBuilder<Map<String, dynamic>?>(
-        future: request,
-        initialData: settings,
-        builder: (context, snapshot) {
-          final error = snapshot.error;
-          if (error != null &&
-              (error is! ApiException || !error.transportFailure)) {
+      builder: (context) => ValueListenableBuilder<int>(
+        valueListenable: _updates,
+        builder: (context, _, __) {
+          if (!mounted) {
             return const SafeArea(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text('تعذر تحميل بيانات شام كاش',
-                    textAlign: TextAlign.center),
+                child: Text('صفحة شام كاش مغلقة', textAlign: TextAlign.center),
               ),
             );
           }
-          final current = snapshot.data;
+          final current = _settings;
           if (current == null) {
-            return const SafeArea(
+            return SafeArea(
               child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('غير متاح حاليًا', textAlign: TextAlign.center),
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                        _loading
+                            ? 'جارٍ تحميل شام كاش'
+                            : _error ?? 'تعذر التحميل',
+                        textAlign: TextAlign.center),
+                    if (!_loading)
+                      TextButton(
+                          onPressed: _load,
+                          child: const Text('إعادة المحاولة')),
+                  ],
+                ),
               ),
             );
           }
-          return ShamCashSheet(settings: current);
+          return ShamCashSheet(
+              settings: current, stale: _stale, status: _error);
         },
       ),
-    );
+    ).whenComplete(() {
+      _sheetOpen = false;
+      if (!mounted) _disposeUpdates();
+    });
   }
 
   @override
@@ -147,7 +214,7 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: available ? _open : null,
+          onTap: _open,
           borderRadius: BorderRadius.circular(12),
           child: SizedBox(
             height: 94,
@@ -171,10 +238,12 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
                   ),
                   Text(
                     available
-                        ? 'عرض QR ومعلومات الدفع'
+                        ? _stale
+                            ? 'بيانات محفوظة قد تكون قديمة'
+                            : 'عرض QR ومعلومات الدفع'
                         : _loading
                             ? 'جارٍ التحميل'
-                            : 'غير متاح حاليًا',
+                            : _error ?? 'تعذر التحميل',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -195,15 +264,10 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
         subtitle: !available
             ? Text(_loading ? 'جارٍ التحميل' : _error ?? 'غير متاح حاليًا')
             : null,
-        enabled: available,
-        onTap: available ? _open : null,
+        onTap: _open,
       );
     }
-    if (!available && !_loading) return const SizedBox.shrink();
     if (widget.floating) {
-      if (!available) {
-        return const SizedBox.shrink();
-      }
       return FloatingActionButton.extended(
         onPressed: _open,
         icon: const Icon(Icons.qr_code_2),
@@ -211,7 +275,7 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
       );
     }
     return TextButton.icon(
-      onPressed: available ? _open : null,
+      onPressed: _open,
       icon: _loading && !available
           ? const SizedBox(
               width: 18,
@@ -224,8 +288,15 @@ class _ShamCashEntryState extends State<ShamCashEntry> {
 }
 
 class ShamCashSheet extends StatelessWidget {
-  const ShamCashSheet({super.key, required this.settings});
+  const ShamCashSheet({
+    super.key,
+    required this.settings,
+    this.stale = false,
+    this.status,
+  });
   final Map<String, dynamic> settings;
+  final bool stale;
+  final String? status;
 
   Widget _missingImage() => const Center(
         child: Column(
@@ -234,7 +305,7 @@ class ShamCashSheet extends StatelessWidget {
             Icon(Icons.image_not_supported_outlined,
                 color: Colors.grey, size: 64),
             SizedBox(height: 8),
-            Text('تعذر تحميل صورة QR',
+            Text('الصورة غير متاحة',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.black87)),
           ],
@@ -271,6 +342,16 @@ class ShamCashSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text('شام كاش', style: Theme.of(context).textTheme.titleLarge),
+            if (stale)
+              const Text(
+                'بيانات محفوظة قد تكون قديمة؛ تحقق من وجهة الدفع قبل التحويل.',
+                textAlign: TextAlign.center,
+              ),
+            if (status != null) Text(status!, textAlign: TextAlign.center),
+            Text(
+              'آخر تحديث: ${settings['_verified_at']?.toString() ?? 'غير معروف'}',
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(16),
@@ -319,6 +400,14 @@ class ShamCashSheet extends StatelessWidget {
             const Text(
                 'بعد التحويل، يرجى إرسال إشعار الدفع أو الإيصال إلى المحاسب.',
                 textAlign: TextAlign.center),
+            const Text(
+              'بيانات الدفع عامة وغير مرتبطة بطلب أو مبلغ محدد.',
+              textAlign: TextAlign.center,
+            ),
+            const Text(
+              'لم يتحقق التطبيق من تطابق صورة QR مع المعرّف؛ تأكد منهما قبل التحويل.',
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),

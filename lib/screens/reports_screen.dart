@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:fl_chart/fl_chart.dart';
+import '../order_status_mapper.dart';
 import '../services/api_service.dart';
+import '../services/csv_export.dart';
 import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 import 'sales_invoice_report_screen.dart';
@@ -27,6 +28,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
   bool _summaryLoading = true;
   bool _discountLoading = true;
   int _loadGeneration = 0;
+
+  static const Set<String> _knownOrderStatuses = {
+    'pending',
+    'submitted',
+    'pricing',
+    'customer_changed',
+    'processing',
+    'draft',
+    'priced',
+    'fixed',
+    'customer_confirmed',
+    'confirmed',
+    'accepted',
+    'approved',
+    'ready_for_shipping',
+    'prepared',
+    'preparing',
+    'warehouse',
+    'picking',
+    'shipping',
+    'shipped',
+    'delivered',
+    'completed',
+    'finished',
+    'cancelled',
+    'canceled',
+    'rejected',
+    'void',
+  };
 
   @override
   void initState() {
@@ -57,11 +87,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     Future<void> loadSummary() async {
       if (role == AppRole.accountant) return;
       try {
-        final data = await _post({
-          'action': 'getReports',
-          'username': widget.session['username'],
-          'token': widget.session['token'],
-        });
+        final data = await _post({'action': 'getReports'});
         if (!mounted || generation != _loadGeneration) return;
         setState(() => _reportData = data);
       } catch (error) {
@@ -81,12 +107,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       try {
         final data = await _post({
           'action': 'discounts_report',
-          'username': widget.session['username'],
-          'token': widget.session['token'],
           if (_discountFromDate != null)
-            'from_date': _discountFromDate!.toIso8601String().substring(0, 10),
-          if (_discountToDate != null)
-            'to_date': _discountToDate!.toIso8601String().substring(0, 10),
+            'from_date': _dateOnly(_discountFromDate!),
+          if (_discountToDate != null) 'to_date': _dateOnly(_discountToDate!),
         });
         if (!mounted || generation != _loadGeneration) return;
         setState(() => _discountReportData = data);
@@ -108,19 +131,76 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final statusStats = (_reportData?['statusStats'] as List? ?? const [])
-        .whereType<Map>()
-        .where((row) =>
-            row['name'] is String &&
-            row['value'] is num &&
-            (row['value'] as num) > 0)
-        .toList();
-    final discountEntries =
-        _discountReportData?['entries'] as List? ?? const [];
-    final currencyTotals =
-        Map<String, dynamic>.from(_discountReportData?['totals'] as Map? ?? {});
-    final legacyUnposted =
-        _discountReportData?['legacy_unposted'] as List? ?? const [];
+    final rawStatusStats = _reportData?['statusStats'];
+    final statusStats = <Map<String, dynamic>>[];
+    var invalidStatusCount = 0;
+    if (rawStatusStats is List) {
+      for (final raw in rawStatusStats) {
+        if (raw is! Map ||
+            raw['name'] is! String ||
+            (raw['name'] as String).trim().isEmpty ||
+            raw['value'] is! num ||
+            !(raw['value'] as num).isFinite ||
+            (raw['value'] as num) < 0) {
+          invalidStatusCount++;
+          continue;
+        }
+        statusStats.add(Map<String, dynamic>.from(raw));
+      }
+    } else if (rawStatusStats != null) {
+      invalidStatusCount++;
+    }
+    final chartStatusStats =
+        statusStats.where((row) => (row['value'] as num) > 0).toList();
+
+    final rawEntries = _discountReportData?['entries'];
+    final discountEntries = <Map<String, dynamic>>[];
+    var invalidDiscountEntries = 0;
+    if (rawEntries is List) {
+      for (final entry in rawEntries) {
+        if (entry is Map && entry.keys.every((key) => key is String)) {
+          discountEntries.add(Map<String, dynamic>.from(entry));
+        } else {
+          invalidDiscountEntries++;
+        }
+      }
+    } else if (_discountReportData != null) {
+      invalidDiscountEntries++;
+    }
+
+    final rawTotals = _discountReportData?['totals'];
+    final currencyTotals = <String, dynamic>{};
+    var invalidDiscountTotals = 0;
+    if (rawTotals is Map) {
+      for (final entry in rawTotals.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is! String || key.isEmpty ||
+            value is! num || !value.isFinite || value < 0) {
+          invalidDiscountTotals++;
+          continue;
+        }
+        currencyTotals[key] = value;
+      }
+    } else if (_discountReportData != null) {
+      invalidDiscountTotals++;
+    }
+
+    final rawLegacy = _discountReportData?['legacy_unposted'];
+    final legacyUnposted = <Map<String, dynamic>>[];
+    var invalidLegacyEntries = 0;
+    if (rawLegacy is List) {
+      for (final entry in rawLegacy) {
+        if (entry is Map && entry.keys.every((key) => key is String)) {
+          legacyUnposted.add(Map<String, dynamic>.from(entry));
+        } else {
+          invalidLegacyEntries++;
+        }
+      }
+    } else if (rawLegacy != null) {
+      invalidLegacyEntries++;
+    }
+
     final theme = Theme.of(context);
 
     final showSummary =
@@ -198,33 +278,42 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           ? _message(context, Icons.error_outline,
                               'تعذر تحميل ملخص الطلبات: $_reportLoadError',
                               isError: true)
-                          : statusStats.isEmpty
-                              ? _message(context, Icons.inbox_outlined,
-                                  'لا توجد طلبات لعرضها.')
+                          : chartStatusStats.isEmpty
+                              ? invalidStatusCount > 0
+                                  ? _message(
+                                      context,
+                                      Icons.warning_amber_outlined,
+                                      'تعذر تصنيف $invalidStatusCount سجل حالة بسبب بيانات غير صالحة؛ '
+                                      'قد لا يطابق الملخص عدد الطلبات.',
+                                      isError: true,
+                                    )
+                                  : _message(context, Icons.inbox_outlined,
+                                      'لا توجد طلبات لعرضها.')
                               : Column(
                                   children: [
-                                    SizedBox(
-                                      height: 170,
-                                      child: PieChart(PieChartData(
-                                        sectionsSpace: 2,
-                                        centerSpaceRadius: 38,
-                                        sections: statusStats.map((s) {
-                                          final name = s['name'] as String;
-                                          return PieChartSectionData(
-                                            color: _getStatusColor(name),
-                                            value:
-                                                (s['value'] as num).toDouble(),
-                                            title: '',
-                                            radius: 38,
-                                          );
-                                        }).toList(),
-                                      )),
-                                    ),
+                                    if (chartStatusStats.isNotEmpty)
+                                      SizedBox(
+                                        height: 170,
+                                        child: PieChart(PieChartData(
+                                          sectionsSpace: 2,
+                                          centerSpaceRadius: 38,
+                                          sections: chartStatusStats.map((s) {
+                                            final name = s['name'] as String;
+                                            return PieChartSectionData(
+                                              color: _getStatusColor(name),
+                                              value: (s['value'] as num)
+                                                  .toDouble(),
+                                              title: '',
+                                              radius: 38,
+                                            );
+                                          }).toList(),
+                                        )),
+                                      ),
                                     const SizedBox(height: 12),
                                     Wrap(
                                       spacing: 16,
                                       runSpacing: 10,
-                                      children: statusStats.map((s) {
+                                      children: chartStatusStats.map((s) {
                                         final name = s['name'] as String;
                                         return Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -233,12 +322,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                                 size: 10,
                                                 color: _getStatusColor(name)),
                                             const SizedBox(width: 6),
-                                            Text(
-                                                '${_getStatusTextAr(name)} · ${s['value']}'),
+                                            Flexible(
+                                              child: Text(
+                                                '${_getStatusTextAr(name)} · ${s['value']}',
+                                                softWrap: true,
+                                              ),
+                                            ),
                                           ],
                                         );
                                       }).toList(),
                                     ),
+                                    if (invalidStatusCount > 0) ...[
+                                      const SizedBox(height: 12),
+                                      _message(
+                                        context,
+                                        Icons.warning_amber_outlined,
+                                        'تعذر تصنيف $invalidStatusCount سجل حالة بسبب بيانات غير صالحة؛ '
+                                        'قد لا يطابق الملخص عدد الطلبات.',
+                                        isError: true,
+                                      ),
+                                    ],
                                   ],
                                 ),
                 ),
@@ -263,19 +366,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           label: Text(_discountFromDate == null &&
                                   _discountToDate == null
                               ? 'كل الفترات'
-                              : '${_discountFromDate?.toIso8601String().substring(0, 10) ?? 'البداية'}'
-                                  ' — ${_discountToDate?.toIso8601String().substring(0, 10) ?? 'اليوم'}'),
+                              : '${_discountFromDate == null ? 'البداية' : _dateOnly(_discountFromDate!)}'
+                                  ' — ${_discountToDate == null ? 'اليوم' : _dateOnly(_discountToDate!)}'),
                           onPressed:
                               _discountLoading ? null : _chooseDiscountPeriod,
                         ),
                         TextButton.icon(
-                          onPressed: _discountLoading || discountEntries.isEmpty
+                          onPressed: _discountLoading ||
+                                  (discountEntries.isEmpty &&
+                                      legacyUnposted.isEmpty)
                               ? null
-                              : () => _copyDiscountReport(discountEntries),
-                          icon: const Icon(Icons.copy_outlined, size: 18),
-                          label: const Text('نسخ CSV'),
+                              : () => _shareDiscountReport(
+                                  discountEntries, legacyUnposted),
+                          icon: const Icon(Icons.share_outlined, size: 18),
+                          label: const Text('مشاركة CSV'),
                         ),
                       ],
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'الفترة المحددة تطبق على الحسومات فقط؛ ملخص الطلبات يعرض جميع الفترات.',
+                      ),
                     ),
                     const SizedBox(height: 12),
                     if (_discountLoading)
@@ -285,6 +397,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           'تعذر تحميل حساب الحسومات: $_discountReportError',
                           isError: true)
                     else if (_discountReportData != null) ...[
+                      if (invalidDiscountEntries > 0 ||
+                          invalidLegacyEntries > 0 ||
+                          invalidDiscountTotals > 0)
+                        _message(
+                          context,
+                          Icons.warning_amber_outlined,
+                          'استجابة الحسومات تحتوي $invalidDiscountEntries بندًا غير صالح '
+                          'و$invalidLegacyEntries فرقًا غير صالح و$invalidDiscountTotals إجماليًا غير صالح. '
+                          'تم استبعادها من العرض والنسخ.',
+                          isError: true,
+                        ),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -296,16 +419,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 ))
                             .toList(),
                       ),
-                      if (discountEntries.isEmpty)
+                      if (discountEntries.isEmpty &&
+                          invalidDiscountEntries == 0)
                         _message(context, Icons.inbox_outlined,
                             'لا توجد حركات حسم للفترة المحددة.')
-                      else ...[
+                      else if (discountEntries.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Text('أحدث الحركات (حتى 30 حركة)',
                             style: theme.textTheme.titleSmall
                                 ?.copyWith(fontWeight: FontWeight.bold)),
                         ...discountEntries.reversed.take(30).map((entry) {
-                          final row = Map<String, dynamic>.from(entry as Map);
+                          final row = Map<String, dynamic>.from(entry);
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             dense: true,
@@ -329,7 +453,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         const Text(
                             'لم تُنشأ قيود تصحيح تلقائيًا. راجع كل فاتورة وسجل الإجراء يدويًا.'),
                         ...legacyUnposted.map((entry) {
-                          final row = Map<String, dynamic>.from(entry as Map);
+                          final row = Map<String, dynamic>.from(entry);
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             dense: true,
@@ -425,7 +549,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     await _fetchReports();
   }
 
-  Future<void> _copyDiscountReport(List entries) async {
+  Future<void> _shareDiscountReport(
+    List<Map<String, dynamic>> entries,
+    List<Map<String, dynamic>> legacyUnposted,
+  ) async {
     const columns = [
       'created_at',
       'discount_entry_id',
@@ -439,53 +566,57 @@ class _ReportsScreenState extends State<ReportsScreen> {
       'reason',
       'created_by',
     ];
-    String csvValue(dynamic value) {
-      final text = (value ?? '').toString().replaceAll('"', '""');
-      return '"$text"';
-    }
-
-    final lines = <String>[columns.join(',')];
+    final rows = <List<String>>[];
     for (final entry in entries) {
-      final row = Map<String, dynamic>.from(entry as Map);
-      lines.add(columns.map((key) => csvValue(row[key])).join(','));
+      final row = Map<String, dynamic>.from(entry);
+      rows.add(columns.map((key) => row[key]?.toString() ?? '').toList());
     }
-    await Clipboard.setData(ClipboardData(text: lines.join('\r\n')));
+    for (final entry in legacyUnposted) {
+      final row = Map<String, dynamic>.from(entry);
+      rows.add([
+        row['created_at']?.toString() ?? '',
+        '',
+        row['source_type']?.toString() ?? '',
+        row['source_id']?.toString() ?? '',
+        row['customer_name']?.toString() ??
+            row['customer_id']?.toString() ??
+            '',
+        'legacy_unposted',
+        '',
+        row['amount']?.toString() ?? '',
+        row['currency']?.toString() ?? '',
+        row['warning']?.toString() ?? '',
+        '',
+      ]);
+    }
+    final csv = buildCsv(columns, rows);
+    await shareCsvFile(
+      csv,
+      fileName: 'discount_report_${DateTime.now().millisecondsSinceEpoch}.csv',
+    );
     if (mounted) {
-      AppToast.show(context, 'تم نسخ تقرير الحسومات بصيغة CSV');
+      AppToast.show(context, 'تم إنشاء تقرير الحسومات بصيغة CSV');
     }
   }
 
   Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'submitted':
-        return Colors.orange;
-      case 'priced':
-        return Theme.of(context).colorScheme.primary;
-      case 'customer_confirmed':
-        return Colors.purple;
-      case 'approved':
-        return Colors.green;
-      case 'delivered':
-        return Theme.of(context).colorScheme.onSurfaceVariant;
-      default:
-        return Theme.of(context).colorScheme.outline;
+    final key = status.trim().toLowerCase();
+    if (!_knownOrderStatuses.contains(key)) {
+      return Theme.of(context).colorScheme.outline;
     }
+    return Color(OrderStatusMapper.getStatusColorHex(key));
   }
 
   String _getStatusTextAr(String status) {
-    switch (status.toLowerCase()) {
-      case 'submitted':
-        return 'جديدة';
-      case 'priced':
-        return 'مسعرة';
-      case 'customer_confirmed':
-        return 'مؤكدة من العميل';
-      case 'approved':
-        return 'معتمدة';
-      case 'delivered':
-        return 'تم التسليم';
-      default:
-        return status;
+    final key = status.trim().toLowerCase();
+    if (!_knownOrderStatuses.contains(key)) {
+      return status.trim().isEmpty ? 'حالة غير محددة' : 'حالة أخرى: $status';
     }
+    return OrderStatusMapper.getArabicStatus(key);
   }
+
+  static String _dateOnly(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
 }

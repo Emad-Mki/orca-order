@@ -45,6 +45,9 @@ class SalesReturnDetailScreen extends StatefulWidget {
 
 class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
   late Map<String, dynamic> _entry;
+  bool _hasChanges = false;
+  bool _allowPop = false;
+  bool _editing = false;
 
   @override
   void initState() {
@@ -65,7 +68,8 @@ class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
 
   Future<void> _edit() async {
     final header = Map<String, dynamic>.from(_entry['header'] as Map? ?? {});
-    if (header['status'] != 'pending_approval' || !_canEdit) return;
+    if (_editing || header['status'] != 'pending_approval' || !_canEdit) return;
+    setState(() => _editing = true);
     try {
       final response = await ApiService().sales.getSalesReturnSources();
       final sources = response['sources'];
@@ -75,13 +79,10 @@ class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
       final sourceId = _text(header['original_order_id']).isNotEmpty
           ? _text(header['original_order_id'])
           : _text(header['original_invoice_id']);
-      final sourceType = _text(header['source_type']).isNotEmpty
-          ? _text(header['source_type'])
-          : _text(header['original_order_id']).isNotEmpty
-              ? 'order'
-              : _text(header['customer_id']) == 'CUS-SHOP'
-                  ? 'cash_sale'
-                  : 'sales_invoice';
+      final sourceType = _text(header['source_type']);
+      if (sourceType.isEmpty) {
+        throw const FormatException('نوع مصدر المرتجع غير متوفر من الخادم');
+      }
       final matchingSources = sources
           .whereType<Map>()
           .map((row) => Map<String, dynamic>.from(row))
@@ -106,6 +107,7 @@ class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
         ),
       );
       if (saved != true || !mounted) return;
+      _hasChanges = true;
       final updated = await ApiService().sales.getSalesReturns(
             query: _text(header['return_id']),
           );
@@ -127,6 +129,8 @@ class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
     } catch (error) {
       if (!mounted) return;
       AppToast.show(context, 'تعذر تعديل المرتجع: $error', isError: true);
+    } finally {
+      if (mounted) setState(() => _editing = false);
     }
   }
 
@@ -153,90 +157,112 @@ class _SalesReturnDetailScreenState extends State<SalesReturnDetailScreen> {
     final currency =
         _text(header['currency']).isEmpty ? 'USD' : _text(header['currency']);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('مرتجع ${_text(header['return_id'])}'),
-        actions: [
-          if (status == 'pending_approval' && _canEdit)
-            IconButton(
-              tooltip: 'تعديل المرتجع',
-              icon: const Icon(Icons.edit),
-              onPressed: _edit,
-            ),
-          if (status == 'settled')
-            IconButton(
-              tooltip: 'معاينة وطباعة فاتورة المرتجع',
-              icon: const Icon(Icons.picture_as_pdf),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SalesReturnPdfScreen(entry: _entry),
+    return PopScope<bool>(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        setState(() => _allowPop = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Navigator.of(context).pop(_hasChanges);
+        });
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text('مرتجع ${_text(header['return_id'])}'),
+          actions: [
+            if (status == 'pending_approval' && _canEdit)
+              IconButton(
+                tooltip: 'تعديل المرتجع',
+                icon: _editing
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.edit),
+                onPressed: _editing ? null : _edit,
+              ),
+            if (status == 'settled')
+              IconButton(
+                tooltip: 'معاينة وطباعة فاتورة المرتجع',
+                icon: const Icon(Icons.picture_as_pdf),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SalesReturnPdfScreen(entry: _entry),
+                  ),
                 ),
               ),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(12),
+          children: [
+            _Section(
+              title: 'بيانات المرتجع',
+              children: [
+                _Row('الرقم', _text(header['return_id'])),
+                _Row('التاريخ', _text(header['return_date'])),
+                _Row(
+                  'الحالة',
+                  _returnStatusLabels[status] ??
+                      (status.isEmpty
+                          ? 'غير محددة'
+                          : 'حالة غير معروفة: $status'),
+                ),
+                _Row('الزبون', _text(header['customer_name'])),
+                _Row(sourceLabel, sourceValue),
+                _Row('العملة', currency),
+                _Row('السبب', _text(header['reason'])),
+                if (_text(header['note']).isNotEmpty)
+                  _Row('ملاحظات', _text(header['note'])),
+              ],
             ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          _Section(
-            title: 'بيانات المرتجع',
-            children: [
-              _Row('الرقم', _text(header['return_id'])),
-              _Row('التاريخ', _text(header['return_date'])),
-              _Row('الحالة', _returnStatusLabels[status] ?? status),
-              _Row('الزبون', _text(header['customer_name'])),
-              _Row(sourceLabel, sourceValue),
-              _Row('العملة', currency),
-              _Row('السبب', _text(header['reason'])),
-              if (_text(header['note']).isNotEmpty)
-                _Row('ملاحظات', _text(header['note'])),
-            ],
-          ),
-          _Section(
-            title: 'البنود (${items.length})',
-            children: [
-              if (items.isEmpty)
-                const Text('لا توجد بنود')
-              else
-                for (final item in items) _ItemTile(item: item),
-            ],
-          ),
-          _Section(
-            title: 'الإجماليات',
-            children: [
-              _Row('الإجمالي قبل الحسم', _amount(header['subtotal'])),
-              _Row('الحسم الموزع', _amount(header['discount_allocated'])),
-              _Row('الصافي', '${_amount(header['net_total'])} $currency'),
-            ],
-          ),
-          _Section(
-            title: 'التسوية والاعتماد',
-            children: [
-              _Row(
-                'طريقة التسوية',
-                _settlementLabels[_text(header['settlement_method'])] ??
-                    (_text(header['settlement_method']).isEmpty
-                        ? '—'
-                        : _text(header['settlement_method'])),
-              ),
-              if (allocations.isEmpty)
-                const _Row('حركات التسوية', 'لا توجد حركات بعد')
-              else
-                for (final line in allocations)
-                  _Row(
-                    _settlementLabels[_text(line['allocation_type'])] ??
-                        _text(line['allocation_type']),
-                    '${_amount(line['amount_usd'])} USD'
-                    '${_text(line['currency']) == 'SYP' ? ' · ${_text(line['amount'])} SYP' : ''}',
-                  ),
-              _Row('المنشئ', _text(header['created_by'])),
-              _Row('المعتمد', _text(header['approved_by'])),
-              _Row('تاريخ الاعتماد', _text(header['approved_at'])),
-              _Row('تاريخ الاستلام', _text(header['received_at'])),
-              _Row('آخر تحديث', _text(header['updated_at'])),
-            ],
-          ),
-        ],
+            _Section(
+              title: 'البنود (${items.length})',
+              children: [
+                if (items.isEmpty)
+                  const Text('لا توجد بنود')
+                else
+                  for (final item in items) _ItemTile(item: item),
+              ],
+            ),
+            _Section(
+              title: 'الإجماليات',
+              children: [
+                _Row('الإجمالي قبل الحسم', _amount(header['subtotal'])),
+                _Row('الحسم الموزع', _amount(header['discount_allocated'])),
+                _Row('الصافي', '${_amount(header['net_total'])} $currency'),
+              ],
+            ),
+            _Section(
+              title: 'التسوية والاعتماد',
+              children: [
+                _Row(
+                  'طريقة التسوية',
+                  _settlementLabels[_text(header['settlement_method'])] ??
+                      (_text(header['settlement_method']).isEmpty
+                          ? '—'
+                          : _text(header['settlement_method'])),
+                ),
+                if (allocations.isEmpty)
+                  const _Row('حركات التسوية', 'لا توجد حركات بعد')
+                else
+                  for (final line in allocations)
+                    _Row(
+                      _settlementLabels[_text(line['allocation_type'])] ??
+                          _text(line['allocation_type']),
+                      '${_amount(line['amount_usd'])} USD'
+                      '${_text(line['currency']) == 'SYP' ? ' · ${_text(line['amount'])} SYP' : ''}',
+                    ),
+                _Row('المنشئ', _text(header['created_by'])),
+                _Row('المعتمد', _text(header['approved_by'])),
+                _Row('تاريخ الاعتماد', _text(header['approved_at'])),
+                _Row('تاريخ الاستلام', _text(header['received_at'])),
+                _Row('آخر تحديث', _text(header['updated_at'])),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

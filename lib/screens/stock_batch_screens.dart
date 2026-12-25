@@ -3,6 +3,7 @@ import '../models/stock_models.dart';
 import '../providers/stock_provider.dart';
 import '../services/api_service.dart';
 import '../utils/app_toast.dart';
+import '../utils/number_utils.dart';
 
 String _fmtQty(double value) {
   if (value == value.roundToDouble()) return value.toInt().toString();
@@ -67,6 +68,7 @@ class _StockLineSheet extends StatefulWidget {
 
 class _StockLineSheetState extends State<_StockLineSheet> {
   late StockOperation _operation;
+  late String _targetField;
   late final TextEditingController _qty;
   late final TextEditingController _reason;
   String? _error;
@@ -76,9 +78,25 @@ class _StockLineSheetState extends State<_StockLineSheet> {
     super.initState();
     final existing = widget.provider.lineFor(widget.item.code);
     _operation = existing?.operation ?? StockOperation.set;
-    _qty = TextEditingController(
-      text: _fmtQty(existing?.quantity ?? widget.item.quantity),
-    );
+    _targetField = existing?.targetField ?? 'physical_quantity';
+
+    double initialQty;
+    if (existing != null) {
+      initialQty = existing.quantity;
+    } else {
+      switch (_targetField) {
+        case 'isolated_quantity':
+          initialQty = widget.item.product.isolatedQuantity;
+          break;
+        case 'damaged_quantity':
+          initialQty = widget.item.product.damagedQuantity;
+          break;
+        default:
+          initialQty = widget.item.quantity;
+      }
+    }
+
+    _qty = TextEditingController(text: _fmtQty(initialQty));
     _reason = TextEditingController(text: existing?.reason ?? '');
   }
 
@@ -90,7 +108,7 @@ class _StockLineSheetState extends State<_StockLineSheet> {
   }
 
   double? _parseQty() {
-    return double.tryParse(_qty.text.trim().replaceAll(',', '.'));
+    return tryParseFormattedNumber(_qty.text);
   }
 
   void _changeQty(double delta) {
@@ -105,6 +123,11 @@ class _StockLineSheetState extends State<_StockLineSheet> {
   void _save() {
     final qty = _parseQty();
     final reason = _reason.text.trim();
+    if (_targetField != 'physical_quantity') {
+      setState(() =>
+          _error = 'تعديل المعزول أو التالف غير متاح حاليًا من سلة المخزون');
+      return;
+    }
     if (qty == null || qty < 0) {
       setState(() => _error = 'أدخل كمية صحيحة (صفر أو أكثر)');
       return;
@@ -118,6 +141,7 @@ class _StockLineSheetState extends State<_StockLineSheet> {
       operation: _operation,
       quantity: qty,
       reason: reason,
+      targetField: _targetField,
     );
     AppToast.show(context, 'أُضيفت المادة ${widget.item.code} إلى السلة');
     Navigator.pop(context);
@@ -150,14 +174,16 @@ class _StockLineSheetState extends State<_StockLineSheet> {
             const SizedBox(height: 14),
             Text(
               widget.item.name,
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 2),
             Text(
               'الرمز ${widget.item.code} • الحالية ${_fmtQty(widget.item.quantity)}',
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
             SegmentedButton<StockOperation>(
@@ -173,6 +199,41 @@ class _StockLineSheetState extends State<_StockLineSheet> {
               },
             ),
             const SizedBox(height: 16),
+            Text(
+              'الحقل المستهدف',
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'physical_quantity', label: Text('فعلي')),
+                ButtonSegment(value: 'isolated_quantity', label: Text('محجوز')),
+                ButtonSegment(value: 'damaged_quantity', label: Text('تالف')),
+              ],
+              selected: {_targetField},
+              onSelectionChanged: (selection) {
+                setState(() {
+                  _targetField = selection.first;
+                  // Optional: Reset quantity to current value of the field if it was a fresh edit
+                  if (!isEditingExisting) {
+                    double currentVal;
+                    switch (_targetField) {
+                      case 'isolated_quantity':
+                        currentVal = widget.item.product.isolatedQuantity;
+                        break;
+                      case 'damaged_quantity':
+                        currentVal = widget.item.product.damagedQuantity;
+                        break;
+                      default:
+                        currentVal = widget.item.quantity;
+                    }
+                    _qty.text = _fmtQty(currentVal);
+                  }
+                });
+              },
+            ),
+            const SizedBox(height: 16),
             Row(
               children: [
                 IconButton.filledTonal(
@@ -184,10 +245,13 @@ class _StockLineSheetState extends State<_StockLineSheet> {
                 Expanded(
                   child: TextField(
                     controller: _qty,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
                     textAlign: TextAlign.center,
                     textInputAction: TextInputAction.next,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                    style: theme.textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                    inputFormatters: const [ThousandsSeparatorInputFormatter()],
                     decoration: const InputDecoration(
                       labelText: 'الكمية',
                       border: OutlineInputBorder(),
@@ -208,7 +272,8 @@ class _StockLineSheetState extends State<_StockLineSheet> {
               controller: _reason,
               textInputAction: TextInputAction.done,
               decoration: const InputDecoration(
-                labelText: 'سبب التعديل (جرد، استلام بضاعة، تالف، تصحيح خطأ...)',
+                labelText:
+                    'سبب التعديل (جرد، استلام بضاعة، تالف، تصحيح خطأ...)',
                 border: OutlineInputBorder(),
               ),
               onChanged: (_) => setState(() => _error = null),
@@ -218,15 +283,20 @@ class _StockLineSheetState extends State<_StockLineSheet> {
               const SizedBox(height: 10),
               Text(
                 _error!,
-                style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+                style:
+                    TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
               ),
             ],
             const SizedBox(height: 18),
             FilledButton.icon(
               onPressed: _save,
-              icon: Icon(isEditingExisting ? Icons.edit_outlined : Icons.add_shopping_cart_outlined),
-              label: Text(isEditingExisting ? 'تحديث السطر في السلة' : 'إضافة للسلة'),
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              icon: Icon(isEditingExisting
+                  ? Icons.edit_outlined
+                  : Icons.add_shopping_cart_outlined),
+              label: Text(
+                  isEditingExisting ? 'تحديث السطر في السلة' : 'إضافة للسلة'),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50)),
             ),
           ],
         ),
@@ -243,7 +313,8 @@ class StockDraftBar extends StatelessWidget {
   final StockProvider provider;
   final VoidCallback onReview;
 
-  const StockDraftBar({super.key, required this.provider, required this.onReview});
+  const StockDraftBar(
+      {super.key, required this.provider, required this.onReview});
 
   Future<void> _confirmDiscard(BuildContext context) async {
     final confirmed = await showDialog<bool>(
@@ -252,8 +323,12 @@ class StockDraftBar extends StatelessWidget {
         title: const Text('تجاهل كل التعديلات؟'),
         content: const Text('سيتم حذف كل المواد المعدّلة في السلة ولن تُرسل.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تجاهل')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تجاهل')),
         ],
       ),
     );
@@ -265,7 +340,9 @@ class StockDraftBar extends StatelessWidget {
     return AnimatedBuilder(
       animation: provider,
       builder: (context, _) {
-        if (!provider.hasDraft) return const SizedBox.shrink();
+        if (!provider.hasDraft && provider.draftRestoreIssues.isEmpty) {
+          return const SizedBox.shrink();
+        }
         final theme = Theme.of(context);
         final scheme = theme.colorScheme;
         return Material(
@@ -284,28 +361,46 @@ class StockDraftBar extends StatelessWidget {
                       children: [
                         Text(
                           '${provider.draftCount} مادة معدّلة',
-                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                          style: theme.textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         if (provider.restoredDraft)
                           Text(
                             'توجد تعديلات غير مرسلة من جلسة سابقة',
-                            style: theme.textTheme.bodySmall?.copyWith(color: scheme.tertiary),
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: scheme.tertiary),
+                          ),
+                        if (provider.hasPendingBatch)
+                          Text(
+                            'هناك إرسال سابق غير محسوم؛ ستُعاد المحاولة بالحمولة نفسها.',
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: scheme.tertiary),
+                          ),
+                        for (final issue in provider.draftRestoreIssues)
+                          Text(
+                            issue,
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: scheme.error),
                           ),
                       ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: () => _confirmDiscard(context),
-                    child: const Text('تجاهل الكل'),
-                  ),
-                  const SizedBox(width: 4),
-                  FilledButton(
-                    onPressed: () {
-                      provider.acknowledgeRestoredDraft();
-                      onReview();
-                    },
-                    child: const Text('مراجعة'),
-                  ),
+                  if (provider.hasDraft) ...[
+                    TextButton(
+                      onPressed: provider.hasPendingBatch
+                          ? null
+                          : () => _confirmDiscard(context),
+                      child: const Text('تجاهل الكل'),
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton(
+                      onPressed: () {
+                        provider.acknowledgeRestoredDraft();
+                        onReview();
+                      },
+                      child: const Text('مراجعة'),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -324,7 +419,8 @@ class StockReviewScreen extends StatefulWidget {
   final StockProvider provider;
   final bool isAdmin;
 
-  const StockReviewScreen({super.key, required this.provider, required this.isAdmin});
+  const StockReviewScreen(
+      {super.key, required this.provider, required this.isAdmin});
 
   @override
   State<StockReviewScreen> createState() => _StockReviewScreenState();
@@ -417,7 +513,8 @@ class _StockReviewScreenState extends State<StockReviewScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('تطبيق تعديلي'),
@@ -465,7 +562,8 @@ class _StockReviewScreenState extends State<StockReviewScreen> {
           ),
         ),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('حسناً')),
         ],
       ),
     );
@@ -489,7 +587,8 @@ class _StockReviewScreenState extends State<StockReviewScreen> {
               ? Center(
                   child: Text(
                     'السلة فارغة',
-                    style: theme.textTheme.titleMedium?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 )
               : ListView(
@@ -524,7 +623,8 @@ class _StockReviewScreenState extends State<StockReviewScreen> {
                       const SizedBox(height: 8),
                       Text(
                         'سيُرسل التعديل للمدير لاعتماده قبل تطبيقه.',
-                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ],
                   ],
@@ -544,8 +644,10 @@ class _StockReviewScreenState extends State<StockReviewScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.cloud_upload_outlined),
-                      label: Text(submitting ? 'جارٍ الحفظ...' : 'إرسال وحفظ الكل'),
-                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                      label: Text(
+                          submitting ? 'جارٍ الحفظ...' : 'إرسال وحفظ الكل'),
+                      style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(50)),
                     ),
                   ),
                 ),
@@ -584,6 +686,18 @@ class _ReviewLineCard extends StatelessWidget {
       deltaText = '0';
     }
 
+    String targetLabel;
+    switch (line.targetField) {
+      case 'isolated_quantity':
+        targetLabel = 'محجوز';
+        break;
+      case 'damaged_quantity':
+        targetLabel = 'تالف';
+        break;
+      default:
+        targetLabel = 'فعلي';
+    }
+
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
@@ -594,28 +708,54 @@ class _ReviewLineCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${line.code} - ${line.name}',
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${line.code} - ${line.name}',
+                          style: theme.textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: scheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          targetLabel,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSecondaryContainer,
+                              fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      _valueChip(context, 'القديمة', _fmtQty(line.baseQuantity)),
+                      _valueChip(
+                          context, 'القديمة', _fmtQty(line.baseQuantity)),
                       const SizedBox(width: 8),
-                      _valueChip(context, 'الجديدة', _fmtQty(line.resultingQuantity)),
+                      _valueChip(
+                          context, 'الجديدة', _fmtQty(line.resultingQuantity)),
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
                           color: deltaColor.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           deltaText,
-                          style: TextStyle(color: deltaColor, fontWeight: FontWeight.w800),
+                          style: TextStyle(
+                              color: deltaColor, fontWeight: FontWeight.w800),
                         ),
                       ),
                     ],
@@ -623,7 +763,8 @@ class _ReviewLineCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     '${line.operation.labelAr} ${_fmtQty(line.quantity)} • ${line.reason}',
-                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -646,11 +787,13 @@ class _ReviewLineCard extends StatelessWidget {
       children: [
         Text(
           label,
-          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
         Text(
           value,
-          style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+          style:
+              theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
       ],
     );
@@ -711,7 +854,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
       }
     });
     try {
-      final page = await widget.provider.fetchBatches(status: _status, page: nextPage);
+      final page =
+          await widget.provider.fetchBatches(status: _status, page: nextPage);
       if (!mounted || seq != _requestSeq) return;
       setState(() {
         if (reset) _items.clear();
@@ -749,18 +893,24 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${batch.itemCount} مادة من ${batch.requestedByName.isEmpty ? batch.requestedBy : batch.requestedByName}'),
+              Text(
+                  '${batch.itemCount} مادة من ${batch.requestedByName.isEmpty ? batch.requestedBy : batch.requestedByName}'),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('السماح بكمية سالبة'),
                 value: allowNegative,
-                onChanged: (value) => setDialogState(() => allowNegative = value ?? false),
+                onChanged: (value) =>
+                    setDialogState(() => allowNegative = value ?? false),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اعتماد وتطبيق')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('اعتماد وتطبيق')),
           ],
         ),
       ),
@@ -778,13 +928,17 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
           AppToast.show(context, 'تم اعتماد الدفعة وتطبيقها');
           break;
         case 'partially_applied':
-          AppToast.show(context, 'طُبّقت الدفعة جزئياً، راجع الأخطاء', isError: true);
+          AppToast.show(context, 'طُبّقت الدفعة جزئياً، راجع الأخطاء',
+              isError: true);
           break;
         case 'conflict':
-          AppToast.show(context, 'توجد تعارضات، لم تُطبَّق الدفعة. أعد الطلب من الموظف', isError: true);
+          AppToast.show(
+              context, 'توجد تعارضات، لم تُطبَّق الدفعة. أعد الطلب من الموظف',
+              isError: true);
           break;
         default:
-          AppToast.show(context, _batchStatusLabel(outcome.status), isError: true);
+          AppToast.show(context, _batchStatusLabel(outcome.status),
+              isError: true);
       }
       _load(reset: true);
     } on ApiException catch (error) {
@@ -802,8 +956,12 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
           'لا يتم التراجع إذا تغيّرت كمية أي مادة بعد تطبيق الدفعة.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تراجع')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تراجع')),
         ],
       ),
     );
@@ -833,7 +991,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: const Text('رفض'),
@@ -871,7 +1030,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
             children: [
               Text(
                 'تفاصيل الدفعة',
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 6),
               Text(
@@ -887,12 +1047,15 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
               ...batch.items.map((item) {
                 final code = item['code']?.toString() ?? '';
                 final op = StockOperation.parse(item['operation']);
-                final qty = double.tryParse(item['quantity']?.toString() ?? '') ?? 0;
+                final qty =
+                    double.tryParse(item['quantity']?.toString() ?? '') ?? 0;
                 final reason = item['reason']?.toString() ?? '';
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(code, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${op.labelAr} ${_fmtQty(qty)}${reason.isEmpty ? '' : ' • $reason'}'),
+                  title: Text(code,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(
+                      '${op.labelAr} ${_fmtQty(qty)}${reason.isEmpty ? '' : ' • $reason'}'),
                 );
               }),
             ],
@@ -946,7 +1109,9 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
           children: [
             Text(_error!, textAlign: TextAlign.center),
             const SizedBox(height: 12),
-            FilledButton(onPressed: () => _load(reset: true), child: const Text('إعادة المحاولة')),
+            FilledButton(
+                onPressed: () => _load(reset: true),
+                child: const Text('إعادة المحاولة')),
           ],
         ),
       );
@@ -955,7 +1120,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
       return Center(
         child: Text(
           'لا توجد دفعات في هذه الفئة',
-          style: theme.textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
+          style: theme.textTheme.bodyLarge
+              ?.copyWith(color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -981,7 +1147,9 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
             );
           }
           final batch = _items[index];
-          final requester = batch.requestedByName.isEmpty ? batch.requestedBy : batch.requestedByName;
+          final requester = batch.requestedByName.isEmpty
+              ? batch.requestedBy
+              : batch.requestedByName;
           return Card(
             margin: const EdgeInsets.only(bottom: 10),
             child: InkWell(
@@ -997,13 +1165,16 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
                         Expanded(
                           child: Text(
                             requester,
-                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                            style: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
                           ),
                         ),
                         Text(
                           _batchStatusLabel(batch.status),
                           style: theme.textTheme.labelMedium?.copyWith(
-                            color: batch.isPending ? scheme.tertiary : scheme.onSurfaceVariant,
+                            color: batch.isPending
+                                ? scheme.tertiary
+                                : scheme.onSurfaceVariant,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -1012,7 +1183,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
                     const SizedBox(height: 4),
                     Text(
                       '${batch.itemCount} مادة • ${_fmtDateTime(batch.createdAt)}',
-                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                     if (batch.note.isNotEmpty) ...[
                       const SizedBox(height: 4),
@@ -1025,7 +1197,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
                           TextButton.icon(
                             onPressed: () => _reject(batch),
                             icon: Icon(Icons.close, color: scheme.error),
-                            label: Text('رفض', style: TextStyle(color: scheme.error)),
+                            label: Text('رفض',
+                                style: TextStyle(color: scheme.error)),
                           ),
                           const SizedBox(width: 6),
                           FilledButton.icon(
@@ -1036,7 +1209,8 @@ class _StockBatchesScreenState extends State<StockBatchesScreen> {
                         ],
                       ),
                     if (widget.canUndo &&
-                        (batch.status == 'applied' || batch.status == 'partially_applied'))
+                        (batch.status == 'applied' ||
+                            batch.status == 'partially_applied'))
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [

@@ -214,6 +214,14 @@ class OrdersProvider extends ChangeNotifier with AsyncSessionNotifier {
     }
   }
 
+  void markOrderAsReadLocally(String orderId) {
+    final index = _orders.indexWhere((order) => order.orderId == orderId);
+    if (index == -1) return;
+    _orders[index] = _orders[index].copyWith(isRead: true, isNew: false);
+    _mutationVersion++;
+    notifyListeners();
+  }
+
   void removeOrder(String orderId) {
     _orders.removeWhere((order) => order.orderId == orderId);
     _mutationVersion++;

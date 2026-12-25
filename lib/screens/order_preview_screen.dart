@@ -19,6 +19,7 @@ class OrderPreviewScreen extends StatelessWidget {
   final String? address;
   final String? city;
   final String? shippingNote;
+  final String? deliveryMethod;
   final String? deliveryDate;
   final String? paymentMethod;
   final String? orderNote;
@@ -38,6 +39,7 @@ class OrderPreviewScreen extends StatelessWidget {
     this.address,
     this.city,
     this.shippingNote,
+    this.deliveryMethod,
     this.deliveryDate,
     this.paymentMethod,
     this.orderNote,
@@ -53,10 +55,20 @@ class OrderPreviewScreen extends StatelessWidget {
       customerId: customerId,
       isStaffOrder: isStaffOrder,
       items: items,
+      currency: currency,
+      discount: discount,
+      fees: fees,
+      shippingCost: shippingCost,
     );
     final subtotal = items.fold<double>(0, (sum, item) => sum + item.total);
-    final shipping = shippingCost ?? 0;
-    final net = subtotal - discount + fees + shipping;
+    final safeDiscount = discount.isFinite ? discount : 0;
+    final safeFees = fees.isFinite ? fees : 0;
+    final shippingAmount = shippingCost;
+    final safeShippingCost =
+        shippingAmount != null && shippingAmount.isFinite && shippingAmount >= 0
+            ? shippingAmount
+            : 0.0;
+    final net = subtotal - safeDiscount + safeFees + safeShippingCost;
 
     return Scaffold(
       appBar: AppBar(title: const Text('ملخص الطلب')),
@@ -86,13 +98,13 @@ class OrderPreviewScreen extends StatelessWidget {
                     label: 'إجمالي المنتجات',
                     value: formatMoneyGrouped(subtotal, currency: currency),
                   ),
-                  if (discount > 0)
+                  if (discount.isFinite && discount > 0)
                     _InfoRow(
                       label: 'الحسم',
                       value:
                           '-${formatMoneyGrouped(discount, currency: currency)}',
                     ),
-                  if (fees > 0)
+                  if (fees.isFinite && fees > 0)
                     _InfoRow(
                       label: 'الرسوم',
                       value: formatMoneyGrouped(fees, currency: currency),
@@ -115,20 +127,33 @@ class OrderPreviewScreen extends StatelessWidget {
                     _InfoRow(label: 'العنوان', value: address!),
                   if (access.showAddress && city != null)
                     _InfoRow(label: 'المدينة', value: city!),
+                  _InfoRow(
+                    label: 'طريقة التسليم',
+                    value: deliveryMethod?.trim().isNotEmpty == true
+                        ? deliveryMethod!.trim()
+                        : 'غير محددة',
+                  ),
                   if (deliveryDate != null)
                     _InfoRow(label: 'التسليم المتوقع', value: deliveryDate!),
                   if (shippingNote != null && shippingNote!.isNotEmpty)
                     _InfoRow(label: 'ملاحظات الشحن', value: shippingNote!),
-                  if (shippingCost != null && shippingCost! > 0)
+                  if (shippingAmount != null &&
+                      shippingAmount.isFinite &&
+                      shippingAmount > 0)
                     _InfoRow(
                       label: 'رسوم الشحن',
-                      value:
-                          formatMoneyGrouped(shippingCost!, currency: currency),
+                      value: formatMoneyGrouped(shippingAmount,
+                          currency: currency),
+                    )
+                  else if (shippingAmount == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: Text('تكلفة الشحن غير محددة'),
                     )
                   else
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 4),
-                      child: Text('لا يوجد شحن'),
+                      child: Text('الشحن مجاني'),
                     ),
                   if (access.showOrderNotes &&
                       orderNote != null &&
@@ -153,31 +178,37 @@ class OrderPreviewScreen extends StatelessWidget {
                     ),
                 ],
               ),
-            if (errors['items'] != null)
-              _FieldError(message: errors['items']!),
+            if (errors['items'] != null) _FieldError(message: errors['items']!),
           ],
         ),
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('تعديل'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: FilledButton(
-                  onPressed: errors.isEmpty
-                      ? () => Navigator.pop(context, true)
-                      : null,
-                  child: const Text('تأكيد الطلب'),
-                ),
+              if (errors['amounts'] != null)
+                _FieldError(message: errors['amounts']!),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('تعديل'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: errors.isEmpty
+                          ? () => Navigator.pop(context, true)
+                          : null,
+                      child: const Text('تأكيد الطلب'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -343,8 +374,7 @@ class _ProductRow extends StatelessWidget {
             spacing: 12,
             runSpacing: 2,
             children: [
-              Text('الكمية: $qtyText $unit',
-                  style: theme.textTheme.bodySmall),
+              Text('الكمية: $qtyText $unit', style: theme.textTheme.bodySmall),
               if (showPrices)
                 Text(
                   'سعر الوحدة: ${formatMoneyGrouped(item.displayPrice, currency: currency)}',

@@ -6,6 +6,13 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
 
+test('managed user roles normalize aliases without hiding unknown roles', () => {
+  const context = vm.createContext({});
+  vm.runInContext(source, context);
+  assert.equal(context._managedUserView_({ role: 'user' }).role, 'salesperson');
+  assert.equal(context._managedUserView_({ role: ' custom_role ' }).role, 'custom_role');
+});
+
 function createServer() {
   const tables = {
     Users: [[
@@ -190,7 +197,7 @@ test('successful password changes sync the account name and revoke sessions', ()
   const response = context._handleUpdateUser({
     full_name: 'New Name',
     old_password: 'currentPass123',
-    new_password: 'newPass12345',
+    new_password: 'newPass12345!',
   }, {
     user_id: 'user-1',
     customer_id: 'customer-1',
@@ -209,7 +216,7 @@ test('wrong current passwords are rate limited without recording secrets', () =>
   for (let attempt = 0; attempt < 5; attempt++) {
     assert.throws(
       () => context._handleUpdateUser(
-        { old_password: 'wrong-password', new_password: 'newPass12345' },
+        { old_password: 'wrong-password', new_password: 'newPass12345!' },
         actor,
       ),
       error => error.code === 'INVALID_CREDENTIALS',
@@ -217,7 +224,7 @@ test('wrong current passwords are rate limited without recording secrets', () =>
   }
   assert.throws(
     () => context._handleUpdateUser(
-      { old_password: 'wrong-password', new_password: 'newPass12345' },
+      { old_password: 'wrong-password', new_password: 'newPass12345!' },
       actor,
     ),
     error => error.code === 'PASSWORD_CHANGE_RATE_LIMITED',
@@ -255,6 +262,38 @@ test('contact settings validate international numbers and are admin-only', () =>
   assert.equal(saved.contact_info.phone, '+963999999999');
   assert.equal(saved.faq[0].answer, 'A.');
   assert.equal(tables.Audit_Log[1][2], 'UPDATE_PUBLIC_APP_SETTINGS');
+});
+
+test('public app settings reject stale revisions and validate map links', () => {
+  const { context } = createServer();
+  const actor = { user_id: 'user-1', role: 'admin' };
+  const initial = context._handleContactInfoGet_({}, actor);
+  context._handleContactInfoUpdate_({
+    settings: {
+      contact_info: {
+        location_name: 'مقر الشركة',
+        location_url: 'https://maps.app.goo.gl/example',
+      },
+    },
+  }, actor);
+  const current = context._handleContactInfoGet_({}, actor);
+  assert.equal(current.contact_info.location_name, 'مقر الشركة');
+  assert.equal(current.contact_info.location_url, 'https://maps.app.goo.gl/example');
+  assert.throws(
+    () => context._handleContactInfoUpdate_({
+      expected_last_updated: initial.last_updated,
+      settings: { contact_info: { location_name: 'موقع آخر' } },
+    }, actor),
+    error => error.code === 'APP_SETTINGS_CONFLICT',
+  );
+  assert.throws(
+    () => context._handleContactInfoUpdate_({
+      settings: {
+        contact_info: { location_url: 'https://example.com/location' },
+      },
+    }, actor),
+    error => error.code === 'INVALID_LOCATION_URL',
+  );
 });
 
 test('feature-sheet setup creates missing sheets and safely adds new columns', () => {

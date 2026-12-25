@@ -118,6 +118,19 @@ void main() {
 
     expect(provider.orders.map((order) => order.orderId), ['1']);
   });
+
+  test('marking an order read updates the shared in-memory list', () async {
+    final provider = OrdersProvider(_FakeOrderRepository((_) async => [
+          _order('1', 'pending', DateTime(2026, 1, 1))
+              .copyWith(isNew: true, isRead: false),
+        ]));
+    await provider.fetchOrders();
+
+    provider.markOrderAsReadLocally('1');
+
+    expect(provider.orders.single.isRead, isTrue);
+    expect(provider.orders.single.isNew, isFalse);
+  });
 }
 
 class _FakeOrderRepository extends OrderRepository {

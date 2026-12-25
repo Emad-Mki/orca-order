@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../services/api_service.dart';
 import '../services/public_app_content.dart';
 import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
@@ -27,6 +28,8 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
     ('email', 'البريد الإلكتروني', TextInputType.emailAddress),
     ('working_hours', 'ساعات العمل', TextInputType.text),
     ('address', 'العنوان', TextInputType.streetAddress),
+    ('location_name', 'اسم الموقع الظاهر للمستخدم', TextInputType.text),
+    ('location_url', 'رابط الموقع على الخرائط HTTPS', TextInputType.url),
     ('support_hours', 'ساعات الدعم', TextInputType.text),
     ('expected_response_time', 'زمن الرد المتوقع', TextInputType.text),
     ('extra_name', 'اسم قناة إضافية', TextInputType.text),
@@ -40,7 +43,13 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
   final _faqController = TextEditingController();
   bool _loading = true;
   bool _saving = false;
+  bool _populating = false;
   String? _error;
+  String? _refreshNotice;
+  String? _cacheError;
+  String? _lastUpdated;
+  late String _savedSnapshot;
+  int _loadGeneration = 0;
 
   bool get _isAdmin =>
       PermissionHelper.fromString(widget.session['role']?.toString() ?? '') ==
@@ -51,38 +60,119 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
     super.initState();
     for (final (key, _, _) in _fields) {
       _controllers[key] = TextEditingController();
+      _controllers[key]!.addListener(_onFieldChanged);
     }
-    unawaited(_load());
+    _termsController.addListener(_onFieldChanged);
+    _privacyController.addListener(_onFieldChanged);
+    _faqController.addListener(_onFieldChanged);
+    _savedSnapshot = _snapshot;
+    unawaited(_load(initial: true));
   }
 
   @override
   void dispose() {
+    _loadGeneration++;
     for (final controller in _controllers.values) {
+      controller.removeListener(_onFieldChanged);
       controller.dispose();
     }
+    _termsController.removeListener(_onFieldChanged);
+    _privacyController.removeListener(_onFieldChanged);
+    _faqController.removeListener(_onFieldChanged);
     _termsController.dispose();
     _privacyController.dispose();
     _faqController.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool initial = false}) async {
+    if ((_loading && !initial) || _saving) return;
+    final generation = ++_loadGeneration;
+    final requestToken = ApiService().token;
+    final requestUser = ApiService().currentUser?['user_id'] ??
+        ApiService().currentUser?['username'];
+    setState(() {
+      _loading = true;
+      _error = null;
+      _refreshNotice = null;
+      _cacheError = null;
+    });
     try {
       final cached = await PublicAppContent.readCache();
-      if (cached != null) _populate(cached);
+      if (!mounted ||
+          generation != _loadGeneration ||
+          requestToken != ApiService().token ||
+          requestUser !=
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
+        return;
+      }
+      if (cached != null && !_isDirty) _populate(cached);
     } catch (_) {
       // Continue with the authoritative server request.
     }
     try {
-      final content = await PublicAppContent.refresh();
-      if (!mounted) return;
-      _populate(content);
+      final content = await PublicAppContent.refresh(
+        onCacheError: (error) {
+          if (mounted &&
+              generation == _loadGeneration &&
+              requestToken == ApiService().token &&
+              requestUser ==
+                  (ApiService().currentUser?['user_id'] ??
+                      ApiService().currentUser?['username'])) {
+            setState(() => _cacheError = error.toString());
+          }
+        },
+      );
+      if (!mounted ||
+          generation != _loadGeneration ||
+          requestToken != ApiService().token ||
+          requestUser !=
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
+        return;
+      }
+
+      final serverSnapshot = jsonEncode({
+        for (final (key, _, _) in _fields)
+          key: _asMap(content['contact_info'])[key]?.toString() ?? '',
+        'terms': _asMap(content['legal_content'])['terms']?.toString() ?? '',
+        'privacy':
+            _asMap(content['legal_content'])['privacy_policy']?.toString() ??
+                '',
+        'faq': const JsonEncoder.withIndent('  ')
+            .convert(content['faq'] is List ? content['faq'] : const []),
+      });
+
+      if (_isDirty && serverSnapshot != _savedSnapshot) {
+        final replace = await _confirmReplaceChanges();
+        if (!mounted) return;
+        if (replace) {
+          _populate(content, force: true);
+        } else {
+          // Update the saved snapshot to the new server version while keeping user's text.
+          // This allows _isDirty to accurately reflect changes against the NEW server state.
+          _lastUpdated = content['last_updated']?.toString();
+          _savedSnapshot = serverSnapshot;
+          setState(() => _refreshNotice =
+              'تم تحديث بيانات الخادم؛ بقيت تعديلاتك محفوظة للمراجعة.');
+        }
+      } else {
+        _populate(content);
+      }
       setState(() {
         _loading = false;
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted ||
+          generation != _loadGeneration ||
+          requestToken != ApiService().token ||
+          requestUser !=
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
+        return;
+      }
       setState(() {
         _loading = false;
         _error = error.toString();
@@ -90,17 +180,64 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
     }
   }
 
-  void _populate(Map<String, dynamic> content) {
+  String get _snapshot => jsonEncode({
+        for (final (key, _, _) in _fields) key: _controllers[key]?.text ?? '',
+        'terms': _termsController.text,
+        'privacy': _privacyController.text,
+        'faq': _faqController.text,
+      });
+
+  bool get _isDirty => _snapshot != _savedSnapshot;
+
+  void _onFieldChanged() {
+    if (mounted && !_populating) {
+      setState(() {
+        _refreshNotice = null;
+      });
+    }
+  }
+
+  Future<bool> _confirmReplaceChanges() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('استبدال التعديلات؟'),
+          content: const Text(
+              'لديك تعديلات محلية غير محفوظة. هل تريد استبدالها ببيانات الخادم؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('الاحتفاظ بتعديلاتي'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('استبدال'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  void _populate(Map<String, dynamic> content, {bool force = false}) {
+    if (_isDirty && !force) return;
     final contact = _asMap(content['contact_info']);
     final legal = _asMap(content['legal_content']);
-    for (final (key, _, _) in _fields) {
-      _controllers[key]!.text = (contact[key] ?? '').toString();
+    _populating = true;
+    try {
+      for (final (key, _, _) in _fields) {
+        _controllers[key]!.text = (contact[key] ?? '').toString();
+      }
+      _termsController.text = (legal['terms'] ?? '').toString();
+      _privacyController.text = (legal['privacy_policy'] ?? '').toString();
+      final faq = content['faq'];
+      _faqController.text = const JsonEncoder.withIndent('  ')
+          .convert(faq is List ? faq : const []);
+      _lastUpdated = content['last_updated']?.toString();
+      _savedSnapshot = _snapshot;
+    } finally {
+      _populating = false;
     }
-    _termsController.text = (legal['terms'] ?? '').toString();
-    _privacyController.text = (legal['privacy_policy'] ?? '').toString();
-    final faq = content['faq'];
-    _faqController.text = const JsonEncoder.withIndent('  ')
-        .convert(faq is List ? faq : const []);
+    if (mounted) setState(() {});
   }
 
   Map<String, dynamic> _asMap(Object? value) =>
@@ -131,6 +268,27 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
         return 'استخدم رابط القناة المحددة';
       }
     }
+    if (key == 'location_url') {
+      final uri = Uri.tryParse(text);
+      const mapHosts = {
+        'maps.app.goo.gl',
+        'maps.google.com',
+        'goo.gl',
+        'google.com',
+        'www.google.com',
+        'maps.apple.com',
+        'openstreetmap.org',
+        'www.openstreetmap.org',
+      };
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          !mapHosts.contains(uri.host.toLowerCase()) ||
+          (uri.host.toLowerCase() == 'goo.gl' &&
+              !uri.path.toLowerCase().startsWith('/maps'))) {
+        return 'أدخل رابط خرائط HTTPS صالحًا';
+      }
+    }
     if (key == 'extra_value' && text.startsWith('http')) {
       final uri = Uri.tryParse(text);
       if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
@@ -146,6 +304,11 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
       return;
     }
     if (!_formKey.currentState!.validate()) return;
+    if (_lastUpdated == null && _error != null) {
+      _message('يجب تحميل البيانات بنجاح مرة واحدة على الأقل قبل الحفظ.',
+          isError: true);
+      return;
+    }
     dynamic faq;
     try {
       faq = jsonDecode(_faqController.text.trim().isEmpty
@@ -158,6 +321,7 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
       return;
     }
     setState(() => _saving = true);
+    _cacheError = null;
     try {
       final contact = {
         for (final (key, _, _) in _fields) key: _controllers[key]!.text.trim(),
@@ -169,12 +333,25 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
           'privacy_policy': _privacyController.text.trim(),
         },
         'faq': faq,
+      }, expectedLastUpdated: _lastUpdated, onCacheError: (error) {
+        _cacheError = error.toString();
       });
       if (!mounted) return;
       _populate(settings);
-      _message('تم حفظ بيانات التواصل ومحتوى التطبيق.');
+      _message(_cacheError == null
+          ? 'تم حفظ بيانات التواصل ومحتوى التطبيق.'
+          : 'تم الحفظ على الخادم، لكن تعذر تحديث النسخة المحلية: $_cacheError');
     } catch (error) {
-      if (mounted) _message('تعذر حفظ الإعدادات: $error', isError: true);
+      if (mounted) {
+        final conflict =
+            error is ApiException && error.code == 'APP_SETTINGS_CONFLICT';
+        _message(
+          conflict
+              ? 'تغيرت الإعدادات على الخادم؛ أعد تحميلها وراجع تعديلاتك قبل الحفظ.'
+              : 'تعذر حفظ الإعدادات: $error',
+          isError: true,
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -248,6 +425,25 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
                         ),
                       ),
                     ),
+                  if (_refreshNotice != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(_refreshNotice!),
+                    ),
+                  if (_cacheError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'تعذر تحديث النسخة المحلية: $_cacheError',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  if (_isDirty)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: Text('توجد تعديلات محلية غير محفوظة.'),
+                    ),
                   const Text(
                     'اترك القناة فارغة لإخفائها. أرقام الهاتف يجب أن تكون دولية، وروابط التواصل HTTPS.',
                   ),
@@ -256,7 +452,7 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
                     TextFormField(
                       controller: _controllers[key],
                       keyboardType: keyboard,
-                      enabled: !_saving,
+                      enabled: !_saving && !_loading,
                       maxLines: key == 'address' ? 2 : 1,
                       decoration: InputDecoration(
                         labelText: label,
@@ -269,7 +465,7 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
                   const Divider(height: 28),
                   TextFormField(
                     controller: _termsController,
-                    enabled: !_saving,
+                    enabled: !_saving && !_loading,
                     minLines: 3,
                     maxLines: 8,
                     maxLength: 8000,
@@ -281,7 +477,7 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _privacyController,
-                    enabled: !_saving,
+                    enabled: !_saving && !_loading,
                     minLines: 3,
                     maxLines: 8,
                     maxLength: 8000,
@@ -293,7 +489,7 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _faqController,
-                    enabled: !_saving,
+                    enabled: !_saving && !_loading,
                     minLines: 4,
                     maxLines: 12,
                     decoration: const InputDecoration(
@@ -310,12 +506,13 @@ class _ContactSettingsScreenState extends State<ContactSettingsScreen> {
                     runSpacing: 10,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: _saving ? null : _preview,
+                        onPressed: _saving || _loading ? null : _preview,
                         icon: const Icon(Icons.visibility_outlined),
                         label: const Text('معاينة التواصل'),
                       ),
                       FilledButton.icon(
-                        onPressed: _saving ? null : _save,
+                        onPressed:
+                            _saving || _loading || !_isDirty ? null : _save,
                         icon: _saving
                             ? const SizedBox(
                                 width: 18,

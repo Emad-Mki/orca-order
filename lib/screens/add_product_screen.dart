@@ -10,6 +10,7 @@ import '../services/api_service.dart';
 import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 import '../utils/product_duplicate_check.dart';
+import '../utils/product_conflict_merge.dart';
 import '../utils/product_form_validation.dart';
 import '../utils/product_image_processor.dart';
 import '../widgets/product_image_widget.dart';
@@ -89,8 +90,12 @@ class _AddProductScreenState extends State<AddProductScreen> {
   Map<String, String> _errors = {};
   Uint8List? _imageBytes;
   bool _saving = false;
+  bool _hasSavedChanges = false;
+  String _quantityUnit = '';
 
   late final Map<String, String> _initialText;
+  late Map<String, dynamic> _baseValues;
+  late int _expectedVersion;
 
   bool get _isEdit => widget.product != null;
 
@@ -100,6 +105,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
   void initState() {
     super.initState();
     final product = widget.product;
+    _expectedVersion = product?.version ?? 0;
     if (product != null) {
       _controllers[ProductFormFields.code]!.text = product.code;
       _controllers[ProductFormFields.name]!.text = product.name;
@@ -120,6 +126,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
           _numberText(product.quantityPrice);
       _controllers[ProductFormFields.quantityThreshold]!.text =
           _numberText(product.quantityThreshold);
+      _quantityUnit = product.quantityUnit ?? product.unit;
       _controllers[ProductFormFields.minimumStock]!.text =
           _numberText(product.minimumStock, zeroIsEmpty: true);
       _controllers[ProductFormFields.barcode]!.text = product.barcode ?? '';
@@ -127,8 +134,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
       _controllers[_origin]!.text = product.origin;
       _controllers[_notes]!.text = product.notes ?? '';
     }
+    _baseValues = _productValues(product)
+      ..['quantity_unit'] = _effectiveQuantityUnit;
     _initialText = {
       for (final entry in _controllers.entries) entry.key: entry.value.text,
+      'quantity_unit': _effectiveQuantityUnit,
     };
   }
 
@@ -172,8 +182,21 @@ class _AddProductScreenState extends State<AddProductScreen> {
       ..sort();
   }
 
+  List<String> get _quantityUnitOptions => {
+        _text(ProductFormFields.unit1).trim(),
+        _text(ProductFormFields.unit2).trim(),
+        _text(ProductFormFields.unit3).trim(),
+      }.where((unit) => unit.isNotEmpty).toList();
+
+  String get _effectiveQuantityUnit {
+    final options = _quantityUnitOptions;
+    if (options.contains(_quantityUnit)) return _quantityUnit;
+    return options.isEmpty ? '' : options.first;
+  }
+
   bool get _isDirty =>
       _imageBytes != null ||
+      _effectiveQuantityUnit != (_initialText['quantity_unit'] ?? '') ||
       _controllers.entries.any(
         (e) => e.value.text.trim() != (_initialText[e.key] ?? '').trim(),
       );
@@ -251,6 +274,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
     addText('origin', _text(_origin));
     addText('oem', _text(_oem));
     addText('notes', _text(_notes));
+    payload['quantity_unit'] = _effectiveQuantityUnit;
     return payload;
   }
 
@@ -258,6 +282,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
   /// القيم الفارغة صراحة لمسح ما حُذف من الحقول.
   Map<String, dynamic> _buildUpdatePayload(ProductFormDraft draft) {
     final payload = _buildPayload(draft);
+    payload['expected_version'] = _expectedVersion;
     const clearableKeys = [
       'unit_2',
       'factor_2',
@@ -275,15 +300,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
     for (final key in clearableKeys) {
       payload.putIfAbsent(key, () => '');
     }
-    final units = {draft.unit1.trim(), draft.unit2.trim(), draft.unit3.trim()}
-      ..remove('');
-    final currentQuantityUnit = (widget.product?.quantityUnit ?? '').trim();
-    payload['quantity_unit'] =
-        units.contains(currentQuantityUnit) ? currentQuantityUnit : '';
     return payload;
   }
 
-  void _applyApiError(ApiException error) {
+  Future<void> _applyApiError(ApiException error) async {
+    if (error.code == 'PRODUCT_VERSION_CONFLICT') {
+      await _showProductConflict(error);
+      return;
+    }
     final message = switch (error.code) {
       'PRODUCT_EXISTS' => 'رمز المادة مستخدم مسبقًا',
       'PRODUCT_NAME_DUPLICATE' => 'اسم المادة موجود مسبقًا',
@@ -303,12 +327,241 @@ class _AddProductScreenState extends State<AddProductScreen> {
     AppToast.show(context, message, isError: true);
   }
 
+  Map<String, dynamic> _productValues(Product? product) => {
+        'name': product?.name,
+        'group': product?.group,
+        'sub_group': product?.subGroup,
+        'unit_1': product?.unit,
+        'display_price': product?.price,
+        'unit_2': product?.unit2,
+        'factor_2': product?.factor2,
+        'unit_3': product?.unit3,
+        'factor_3': product?.factor3,
+        'wholesale_price': product?.wholesalePrice,
+        'quantity_price': product?.quantityPrice,
+        'quantity_threshold': product?.quantityThreshold,
+        'quantity_unit': product?.quantityUnit,
+        'minimum_stock': product?.minimumStock,
+        'barcode': product?.barcode,
+        'origin': product?.origin,
+        'oem': product?.oem,
+        'notes': product?.notes,
+      };
+
+  static const _conflictControllers = <String, String>{
+    'name': ProductFormFields.name,
+    'group': ProductFormFields.group,
+    'sub_group': ProductFormFields.subGroup,
+    'unit_1': ProductFormFields.unit1,
+    'display_price': ProductFormFields.displayPrice,
+    'unit_2': ProductFormFields.unit2,
+    'factor_2': ProductFormFields.factor2,
+    'unit_3': ProductFormFields.unit3,
+    'factor_3': ProductFormFields.factor3,
+    'wholesale_price': ProductFormFields.wholesalePrice,
+    'quantity_price': ProductFormFields.quantityPrice,
+    'quantity_threshold': ProductFormFields.quantityThreshold,
+    'minimum_stock': ProductFormFields.minimumStock,
+    'barcode': ProductFormFields.barcode,
+    'origin': _origin,
+    'oem': _oem,
+    'notes': _notes,
+  };
+
+  static String _conflictText(dynamic value) => value?.toString() ?? '';
+
+  void _replaceFormValues(
+    Map<String, dynamic> values, {
+    required int version,
+    Map<String, dynamic>? baselineValues,
+  }) {
+    setState(() {
+      for (final entry in _conflictControllers.entries) {
+        _controllers[entry.value]!.text = _conflictText(values[entry.key]);
+      }
+      _quantityUnit = _conflictText(values['quantity_unit']);
+      _expectedVersion = version;
+      _baseValues = Map<String, dynamic>.from(baselineValues ?? values);
+      _initialText
+        ..clear()
+        ..addEntries(
+          _controllers.entries.map(
+            (entry) => MapEntry(entry.key, entry.value.text),
+          ),
+        )
+        ..['quantity_unit'] = _effectiveQuantityUnit;
+      if (baselineValues != null) {
+        for (final entry in _conflictControllers.entries) {
+          _initialText[entry.value] = _conflictText(baselineValues[entry.key]);
+        }
+        _initialText['quantity_unit'] =
+            _conflictText(baselineValues['quantity_unit']);
+      }
+      _errors = {};
+    });
+  }
+
+  Future<void> _showProductConflict(ApiException error) async {
+    final details = error.details ?? const <String, dynamic>{};
+    final current = details['current_values'] is Map
+        ? Map<String, dynamic>.from(details['current_values'] as Map)
+        : const <String, dynamic>{};
+    final proposed = details['proposed_values'] is Map
+        ? Map<String, dynamic>.from(details['proposed_values'] as Map)
+        : const <String, dynamic>{};
+    const labels = <String, String>{
+      'name': 'اسم المادة',
+      'group': 'المجموعة',
+      'sub_group': 'المجموعة الفرعية',
+      'unit_1': 'الوحدة الأساسية',
+      'display_price': 'السعر',
+      'unit_2': 'الوحدة الثانية',
+      'factor_2': 'معامل الوحدة الثانية',
+      'unit_3': 'الوحدة الثالثة',
+      'factor_3': 'معامل الوحدة الثالثة',
+      'wholesale_price': 'سعر الجملة',
+      'quantity_price': 'سعر الكمية',
+      'quantity_threshold': 'حد سعر الكمية',
+      'quantity_unit': 'وحدة سعر الكمية',
+      'minimum_stock': 'حد المخزون',
+      'barcode': 'الباركود',
+      'origin': 'المنشأ',
+      'oem': 'OEM',
+      'notes': 'ملاحظات',
+    };
+    final original = _baseValues;
+    final mergeResult = mergeProductConflict(
+      original: original,
+      current: current,
+      proposed: proposed,
+    );
+    final actualVersion = int.tryParse(
+          details['actual_version']?.toString() ?? '',
+        ) ??
+        _expectedVersion;
+    final changedKeys =
+        mergeResult.changedKeys.where(labels.containsKey).toList();
+    final overlappingKeys =
+        mergeResult.conflictingKeys.where(labels.containsKey).toList();
+    final choices = <String, bool>{
+      for (final key in overlappingKeys) key: false
+    };
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('تعارض في تعديل المادة'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'تغيّرت المادة على الخادم منذ فتحها '
+                    '(الإصدار الحالي: $actualVersion). '
+                    'لم تُحفظ تعديلاتك. أعد التحميل أو ادمج الحقول بعد مراجعتها.',
+                  ),
+                  const SizedBox(height: 12),
+                  for (final key in changedKeys)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${labels[key]}\n'
+                            'عند الفتح: ${original[key] ?? '—'}\n'
+                            'حاليًا: ${current[key] ?? '—'}\n'
+                            'مقترحك: ${proposed[key] ?? '—'}',
+                          ),
+                          if (overlappingKeys.contains(key) &&
+                              widget.role == AppRole.admin)
+                            DropdownButton<bool>(
+                              value: choices[key],
+                              isExpanded: true,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: false,
+                                  child: Text('اعتماد القيمة الحالية'),
+                                ),
+                                DropdownMenuItem(
+                                  value: true,
+                                  child: Text('اعتماد مقترح التعديل'),
+                                ),
+                              ],
+                              onChanged: (value) {
+                                if (value == null) return;
+                                setDialogState(() => choices[key] = value);
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (overlappingKeys.isNotEmpty &&
+                      widget.role != AppRole.admin)
+                    const Text(
+                      'تتطلب الحقول المتعارضة دمجًا بصلاحية المدير العام.',
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إغلاق'),
+            ),
+            if (current.isNotEmpty)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'reload'),
+                child: const Text('إعادة تحميل الحالية'),
+              ),
+            if (current.isNotEmpty &&
+                proposed.isNotEmpty &&
+                widget.role == AppRole.admin)
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, 'merge'),
+                child: const Text('دمج ومراجعة'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'reload') {
+      _replaceFormValues(current, version: actualVersion);
+      AppToast.show(context, 'تم تحميل بيانات المادة الحالية');
+      return;
+    }
+    if (action != 'merge') return;
+
+    final merged = mergeProductConflict(
+      original: original,
+      current: current,
+      proposed: proposed,
+      useProposedForConflict: choices,
+    );
+    _replaceFormValues(
+      merged.values,
+      version: actualVersion,
+      baselineValues: current,
+    );
+    AppToast.show(
+      context,
+      'تم دمج القيم؛ راجع الحقول ثم اضغط حفظ لإتمام التعديل.',
+    );
+  }
+
   void _afterSaved({required bool addAnother}) {
     if (_isEdit) {
       AppToast.show(context, 'تم تعديل المادة بنجاح');
       Navigator.of(context).pop(true);
       return;
     }
+    _hasSavedChanges = true;
     final code = _text(ProductFormFields.code).trim();
     final name = _text(ProductFormFields.name).trim();
     _savedCodes.add(code);
@@ -326,6 +579,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
           entry.value.clear();
         }
       }
+      _initialText
+        ..clear()
+        ..addEntries(
+          _controllers.entries.map(
+            (entry) => MapEntry(entry.key, entry.value.text),
+          ),
+        )
+        ..['quantity_unit'] = _effectiveQuantityUnit;
     });
     _focusNodes[ProductFormFields.code]?.requestFocus();
   }
@@ -361,10 +622,27 @@ class _AddProductScreenState extends State<AddProductScreen> {
           _isEdit ? _buildUpdatePayload(draft) : _buildPayload(draft);
       final imageBytes = _imageBytes;
       if (imageBytes != null) {
-        final png = await compute(encodeProductImagePng, imageBytes);
+        if (imageBytes.lengthInBytes > maxProductImageSourceBytes) {
+          AppToast.show(context, 'حجم الصورة يتجاوز الحد المسموح', isError: true);
+          return;
+        }
+        Uint8List? png;
+        try {
+          png = await compute(encodeProductImagePng, imageBytes);
+        } on FormatException {
+          if (mounted) {
+            AppToast.show(
+              context,
+              'أبعاد الصورة أو حجمها الناتج يتجاوز الحد المسموح',
+              isError: true,
+            );
+          }
+          return;
+        }
         if (png == null) {
-          if (mounted)
+          if (mounted) {
             AppToast.show(context, 'تعذر قراءة الصورة', isError: true);
+          }
           return;
         }
         payload['image_base64'] = base64Encode(png);
@@ -386,7 +664,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       }
       _afterSaved(addAnother: addAnother);
     } on ApiException catch (error) {
-      if (mounted) _applyApiError(error);
+      if (mounted) await _applyApiError(error);
     } catch (_) {
       if (mounted) {
         AppToast.show(context, 'تعذر الاتصال بالخادم', isError: true);
@@ -418,12 +696,13 @@ class _AddProductScreenState extends State<AddProductScreen> {
   }
 
   Future<void> _handleExit() async {
+    if (_saving) return;
     if (!_isDirty) {
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(_hasSavedChanges);
       return;
     }
     final discard = await _confirmDiscard();
-    if (discard && mounted) Navigator.of(context).pop();
+    if (discard && mounted) Navigator.of(context).pop(_hasSavedChanges);
   }
 
   Future<void> _pickImage() async {
@@ -719,7 +998,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
     final units = _optionsFor((p) => p.unit);
 
     return PopScope(
-      canPop: !_isDirty,
+      canPop: !_saving && !_isDirty,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         await _handleExit();
@@ -779,6 +1058,30 @@ class _AddProductScreenState extends State<AddProductScreen> {
                 _numberField(ProductFormFields.wholesalePrice, 'سعر الجملة'),
                 _numberField(ProductFormFields.quantityPrice, 'سعر الكمية'),
                 _numberField(ProductFormFields.quantityThreshold, 'عدد الكمية'),
+                DropdownButtonFormField<String>(
+                  initialValue: _quantityUnitOptions.contains(_quantityUnit)
+                      ? _quantityUnit
+                      : (_quantityUnitOptions.isEmpty
+                          ? null
+                          : _quantityUnitOptions.first),
+                  decoration: const InputDecoration(
+                    labelText: 'وحدة سعر الكمية',
+                    helperText: 'اختر وحدة معرفة ضمن وحدات المادة.',
+                  ),
+                  items: _quantityUnitOptions
+                      .map((unit) => DropdownMenuItem(
+                            value: unit,
+                            child: Text(unit),
+                          ))
+                      .toList(),
+                  onChanged: _quantityUnitOptions.isEmpty
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            setState(() => _quantityUnit = value);
+                          }
+                        },
+                ),
               ]),
               _section('بيانات إضافية', [
                 _textField(_oem, 'OEM'),

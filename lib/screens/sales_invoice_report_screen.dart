@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_toast.dart';
+import '../models/sales_invoice_report_data.dart';
 import '../services/api_service.dart';
 
 class SalesInvoiceReportScreen extends StatefulWidget {
@@ -19,7 +20,7 @@ class _SalesInvoiceReportScreenState extends State<SalesInvoiceReportScreen> {
   int _generation = 0;
   bool _loading = true;
   String? _error;
-  Map<String, dynamic>? _data;
+  SalesInvoiceReportData? _data;
 
   @override
   void initState() {
@@ -54,7 +55,13 @@ class _SalesInvoiceReportScreenState extends State<SalesInvoiceReportScreen> {
         if (_period != null) 'to_date': _date(_period!.end),
       });
       if (!mounted || generation != _generation) return;
-      setState(() => _data = result);
+      setState(() {
+        _data = SalesInvoiceReportData.fromJson(
+          result,
+          requestedPage: _page,
+          requestedPageSize: 25,
+        );
+      });
     } catch (error) {
       if (!mounted || generation != _generation) return;
       setState(() => _error = AppToast.messageForError(error));
@@ -83,10 +90,9 @@ class _SalesInvoiceReportScreenState extends State<SalesInvoiceReportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final rows =
-        (_data?['rows'] as List? ?? const []).whereType<Map>().toList();
-    final totals = Map<String, dynamic>.from(_data?['totals'] as Map? ?? {});
-    final count = (_data?['count'] as num?)?.toInt() ?? 0;
+    final rows = _data?.rows ?? const <Map<String, dynamic>>[];
+    final totals = _data?.totals ?? const <String, Map<String, dynamic>>{};
+    final count = _data?.count ?? 0;
     return Scaffold(
       appBar: AppBar(
         title: const Text('تقرير فواتير المبيعات'),
@@ -216,12 +222,9 @@ class _SalesInvoiceReportScreenState extends State<SalesInvoiceReportScreen> {
             ),
           if (!_loading && _error == null) ...[
             for (final entry in totals.entries)
-              Builder(builder: (context) {
-                final value = Map<String, dynamic>.from(entry.value as Map);
-                return Text(
-                  '${entry.key}: الإجمالي ${value['subtotal']} · الحسم ${value['discount']} · الصافي ${value['net_total']}',
-                );
-              }),
+              Text(
+                '${entry.key}: الإجمالي ${entry.value['subtotal']} · الحسم ${entry.value['discount']} · الصافي ${entry.value['net_total']}',
+              ),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               IconButton(
                 onPressed: _page > 1

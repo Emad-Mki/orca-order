@@ -47,4 +47,32 @@ void main() {
     );
     expect(integer.text, '123,456');
   });
+
+  test('thousands formatter rejects unsupported characters instead of merging',
+      () {
+    const formatter = ThousandsSeparatorInputFormatter();
+    const oldValue = TextEditingValue(
+      text: '12',
+      selection: TextSelection.collapsed(offset: 2),
+    );
+    for (final invalid in ['10+20', '1/2', '1.2.3']) {
+      final result = formatter.formatEditUpdate(
+        oldValue,
+        TextEditingValue(
+          text: invalid,
+          selection: TextSelection.collapsed(offset: invalid.length),
+        ),
+      );
+      expect(result, oldValue);
+    }
+
+    final arabic = formatter.formatEditUpdate(
+      oldValue,
+      const TextEditingValue(
+        text: '١٬٢٣٤٫٥٠',
+        selection: TextSelection.collapsed(offset: 8),
+      ),
+    );
+    expect(arabic.text, '1,234.50');
+  });
 }

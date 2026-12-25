@@ -22,6 +22,8 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
   Map<String, dynamic>? _pendingPayload;
   String? _error;
 
+  _PaymentLinesDraft get _paymentDraft => _buildPaymentDraft();
+
   @override
   void dispose() {
     _payee.dispose();
@@ -34,11 +36,57 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
 
   bool get _locked => _saving || _pendingPayload != null;
 
-  double get _totalUsd => _lines.fold(0, (total, line) {
-        final amount = tryParseFormattedNumber(line.amount.text) ?? 0;
-        if (line.currency == 'USD') return total + amount;
-        return total + (tryParseFormattedNumber(line.equivalent.text) ?? 0);
-      });
+  double get _totalUsd => _paymentDraft.totalUsd;
+
+  _PaymentLinesDraft _buildPaymentDraft() {
+    final lines = <Map<String, dynamic>>[];
+    var totalUsd = 0.0;
+    String? error;
+    for (final line in _lines) {
+      final amountText = line.amount.text.trim();
+      final equivalentText = line.equivalent.text.trim();
+      if (amountText.isEmpty) {
+        if (line.currency == 'SYP' && equivalentText.isNotEmpty) {
+          error ??= 'أدخل مبلغ الليرة لكل سطر يحتوي على مقابل بالدولار.';
+        }
+        continue;
+      }
+      final amount = tryParseFormattedNumber(amountText);
+      if (amount == null || !amount.isFinite || amount <= 0) {
+        error ??= 'يجب أن يكون مبلغ كل سطر موجبًا وصالحًا.';
+        continue;
+      }
+      final row = <String, dynamic>{
+        'method': line.method,
+        'amount': amount,
+        'reference': line.reference.text.trim(),
+      };
+      if (line.currency == 'SYP') {
+        final equivalent = equivalentText.isEmpty
+            ? null
+            : tryParseFormattedNumber(equivalentText);
+        if (equivalent == null || !equivalent.isFinite || equivalent <= 0) {
+          error ??= 'أدخل مقابلاً موجبًا وصالحًا بالدولار لكل سطر ليرة.';
+          continue;
+        }
+        row['equivalent_usd'] = equivalent;
+        totalUsd += equivalent;
+      } else {
+        totalUsd += amount;
+      }
+      lines.add(row);
+    }
+    if (lines.isEmpty) error ??= 'أضف مبلغًا واحدًا على الأقل.';
+    if (lines.length > 20) error ??= 'الحد الأقصى 20 سطرًا في سند الدفع.';
+    if (!totalUsd.isFinite || totalUsd <= 0) {
+      error ??= 'المكافئ الإجمالي للسند غير صالح.';
+    }
+    return _PaymentLinesDraft(
+      lines: lines,
+      totalUsd: totalUsd.isFinite ? totalUsd : 0,
+      error: error,
+    );
+  }
 
   String _message(Object error) => error is ApiException
       ? error.message
@@ -101,40 +149,14 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
         if (reason.length < 3) {
           throw StateError('اكتب سبب الدفع بوضوح.');
         }
-        final lines = <Map<String, dynamic>>[];
-        for (final line in _lines) {
-          if (line.amount.text.trim().isEmpty) continue;
-          final amount = tryParseFormattedNumber(line.amount.text.trim());
-          if (amount == null || !amount.isFinite || amount <= 0) {
-            throw StateError('يجب أن يكون مبلغ كل سطر موجبًا.');
-          }
-          final row = <String, dynamic>{
-            'method': line.method,
-            'amount': amount,
-            'reference': line.reference.text.trim(),
-          };
-          if (line.currency == 'SYP') {
-            final equivalent =
-                tryParseFormattedNumber(line.equivalent.text.trim());
-            if (equivalent == null || !equivalent.isFinite || equivalent <= 0) {
-              throw StateError(
-                'أدخل المقابل بالدولار لكل سطر دفع بالليرة السورية.',
-              );
-            }
-            row['equivalent_usd'] = equivalent;
-          }
-          lines.add(row);
-        }
-        if (lines.isEmpty) throw StateError('أضف مبلغًا واحدًا على الأقل.');
-        if (lines.length > 20) {
-          throw StateError('الحد الأقصى 20 سطرًا في سند الدفع.');
-        }
+        final paymentDraft = _paymentDraft;
+        if (!paymentDraft.isValid) throw StateError(paymentDraft.error!);
         _requestId ??= ClientRequestId.create();
         payload = {
           'client_request_id': _requestId,
           'payee': payee,
           'reason': reason,
-          'payment_lines': lines,
+          'payment_lines': paymentDraft.lines,
         };
         _pendingPayload = payload;
       }
@@ -330,6 +352,14 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
                 ),
               ),
             ),
+            if (_paymentDraft.error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _paymentDraft.error!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -358,6 +388,20 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
       ),
     );
   }
+}
+
+class _PaymentLinesDraft {
+  final List<Map<String, dynamic>> lines;
+  final double totalUsd;
+  final String? error;
+
+  const _PaymentLinesDraft({
+    required this.lines,
+    required this.totalUsd,
+    this.error,
+  });
+
+  bool get isValid => error == null;
 }
 
 class _PaymentLine {

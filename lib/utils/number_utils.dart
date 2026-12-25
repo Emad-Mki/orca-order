@@ -17,19 +17,19 @@ class ThousandsSeparatorInputFormatter extends TextInputFormatter {
     final selectionOffset =
         newValue.selection.isValid ? newValue.selection.extentOffset : -1;
     final source = newValue.text;
+    final normalized = _normalizedCharacters(source);
+    if (normalized == null) return oldValue;
     final logicalCursor = selectionOffset < 0
         ? null
         : _normalizedCharacters(source.substring(
             0, selectionOffset.clamp(0, source.length).toInt()));
-    final normalized = _normalizedCharacters(source);
     final sign = normalized.startsWith('-') ? '-' : '';
     final rawUnsigned = sign.isEmpty ? normalized : normalized.substring(1);
     // إزالة الأصفار البادئة (05 → 5) مع الإبقاء على 0 و 0.5 كما هما.
     final unsigned = rawUnsigned.replaceFirst(RegExp(r'^0+(?=\d)'), '');
     final pieces = unsigned.split('.');
-    final integer = pieces.first.isEmpty && pieces.length > 1
-        ? '0'
-        : pieces.first;
+    final integer =
+        pieces.first.isEmpty && pieces.length > 1 ? '0' : pieces.first;
     final hasDecimal = allowDecimal && unsigned.contains('.');
     final fraction = pieces.length > 1 ? pieces[1] : '';
     final groupedInteger = integer.replaceAllMapped(
@@ -57,7 +57,7 @@ class ThousandsSeparatorInputFormatter extends TextInputFormatter {
     );
   }
 
-  String _normalizedCharacters(String input) {
+  String? _normalizedCharacters(String input) {
     final output = StringBuffer();
     var hasDecimal = false;
     for (final rune in input.runes) {
@@ -68,15 +68,21 @@ class ThousandsSeparatorInputFormatter extends TextInputFormatter {
         char = String.fromCharCode(0x30 + rune - 0x06F0);
       } else if (char == '٫') {
         char = '.';
+      } else if (char == '٬') {
+        char = ',';
       }
 
       if (char.codeUnitAt(0) >= 0x30 && char.codeUnitAt(0) <= 0x39) {
         output.write(char);
-      } else if (allowDecimal && (char == '.' || char == '٫') && !hasDecimal) {
+      } else if (char == ',') {
+        continue;
+      } else if (allowDecimal && char == '.' && !hasDecimal) {
         output.write('.');
         hasDecimal = true;
       } else if (char == '-' && output.isEmpty) {
         output.write('-');
+      } else {
+        return null;
       }
     }
     return output.toString();

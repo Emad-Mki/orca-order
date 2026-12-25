@@ -282,6 +282,16 @@ class _ShippingScreenState extends State<ShippingScreen> {
         text: draft?['dimensions']?.toString() ??
             shipment?['dimensions']?.toString() ??
             '');
+    final shippingCostController = TextEditingController(
+        text: draft?['shipping_cost_internal']?.toString() ??
+            shipment?['shipping_cost_internal']?.toString() ??
+            '');
+    String? shippingCostCurrency = const {'USD', 'SYP'}.contains(
+            draft?['shipping_cost_currency']?.toString().toUpperCase() ??
+                shipment?['shipping_cost_currency']?.toString().toUpperCase())
+        ? (draft?['shipping_cost_currency']?.toString().toUpperCase() ??
+            shipment?['shipping_cost_currency']?.toString().toUpperCase())
+        : null;
     final types = ShipmentSummary.packageTypes(draft ?? shipment ?? {});
     final cartonController =
         TextEditingController(text: _typeCount(types, 'carton').toString());
@@ -338,6 +348,8 @@ class _ShippingScreenState extends State<ShippingScreen> {
           'weight_kg':
               tryParseFormattedNumber(weightController.text.trim()) ?? '',
           'dimensions': dimensionsController.text.trim(),
+          'shipping_cost_internal': shippingCostController.text.trim(),
+          'shipping_cost_currency': shippingCostCurrency ?? '',
           'note': notesController.text.trim(),
           'client_request_id': clientRequestId,
         };
@@ -355,6 +367,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
                 snapshot['note'],
                 snapshot['weight_kg'],
                 snapshot['dimensions'],
+                snapshot['shipping_cost_internal'],
                 customController.text.trim(),
               ].any((value) => value?.toString().trim().isNotEmpty == true) ||
               (snapshot['package_types'] as List).isNotEmpty;
@@ -396,6 +409,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
         deliveryController,
         weightController,
         dimensionsController,
+        shippingCostController,
         cartonController,
         bagController,
         customController,
@@ -506,6 +520,59 @@ class _ShippingScreenState extends State<ShippingScreen> {
                           border: OutlineInputBorder(),
                         ),
                       ),
+                      if (_isAdmin) ...[
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: shippingCostController,
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'تكلفة الشحن الداخلية',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return null;
+                            }
+                            final amount =
+                                tryParseFormattedNumber(value.trim());
+                            if (amount == null ||
+                                !amount.isFinite ||
+                                amount < 0) {
+                              return 'أدخل تكلفة غير سالبة';
+                            }
+                            if (amount > 0 && shippingCostCurrency == null) {
+                              return 'حدد عملة تكلفة الشحن';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          initialValue: shippingCostCurrency,
+                          decoration: const InputDecoration(
+                            labelText: 'عملة تكلفة الشحن',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'USD',
+                              child: Text('دولار أمريكي (USD)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'SYP',
+                              child: Text('ليرة سورية (SYP)'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            setSheetState(() => shippingCostCurrency = value);
+                            scheduleDraftSave();
+                          },
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
@@ -747,6 +814,16 @@ class _ShippingScreenState extends State<ShippingScreen> {
                                           'note': notesController.text.trim(),
                                           'client_request_id': clientRequestId,
                                         };
+                                        if (_isAdmin) {
+                                          payload['shipping_cost_internal'] =
+                                              tryParseFormattedNumber(
+                                                      shippingCostController
+                                                          .text
+                                                          .trim()) ??
+                                                  0;
+                                          payload['shipping_cost_currency'] =
+                                              shippingCostCurrency ?? '';
+                                        }
                                         if (editing) {
                                           payload['shipment_id'] =
                                               shipment['shipment_id'];
@@ -816,6 +893,7 @@ class _ShippingScreenState extends State<ShippingScreen> {
       deliveryController,
       weightController,
       dimensionsController,
+      shippingCostController,
       cartonController,
       bagController,
       customController,

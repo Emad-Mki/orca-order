@@ -54,4 +54,31 @@ void main() {
     });
     expect(await store.read('invoice', ['bad', 'insecure']), isEmpty);
   });
+
+  test('corrupt invoice snapshot is removed and downloaded again', () async {
+    var downloads = 0;
+    final store = InvoiceProductImages(
+      scope: 'account',
+      directory: directory,
+      download: (_) async {
+        downloads++;
+        return image;
+      },
+    );
+    await store.cache('invoice', {'A': 'https://example.test/a'});
+    final file = (await directory
+        .list(recursive: true)
+        .where((entity) => entity is File)
+        .first) as File;
+    await file.writeAsBytes([1, 2, 3], flush: true);
+
+    await store.cache('invoice', {'A': 'https://example.test/a'});
+
+    expect(downloads, 2);
+    expect((await store.read('invoice', ['A']))['A'], image);
+  });
+
+  test('invoice image download has a fixed final timeout', () {
+    expect(InvoiceProductImages.downloadTimeout, const Duration(seconds: 30));
+  });
 }

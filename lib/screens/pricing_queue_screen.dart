@@ -23,6 +23,7 @@ class _PricingQueueScreenState extends State<PricingQueueScreen> {
   bool _isLoading = true;
   String? _error;
   String _selectedFilter = 'all'; // all, pending, customer_changed
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -32,44 +33,48 @@ class _PricingQueueScreenState extends State<PricingQueueScreen> {
 
   @override
   void dispose() {
+    _loadGeneration++;
     _searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadOrders() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
     try {
-      // جلب الطلبات بحالات الانتظار
-      final pendingOrders = await _orderRepository.getOrders(status: 'pending');
-      final submittedOrders =
-          await _orderRepository.getOrders(status: 'submitted');
-      final customerChangedOrders =
-          await _orderRepository.getOrders(status: 'customer_changed');
-
-      // دمج القوائم
-      final allOrders = [
-        ...pendingOrders,
-        ...submittedOrders
-            .where((o) => !pendingOrders.any((p) => p.orderId == o.orderId)),
-        ...customerChangedOrders.where((o) =>
-            !pendingOrders.any((p) => p.orderId == o.orderId) &&
-            !submittedOrders.any((s) => s.orderId == o.orderId)),
-      ];
+      final role = widget.session['role']?.toString().toLowerCase();
+      if (!const {'admin', 'manager', 'accountant'}.contains(role)) {
+        throw StateError('لا تملك صلاحية الوصول إلى قائمة التسعير.');
+      }
+      final statusOrders = await Future.wait([
+        _orderRepository.getOrders(status: 'pending'),
+        _orderRepository.getOrders(status: 'submitted'),
+        _orderRepository.getOrders(status: 'customer_changed'),
+      ]);
+      final uniqueOrders = <String, Order>{};
+      for (final orders in statusOrders) {
+        for (final order in orders) {
+          uniqueOrders.putIfAbsent(order.orderId, () => order);
+        }
+      }
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
-        _orders = allOrders;
+        _orders = uniqueOrders.values.toList();
         _applyFilters();
         _isLoading = false;
       });
     } catch (e) {
-      setState(() {
-        _error = 'فشل تحميل قائمة التسعير: $e';
-        _isLoading = false;
-      });
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _error = 'فشل تحميل قائمة التسعير: $e';
+          _isLoading = false;
+        });
+      }
     }
   }
 

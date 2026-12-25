@@ -14,8 +14,10 @@ Map<String, dynamic> page({
     {
       'offset': offset,
       'total': total,
+      'limit': 250,
       'page_total': count,
       'page_with_image': count,
+      'page_without_image': 0,
       'next_offset': next,
       'last_code': 'P-${offset + count - 1}',
       'catalog_signature': signature,
@@ -64,16 +66,17 @@ void main() {
     scan.requestStop();
     firstPage.complete(page(
       offset: 0,
-      count: 2,
-      next: 2,
+      count: 250,
+      next: 250,
       signature: 'catalog-v1',
+      total: 252,
     ));
     await running;
 
     expect(firstCalls, 1);
     expect(scan.canResume, isTrue);
-    expect(scan.partial?.total, 2);
-    expect(scan.partial?.lastProcessedCode, 'P-1');
+    expect(scan.partial?.total, 250);
+    expect(scan.partial?.lastProcessedCode, 'P-249');
     expect(scan.partial?.status, 'paused');
     expect(await stateFile.exists(), isTrue);
 
@@ -87,6 +90,7 @@ void main() {
           count: 2,
           next: null,
           signature: 'catalog-v1',
+          total: 252,
         );
       },
     );
@@ -94,9 +98,9 @@ void main() {
     expect(resumed.canResume, isTrue);
     await resumed.start(resume: true);
 
-    expect(resumedOffsets, [2]);
-    expect(resumed.lastComplete?.total, 4);
-    expect(resumed.lastComplete?.withImage, 4);
+    expect(resumedOffsets, [250]);
+    expect(resumed.lastComplete?.total, 252);
+    expect(resumed.lastComplete?.withImage, 252);
     expect(resumed.lastComplete?.status, 'completed');
     expect(resumed.partial, isNull);
     scan.dispose();
@@ -120,9 +124,10 @@ void main() {
     initial.requestStop();
     firstPage.complete(page(
       offset: 0,
-      count: 2,
-      next: 2,
+      count: 250,
+      next: 250,
       signature: 'catalog-v1',
+      total: 252,
     ));
     await running;
     initial.dispose();
@@ -134,9 +139,10 @@ void main() {
         offsets.add(offset);
         return page(
           offset: offset,
-          count: 2,
-          next: offset == 0 ? 2 : null,
+          count: offset == 0 ? 250 : 2,
+          next: offset == 0 ? 250 : null,
           signature: 'catalog-v2',
+          total: 252,
         );
       },
     );
@@ -144,12 +150,12 @@ void main() {
     await resumed.start(resume: true);
     expect(resumed.sourceChanged, isTrue);
     expect(resumed.canResume, isTrue);
-    expect(offsets, [2]);
+    expect(offsets, [250]);
 
     offsets.clear();
     await resumed.continueIncludingChanges();
-    expect(offsets, [0, 2]);
-    expect(resumed.lastComplete?.total, 4);
+    expect(offsets, [0, 250]);
+    expect(resumed.lastComplete?.total, 252);
     expect(resumed.lastComplete?.catalogSignature, 'catalog-v2');
     resumed.dispose();
   });
@@ -185,9 +191,10 @@ void main() {
     scan.requestStop();
     firstPage.complete(page(
       offset: 0,
-      count: 2,
-      next: 2,
+      count: 250,
+      next: 250,
       signature: 'catalog-v2',
+      total: 252,
     ));
     await running;
     expect(scan.canResume, isTrue);
@@ -199,5 +206,68 @@ void main() {
     expect(saved, contains('"last_complete"'));
     expect(saved, contains('"partial":null'));
     scan.dispose();
+  });
+
+  test('a failed write does not poison retry or clearAll', () async {
+    final blockedPath =
+        '${tempDirectory.path}${Platform.pathSeparator}blocked-state';
+    await Directory(blockedPath).create();
+    var target = File(blockedPath);
+    final scan = ImageScanProvider(
+      stateFileProvider: () async => target,
+      pageLoader: (offset, limit) async => page(
+        offset: 0,
+        count: 2,
+        next: null,
+        signature: 'catalog-v1',
+        total: 2,
+      ),
+    );
+
+    await scan.startNewScan();
+    expect(scan.lastComplete, isNull);
+    expect(scan.lastError, contains('حفظ'));
+
+    target = stateFile;
+    await scan.startNewScan();
+    expect(scan.lastComplete?.total, 2);
+    expect(await stateFile.exists(), isTrue);
+    await File('${stateFile.path}.tmp').writeAsString('stale temp');
+
+    await scan.clearAll();
+    expect(await stateFile.exists(), isFalse);
+    expect(await File('${stateFile.path}.tmp').exists(), isFalse);
+    scan.dispose();
+  });
+
+  test('incomplete and non-advancing pages are not accepted as complete',
+      () async {
+    final incomplete = ImageScanProvider(
+      stateFileProvider: () async => stateFile,
+      pageLoader: (offset, limit) async => page(
+        offset: 0,
+        count: 2,
+        next: null,
+        signature: 'catalog-v1',
+      )..remove('page_without_image'),
+    );
+    await incomplete.startNewScan();
+    expect(incomplete.lastComplete, isNull);
+    expect(incomplete.partial?.status, 'failed');
+
+    final nonAdvancing = ImageScanProvider(
+      stateFileProvider: () async => stateFile,
+      pageLoader: (offset, limit) async => page(
+        offset: 0,
+        count: 2,
+        next: 0,
+        signature: 'catalog-v1',
+      ),
+    );
+    await nonAdvancing.startNewScan();
+    expect(nonAdvancing.lastComplete, isNull);
+    expect(nonAdvancing.partial?.status, 'failed');
+    incomplete.dispose();
+    nonAdvancing.dispose();
   });
 }

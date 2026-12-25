@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
+import '../providers/currency_provider.dart';
 import '../models/order_offer.dart';
 import '../providers/drafts_provider.dart';
 import '../providers/products_provider.dart';
@@ -17,6 +18,7 @@ import '../utils/number_utils.dart';
 import '../utils/order_preview_policy.dart';
 import '../utils/product_sorting.dart';
 import 'customer_statement_screen.dart';
+import 'order_preview_screen.dart';
 import 'product_detail_screen.dart';
 import '../widgets/product_sort_bar.dart';
 import '../widgets/widgets.dart';
@@ -82,6 +84,49 @@ class _NewOrderScreenState extends State<NewOrderScreen>
 
   AppRole get _currentRole =>
       PermissionHelper.fromString(widget.session['role']?.toString() ?? '');
+
+  String get _documentCurrency =>
+      Provider.of<CurrencyProvider?>(context, listen: false)
+          ?.displayCurrency
+          .code ??
+      (_cart.isEmpty ? 'USD' : _cart.first.currency);
+
+  List<OrderItem> _itemsInDocumentCurrency(String currency) {
+    final currencyProvider =
+        Provider.of<CurrencyProvider?>(context, listen: false);
+    final targetCurrency = currency.toUpperCase();
+    return _cart.map((item) {
+      final sourceCurrency = item.currency.trim().toUpperCase();
+      if (!const {'USD', 'SYP'}.contains(sourceCurrency)) {
+        return item;
+      }
+      if (currencyProvider == null && sourceCurrency != targetCurrency) {
+        return item;
+      }
+      double? convert(double? amount) => amount == null
+          ? null
+          : currencyProvider?.convertPrice(amount, sourceCurrency) ?? amount;
+      return item.copyWith(
+        currency: targetCurrency,
+        priceOffer: convert(item.priceOffer),
+        defaultPrice: convert(item.defaultPrice),
+        finalPrice: convert(item.finalPrice),
+      );
+    }).toList(growable: false);
+  }
+
+  String? get _customerPhoneForPreview {
+    final suppliedPhone = widget.customer?['phone']?.toString().trim();
+    if (suppliedPhone?.isNotEmpty == true) return suppliedPhone;
+    if (!_isStaffOrder) {
+      final phone = widget.session['phone']?.toString().trim();
+      return phone?.isNotEmpty == true ? phone : null;
+    }
+    for (final customer in _customers) {
+      if (customer.id == _customerId) return customer.phone;
+    }
+    return null;
+  }
 
   bool get _canSortByPrice => PermissionHelper.hasAnyPermission(
         _currentRole,
@@ -792,7 +837,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                     if (subGroups.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
-                        value: selectedSubGroup,
+                        initialValue: selectedSubGroup,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'المجموعة الفرعية',
@@ -1684,11 +1729,13 @@ class _NewOrderScreenState extends State<NewOrderScreen>
       return;
     }
 
-    // التحقق المسبق من صحة البيانات (نفس قواعد شاشة الملخص)
+    final documentCurrency = _documentCurrency;
+    final previewItems = _itemsInDocumentCurrency(documentCurrency);
     final validationErrors = validateOrderForSubmission(
       customerId: _customerId,
       isStaffOrder: _isStaffOrder,
-      items: _cart,
+      items: previewItems,
+      currency: documentCurrency,
     );
     if (validationErrors.isNotEmpty) {
       AppToast.show(
@@ -1750,6 +1797,42 @@ class _NewOrderScreenState extends State<NewOrderScreen>
       if (!await _refreshOffersForSubmission(pending: hadPendingSubmission)) {
         return;
       }
+      if (!mounted) return;
+      final currentPreviewItems = _itemsInDocumentCurrency(documentCurrency);
+      final currentValidationErrors = validateOrderForSubmission(
+        customerId: _customerId,
+        isStaffOrder: _isStaffOrder,
+        items: currentPreviewItems,
+        currency: documentCurrency,
+      );
+      if (currentValidationErrors.isNotEmpty) {
+        AppToast.show(
+          context,
+          currentValidationErrors.values.first,
+          isError: true,
+        );
+        return;
+      }
+      final reviewAccepted = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OrderPreviewScreen(
+            role: _currentRole,
+            items: currentPreviewItems,
+            currency: documentCurrency,
+            customerId: _customerId,
+            isStaffOrder: _isStaffOrder,
+            customerName: _customerName ?? '',
+            customerPhone: _customerPhoneForPreview,
+            address: widget.customer?['address']?.toString() ??
+                widget.session['address']?.toString(),
+            city: widget.customer?['province']?.toString() ??
+                widget.session['city']?.toString(),
+            orderNote: _orderNoteCtrl.text,
+          ),
+        ),
+      );
+      if (reviewAccepted != true || !mounted) return;
       _clientRequestId ??= ClientRequestId.create();
       if (!await _saveToDraft(immediate: true)) {
         if (!hadPendingSubmission) _clientRequestId = null;
@@ -1769,7 +1852,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             ?.toString(),
         createdByRole: widget.session['role']?.toString(),
         status: 'pending',
-        currency: _cart.first.currency,
+        currency: documentCurrency,
         note: _orderNoteCtrl.text,
         preorderAccepted: preorderAccepted,
         clientRequestId: clientRequestId,

@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
+
 import '../services/api_service.dart';
 import '../utils/app_toast.dart';
+import '../utils/entity_ids.dart';
+import '../utils/permissions.dart';
 import 'security_sessions_screen.dart';
 
 class UserManagementScreen extends StatefulWidget {
   final Map<String, dynamic> session;
-  const UserManagementScreen({super.key, required this.session});
+  final Future<Map<String, dynamic>> Function()? usersLoader;
+  const UserManagementScreen({
+    super.key,
+    required this.session,
+    this.usersLoader,
+  });
 
   @override
   State<UserManagementScreen> createState() => _UserManagementScreenState();
@@ -30,6 +38,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   List<Map<String, dynamic>> _users = [];
   bool _isLoading = true;
   String? _error;
+  int _loadGeneration = 0;
+  final Set<String> _busyResetIds = {};
   String _filterRole = 'all';
   String _filterStatus = 'all';
   String _filterCustomerType = 'all';
@@ -43,24 +53,53 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   Future<void> _fetchUsers() async {
+    final generation = ++_loadGeneration;
+    final requestToken = ApiService().token;
+    final requestUser = ApiService().currentUser?['user_id'] ??
+        ApiService().currentUser?['username'];
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
-      final response = await ApiService().post({'action': 'users_list'});
+      final response = await (widget.usersLoader?.call() ??
+          ApiService().post({'action': 'users_list'}));
       final rows = response['users'];
       if (rows is! List) throw StateError('استجابة قائمة الحسابات غير صالحة');
-      if (!mounted) return;
-      setState(() {
-        _users = rows
+      if (!mounted ||
+          generation != _loadGeneration ||
+          requestToken != ApiService().token ||
+          requestUser !=
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
+        return;
+      }
+      
+      final users = rows
             .whereType<Map>()
             .map((row) => Map<String, dynamic>.from(row))
             .toList();
+      
+      // التحقق من صحة الفلاتر بعد التحديث
+      final cities = users
+          .map((u) => u['city']?.toString() ?? '')
+          .where((c) => c.isNotEmpty)
+          .toSet();
+      
+      setState(() {
+        _users = users;
         _isLoading = false;
+        if (_filterCity != 'all' && !cities.contains(_filterCity)) {
+          _filterCity = 'all';
+        }
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted &&
+          generation == _loadGeneration &&
+          requestToken == ApiService().token &&
+          requestUser ==
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
         setState(() {
           _error = error.toString();
           _isLoading = false;
@@ -80,208 +119,285 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         TextEditingController(text: user?['internal_notes']?.toString());
     final cashBox =
         TextEditingController(text: user?['cash_box_id']?.toString());
-    var role = user?['role']?.toString() ?? 'customer';
+    var role = user == null ? 'customer' : _normalizedRole(user['role']);
+
     var customerType = user?['customer_type']?.toString() ?? '';
     var active = user?['status'] == 'active';
+    final isAdmin = widget.session['role']?.toString().toLowerCase() == 'admin';
+    final availableRoles = isAdmin
+        ? _roles
+        : _roles
+            .where((value) => value != 'admin' && value != 'manager')
+            .toList();
+
+    // التأكد من وجود الدور الحالي في القائمة لتجنب خطأ حقل الاختيار
+    final List<String> roleOptions = List.from(availableRoles);
+    if (!roleOptions.contains(role)) {
+      roleOptions.add(role);
+    }
+    
+    if (user != null && !availableRoles.contains(role) && !isAdmin) {
+      AppToast.show(context, 'لا تملك صلاحية تعديل هذا الحساب ذو الامتياز العالي',
+          isError: true);
+      return;
+    }
     var canViewWholesalePrice = user?['can_view_wholesale_price'] == true ||
         user?['can_view_wholesale_price'] == 1 ||
         user?['can_view_wholesale_price'] == '1' ||
         user?['can_view_wholesale_price'] == 'true';
-    final canManageWholesalePrice =
-        widget.session['role']?.toString().toLowerCase() == 'admin';
+    final canManageWholesalePrice = isAdmin;
+    var clientRequestId = user == null ? ClientRequestId.create() : null;
+    Map<String, dynamic>? pendingCreateRequest;
+    var createOutcomeUncertain = false;
+    var createRequestLocked = false;
     var saving = false;
 
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(user == null ? 'إضافة حساب' : 'تعديل الحساب'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: username,
-                    textDirection: TextDirection.ltr,
-                    decoration: const InputDecoration(labelText: 'اسم الدخول'),
-                  ),
-                  TextField(
-                    controller: name,
-                    decoration:
-                        const InputDecoration(labelText: 'الاسم الكامل'),
-                  ),
-                  TextField(
-                    controller: phone,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'الهاتف'),
-                  ),
-                  TextField(
-                    controller: city,
-                    decoration: const InputDecoration(labelText: 'المدينة'),
-                  ),
-                  TextField(
-                    controller: address,
-                    decoration:
-                        const InputDecoration(labelText: 'العنوان (اختياري)'),
-                  ),
-                  TextField(
-                    controller: email,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                        labelText: 'البريد الإلكتروني (اختياري)'),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: role,
-                    decoration: const InputDecoration(labelText: 'الدور'),
-                    items: _roles
-                        .map((value) => DropdownMenuItem(
-                              value: value,
-                              child: Text(_roleName(value)),
-                            ))
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null) {
-                        setDialogState(() => role = value);
-                      }
-                    },
-                  ),
-                  if (role == 'customer')
-                    DropdownButtonFormField<String>(
-                      initialValue: _customerTypes.contains(customerType)
-                          ? customerType
-                          : null,
-                      decoration:
-                          const InputDecoration(labelText: 'نوع الزبون *'),
-                      items: _customerTypes
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null) {
-                          setDialogState(() => customerType = value);
-                        }
-                      },
-                    ),
-                  if (role == 'salesperson')
-                    TextField(
-                      controller: cashBox,
-                      decoration: const InputDecoration(
-                        labelText: 'معرف صندوق التحصيل',
-                        helperText:
-                            'تُخصم مبيعات المندوب من المخزون العام الموحد.',
+        builder: (context, setDialogState) => PopScope(
+          canPop: !createRequestLocked,
+          child: AlertDialog(
+            title: Text(user == null ? 'إضافة حساب' : 'تعديل الحساب'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: AbsorbPointer(
+                  absorbing: createRequestLocked,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (createOutcomeUncertain)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'نتيجة الإنشاء غير مؤكدة. ستعيد المحاولة إرسال الطلب '
+                            'نفسه دون تغيير.',
+                          ),
+                        ),
+                      TextField(
+                        controller: username,
+                        textDirection: TextDirection.ltr,
+                        decoration:
+                            const InputDecoration(labelText: 'اسم الدخول'),
                       ),
-                    ),
-                  TextField(
-                    controller: notes,
-                    maxLines: 2,
-                    decoration:
-                        const InputDecoration(labelText: 'ملاحظات داخلية'),
+                      TextField(
+                        controller: name,
+                        decoration:
+                            const InputDecoration(labelText: 'الاسم الكامل'),
+                      ),
+                      TextField(
+                        controller: phone,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(labelText: 'الهاتف'),
+                      ),
+                      TextField(
+                        controller: city,
+                        decoration: const InputDecoration(labelText: 'المدينة'),
+                      ),
+                      TextField(
+                        controller: address,
+                        decoration: const InputDecoration(
+                            labelText: 'العنوان (اختياري)'),
+                      ),
+                      TextField(
+                        controller: email,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                            labelText: 'البريد الإلكتروني (اختياري)'),
+                      ),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String>(
+                        initialValue: role,
+                        decoration: const InputDecoration(labelText: 'الدور'),
+                        items: roleOptions
+                            .map((value) => DropdownMenuItem(
+                                  value: value,
+                                  child: Text(_roleName(value)),
+                                ))
+                            .toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setDialogState(() => role = value);
+                          }
+                        },
+                      ),
+                      if (role == 'customer')
+                        DropdownButtonFormField<String>(
+                          initialValue: _customerTypes.contains(customerType)
+                              ? customerType
+                              : null,
+                          decoration:
+                              const InputDecoration(labelText: 'نوع الزبون *'),
+                          items: _customerTypes
+                              .map((value) => DropdownMenuItem(
+                                    value: value,
+                                    child: Text(value),
+                                  ))
+                              .toList(),
+                          onChanged: (value) {
+                            if (value != null) {
+                              setDialogState(() => customerType = value);
+                            }
+                          },
+                        ),
+                      if (role == 'salesperson')
+                        TextField(
+                          controller: cashBox,
+                          decoration: const InputDecoration(
+                            labelText: 'معرف صندوق التحصيل',
+                            helperText:
+                                'تُخصم مبيعات المندوب من المخزون العام الموحد.',
+                          ),
+                        ),
+                      TextField(
+                        controller: notes,
+                        maxLines: 2,
+                        decoration:
+                            const InputDecoration(labelText: 'ملاحظات داخلية'),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('الحساب مفعل'),
+                        value: active,
+                        onChanged: (value) =>
+                            setDialogState(() => active = value),
+                      ),
+                      if (user == null)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(
+                            active
+                                ? 'سيُنشأ الحساب مفعّلًا.'
+                                : 'سيُنشأ الحساب غير مفعّل حتى تفعيل هذا الخيار.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      if (canManageWholesalePrice)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('السماح برؤية سعر الجملة'),
+                          subtitle: const Text(
+                            'يظهر سعر الجملة في بطاقة المنتج لهذا الحساب.',
+                          ),
+                          value: canViewWholesalePrice,
+                          onChanged: (value) => setDialogState(
+                            () => canViewWholesalePrice = value,
+                          ),
+                        ),
+                      if (user == null)
+                        const Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(
+                            'كلمة المرور المؤقتة: 654321 — يجب تغييرها عند أول دخول',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('الحساب مفعل'),
-                    value: active,
-                    onChanged: (value) => setDialogState(() => active = value),
-                  ),
-                  if (canManageWholesalePrice)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('السماح برؤية سعر الجملة'),
-                      subtitle: const Text(
-                        'يظهر سعر الجملة في بطاقة المنتج لهذا الحساب.',
-                      ),
-                      value: canViewWholesalePrice,
-                      onChanged: (value) => setDialogState(
-                        () => canViewWholesalePrice = value,
-                      ),
-                    ),
-                  if (user == null)
-                    const Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        'كلمة المرور المؤقتة: 654321 — يجب تغييرها عند أول دخول',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogContext),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      if (name.text.trim().isEmpty ||
-                          username.text.trim().isEmpty ||
-                          (role == 'customer' &&
-                              !_customerTypes.contains(customerType))) {
-                        AppToast.show(
-                          context,
-                          'أكمل الاسم واسم الدخول ونوع الزبون',
-                        );
-                        return;
-                      }
-                      setDialogState(() => saving = true);
-                      try {
-                        await ApiService().post({
-                          'action': user == null
-                              ? 'user_create'
-                              : 'user_update_admin',
-                          if (user != null) 'user_id': user['user_id'],
-                          'username': username.text.trim(),
-                          'full_name': name.text.trim(),
-                          'phone': phone.text.trim(),
-                          'city': city.text.trim(),
-                          'address': address.text.trim(),
-                          'email': email.text.trim(),
-                          'internal_notes': notes.text.trim(),
-                          'role': role,
-                          'customer_type':
-                              role == 'customer' ? customerType : '',
-                          'status': active ? 'active' : 'inactive',
-                          if (canManageWholesalePrice)
-                            'can_view_wholesale_price': canViewWholesalePrice,
-                          if (role == 'salesperson')
-                            'cash_box_id': cashBox.text.trim(),
-                        });
-                        if (!mounted || !dialogContext.mounted) return;
-                        Navigator.pop(dialogContext);
-                        await _fetchUsers();
-                        if (mounted) {
-                          AppToast.show(context, 'تم حفظ الحساب');
-                        }
-                      } catch (error) {
-                        if (dialogContext.mounted) {
-                          setDialogState(() => saving = false);
-                        }
-                        if (mounted) {
+            actions: [
+              TextButton(
+                onPressed: saving || createRequestLocked
+                    ? null
+                    : () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: saving || createRequestLocked
+                    ? null
+                    : () async {
+                        if (name.text.trim().isEmpty ||
+                            username.text.trim().isEmpty ||
+                            (role == 'customer' &&
+                                !_customerTypes.contains(customerType))) {
                           AppToast.show(
                             context,
+                            'أكمل الاسم واسم الدخول ونوع الزبون',
+                          );
+                          return;
+                        }
+                        setDialogState(() => saving = true);
+                        try {
+                          final request = pendingCreateRequest ??
+                              <String, dynamic>{
+                                'action': user == null
+                                    ? 'user_create'
+                                    : 'user_update_admin',
+                                if (user == null)
+                                  'client_request_id': clientRequestId,
+                                if (user != null) 'user_id': user['user_id'],
+                                'username': username.text.trim(),
+                                'full_name': name.text.trim(),
+                                'phone': phone.text.trim(),
+                                'city': city.text.trim(),
+                                'address': address.text.trim(),
+                                'email': email.text.trim(),
+                                'internal_notes': notes.text.trim(),
+                                'role': role,
+                                'customer_type':
+                                    role == 'customer' ? customerType : '',
+                                'status': active ? 'active' : 'inactive',
+                                if (canManageWholesalePrice)
+                                  'can_view_wholesale_price':
+                                      canViewWholesalePrice,
+                                if (role == 'salesperson')
+                                  'cash_box_id': cashBox.text.trim(),
+                              };
+                          if (user == null) {
+                            pendingCreateRequest = request;
+                            setDialogState(() => createRequestLocked = true);
+                          }
+                          await ApiService().post(request);
+                          if (!mounted) return;
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                          await _fetchUsers();
+                          if (!mounted) return;
+                          AppToast.show(this.context, 'تم حفظ الحساب');
+                        } catch (error) {
+                          if (dialogContext.mounted) {
+                            final retryable = error is! ApiException ||
+                                error.retryable ||
+                                error.transportFailure;
+                            setDialogState(() {
+                              saving = false;
+                              if (user == null && !retryable) {
+                                pendingCreateRequest = null;
+                                createOutcomeUncertain = false;
+                                createRequestLocked = false;
+                                clientRequestId = ClientRequestId.create();
+                              } else if (user == null) {
+                                createOutcomeUncertain = true;
+                              }
+                            });
+                          }
+                          if (!mounted) return;
+                          AppToast.show(
+                            this.context,
                             'تعذر الحفظ: $error',
                             isError: true,
                           );
                         }
-                      }
-                    },
-              child: saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('حفظ'),
-            ),
-          ],
+                      },
+                child: saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        createOutcomeUncertain
+                            ? 'إعادة المحاولة بنفس البيانات'
+                            : 'حفظ',
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -296,6 +412,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   Future<void> _resetPassword(Map<String, dynamic> user) async {
+    final userId = user['user_id'].toString();
+    if (_busyResetIds.contains(userId)) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -317,10 +436,12 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       ),
     );
     if (confirmed != true) return;
+    
+    setState(() => _busyResetIds.add(userId));
     try {
       await ApiService().post({
         'action': 'user_reset_password',
-        'user_id': user['user_id'],
+        'user_id': userId,
       });
       if (mounted) {
         AppToast.show(
@@ -337,6 +458,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
           isError: true,
         );
       }
+    } finally {
+      if (mounted) setState(() => _busyResetIds.remove(userId));
     }
   }
 
@@ -347,14 +470,22 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         'warehouse' => 'مدير مستودع',
         'salesperson' => 'مندوب مبيعات',
         'customer' => 'زبون',
-        _ => role,
+        '' => 'دور غير معروف',
+        _ => 'دور غير معروف ($role)',
       };
+
+  String _normalizedRole(Object? value) {
+    final raw = value?.toString().trim() ?? '';
+    final role = PermissionHelper.fromString(raw);
+    return role == AppRole.user ? raw : role.name;
+  }
 
   @override
   Widget build(BuildContext context) {
     final normalizedQuery = _query.trim().toLowerCase();
     final filteredUsers = _users.where((user) {
-      final matchesRole = _filterRole == 'all' || user['role'] == _filterRole;
+      final matchesRole =
+          _filterRole == 'all' || _normalizedRole(user['role']) == _filterRole;
       final matchesStatus =
           _filterStatus == 'all' || user['status'] == _filterStatus;
       final matchesCustomerType = _filterCustomerType == 'all' ||
@@ -558,7 +689,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                                     ),
                                     subtitle: Text(
                                       '${user['username']} · '
-                                      '${_roleName(user['role']?.toString() ?? '')}'
+                                      '${_roleName(_normalizedRole(user['role']))}'
                                       '${user['customer_type'] == null || user['customer_type'] == '' ? '' : ' · ${user['customer_type']}'}'
                                       '${user['city'] == null || user['city'] == '' ? '' : ' · ${user['city']}'}',
                                     ),
@@ -567,14 +698,28 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                                       children: [
                                         IconButton(
                                           tooltip: 'تعديل',
-                                          onPressed: () =>
-                                              _showUserDialog(user),
+                                          onPressed: _canEditUser(user)
+                                              ? () => _showUserDialog(user)
+                                              : null,
                                           icon: const Icon(Icons.edit_outlined),
                                         ),
                                         IconButton(
                                           tooltip: 'إعادة تعيين كلمة المرور',
-                                          onPressed: () => _resetPassword(user),
-                                          icon: const Icon(Icons.lock_reset),
+                                          onPressed: _busyResetIds.contains(
+                                                  user['user_id'].toString())
+                                              ? null
+                                              : () => _resetPassword(user),
+                                          icon: _busyResetIds.contains(
+                                                  user['user_id'].toString())
+                                              ? const SizedBox(
+                                                  width: 20,
+                                                  height: 20,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                  ),
+                                                )
+                                              : const Icon(Icons.lock_reset),
                                         ),
                                       ],
                                     ),
@@ -586,5 +731,12 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                   ],
                 ),
     );
+  }
+
+  bool _canEditUser(Map<String, dynamic> user) {
+    final isAdmin = widget.session['role']?.toString().toLowerCase() == 'admin';
+    final role = _normalizedRole(user['role']);
+    return isAdmin ||
+        (_roles.contains(role) && role != 'admin' && role != 'manager');
   }
 }

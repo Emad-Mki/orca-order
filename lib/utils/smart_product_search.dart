@@ -45,52 +45,74 @@ class SmartProductSearchIndex {
   ) {
     if (entry.code == query) return 0;
     if (entry.code.startsWith(query)) return 1;
-    if (entry.name == query) return 2;
-    if (entry.name.startsWith(query)) return 3;
-    if (_matchesInitials(entry.nameTokens, queryTokens)) return 4;
-    if (_matchesEveryToken(entry.tokens, queryTokens)) return 5;
+    if (entry.barcode == query) return 2;
+    if (entry.barcode.startsWith(query)) return 3;
+    if (entry.name == query) return 4;
+    if (entry.name.startsWith(query)) return 5;
+    if (_matchesInitials(entry.nameTokens, queryTokens)) return 6;
+    if (_matchesEveryToken(entry.tokens, queryTokens)) return 7;
     return null;
   }
 
   static bool _matchesInitials(
       List<String> nameTokens, List<String> queryTokens) {
     if (nameTokens.length < queryTokens.length) return false;
-    final used = <int>{};
-    for (final queryToken in queryTokens) {
-      final index = _findUnused(nameTokens, used, queryToken,
-          (token, query) => token.startsWith(query));
-      if (index < 0) return false;
-      used.add(index);
-    }
-    return true;
+    return _hasTokenMatching(
+      nameTokens,
+      queryTokens,
+      (token, query) => token.startsWith(query),
+    );
   }
 
   static bool _matchesEveryToken(
     List<String> candidateTokens,
     List<String> queryTokens,
   ) {
-    final used = <int>{};
-    final orderedQuery = [...queryTokens]
-      ..sort((a, b) => b.length.compareTo(a.length));
-    for (final queryToken in orderedQuery) {
-      final index = _findUnused(candidateTokens, used, queryToken,
-          (token, query) => token.contains(query));
-      if (index < 0) return false;
-      used.add(index);
-    }
-    return true;
+    return _hasTokenMatching(
+      candidateTokens,
+      queryTokens,
+      (token, query) => token.contains(query),
+    );
   }
 
-  static int _findUnused(
+  static bool _hasTokenMatching(
     List<String> tokens,
-    Set<int> used,
-    String query,
+    List<String> queries,
     bool Function(String, String) matches,
   ) {
-    for (var index = 0; index < tokens.length; index++) {
-      if (!used.contains(index) && matches(tokens[index], query)) return index;
+    if (tokens.length < queries.length) return false;
+    final orderedQueries = [...queries]
+      ..sort((a, b) {
+        final byOptions = tokens
+            .where((token) => matches(token, a))
+            .length
+            .compareTo(tokens.where((token) => matches(token, b)).length);
+        return byOptions != 0 ? byOptions : b.length.compareTo(a.length);
+      });
+    final queryForToken = List<int?>.filled(tokens.length, null);
+
+    bool assign(int queryIndex, List<bool> visited) {
+      for (var tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
+        if (visited[tokenIndex] ||
+            !matches(tokens[tokenIndex], orderedQueries[queryIndex])) {
+          continue;
+        }
+        visited[tokenIndex] = true;
+        final previousQuery = queryForToken[tokenIndex];
+        if (previousQuery == null || assign(previousQuery, visited)) {
+          queryForToken[tokenIndex] = queryIndex;
+          return true;
+        }
+      }
+      return false;
     }
-    return -1;
+
+    for (var queryIndex = 0; queryIndex < orderedQueries.length; queryIndex++) {
+      if (!assign(queryIndex, List<bool>.filled(tokens.length, false))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static String normalize(String value) {
@@ -146,6 +168,7 @@ class ProductSearchMatch {
 class _IndexedProduct {
   final Product product;
   final String code;
+  final String barcode;
   final String name;
   final List<String> nameTokens;
   final List<String> tokens;
@@ -153,6 +176,7 @@ class _IndexedProduct {
   _IndexedProduct(Product product)
       : product = product,
         code = SmartProductSearchIndex.normalize(product.code),
+        barcode = SmartProductSearchIndex.normalize(product.barcode ?? ''),
         name = SmartProductSearchIndex.normalize(product.name),
         nameTokens = SmartProductSearchIndex.normalize(product.name)
             .split(' ')
@@ -161,6 +185,7 @@ class _IndexedProduct {
         tokens = [
           product.name,
           product.code,
+          product.barcode ?? '',
           product.oem,
           product.group,
           product.subGroup,

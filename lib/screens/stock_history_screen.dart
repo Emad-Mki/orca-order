@@ -6,17 +6,25 @@ import '../services/api_service.dart';
 import '../services/inventory_snapshot_store.dart';
 import 'audit_log_screen.dart';
 
+typedef StockHistoryPageFetcher = Future<Map<String, dynamic>> Function({
+  required String code,
+  required int page,
+  required int pageSize,
+});
+
 /// سجل حركات مادة واحدة: من، متى، السبب، والقيمة السابقة والجديدة.
 class StockHistoryScreen extends StatefulWidget {
   final String productCode;
   final String productName;
   final Map<String, dynamic>? session;
+  final StockHistoryPageFetcher? fetchPage;
 
   const StockHistoryScreen({
     super.key,
     required this.productCode,
     this.productName = '',
     this.session,
+    this.fetchPage,
   });
 
   @override
@@ -31,7 +39,9 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
   int _nextPage = 1;
   bool _hasMore = true;
   bool _loading = false;
+  bool _refreshing = false;
   bool _initialLoaded = false;
+  int _requestGeneration = 0;
   String? _error;
   DateTime? _lastUpdated;
   late final InventorySnapshotStore _snapshotStore;
@@ -62,26 +72,33 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
   }
 
   Future<void> _refresh() async {
-    _items.clear();
-    _nextPage = 1;
-    _hasMore = true;
-    _initialLoaded = false;
-    await _loadNext();
-  }
-
-  Future<void> _loadNext() async {
-    if (_loading || !_hasMore) return;
+    final generation = ++_requestGeneration;
     setState(() {
       _loading = true;
+      _refreshing = true;
       _error = null;
     });
-    final requestedPage = _nextPage;
+    await _loadNext(generation: generation, refresh: true);
+  }
+
+  Future<void> _loadNext({int? generation, bool refresh = false}) async {
+    if ((!refresh && _loading) || (!refresh && !_hasMore)) return;
+    final requestGeneration = generation ?? ++_requestGeneration;
+    setState(() {
+      _loading = true;
+      _refreshing = refresh;
+      _error = null;
+    });
+    final requestedPage = refresh ? 1 : _nextPage;
     try {
-      if (requestedPage == 1 && !_initialLoaded) {
+      if (!refresh && requestedPage == 1 && !_initialLoaded) {
         final cached = await _snapshotStore.read();
+        if (!mounted || requestGeneration != _requestGeneration) return;
         if (cached?.data is Map && mounted) {
           final page = StockHistoryPage.fromJson(
-              Map<String, dynamic>.from(cached!.data as Map));
+            Map<String, dynamic>.from(cached!.data as Map),
+            expectedCode: widget.productCode,
+          );
           setState(() {
             _items
               ..clear()
@@ -90,20 +107,26 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
             _nextPage = page.page + 1;
             _initialLoaded = true;
             _lastUpdated = cached.updatedAt;
-            _loading = true;
           });
         }
       }
-      final response = await ApiService()
-          .admin
-          .getStockHistory(
-            code: widget.productCode,
-            page: requestedPage,
-            pageSize: _pageSize,
-          )
+      final response = await (widget.fetchPage != null
+              ? widget.fetchPage!(
+                  code: widget.productCode,
+                  page: requestedPage,
+                  pageSize: _pageSize,
+                )
+              : ApiService().admin.getStockHistory(
+                    code: widget.productCode,
+                    page: requestedPage,
+                    pageSize: _pageSize,
+                  ))
           .timeout(const Duration(seconds: 35));
-      final page = StockHistoryPage.fromJson(response);
-      if (!mounted) return;
+      final page = StockHistoryPage.fromJson(
+        response,
+        expectedCode: widget.productCode,
+      );
+      if (!mounted || requestGeneration != _requestGeneration) return;
       setState(() {
         if (requestedPage == 1) {
           _items
@@ -116,9 +139,10 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
         _nextPage = page.page + 1;
         _initialLoaded = true;
         _loading = false;
+        _refreshing = false;
         _lastUpdated = DateTime.now();
       });
-      if (requestedPage == 1) {
+      if (requestedPage == 1 && requestGeneration == _requestGeneration) {
         try {
           await _snapshotStore.write(response);
         } catch (error) {
@@ -126,14 +150,19 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
         }
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestGeneration != _requestGeneration) return;
       setState(() {
         _error = _items.isEmpty
             ? e is ApiException
                 ? e.message
-                : 'تعذر تحميل السجل'
-            : 'تعذر التحديث، تعرض آخر نسخة محفوظة';
+                : e is FormatException
+                    ? 'استجابة سجل حركات المخزون غير صالحة'
+                    : 'تعذر تحميل السجل'
+            : e is FormatException
+                ? 'استجابة سجل حركات المخزون غير صالحة'
+                : 'تعذر التحديث، تعرض آخر نسخة محفوظة';
         _loading = false;
+        _refreshing = false;
         _initialLoaded = true;
       });
     }
@@ -143,7 +172,12 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => AuditLogScreen(session: widget.session),
+        builder: (_) => AuditLogScreen(
+          session: widget.session,
+          entity: 'Products',
+          entityId: widget.productCode,
+          title: 'سجل عمليات المادة ${widget.productCode}',
+        ),
       ),
     );
   }
@@ -168,7 +202,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
         onRefresh: _refresh,
         child: Column(
           children: [
-            if (_loading && _items.isNotEmpty)
+            if ((_loading || _refreshing) && _items.isNotEmpty)
               const LinearProgressIndicator(minHeight: 2),
             if (_lastUpdated != null && _items.isNotEmpty)
               Padding(

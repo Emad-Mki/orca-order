@@ -47,7 +47,25 @@ class CustomerProvider extends ChangeNotifier with AsyncSessionNotifier {
     try {
       _customers =
           await _customerRepository.getCustomers(forceRefresh: forceRefresh);
+      if (_customerRepository.lastDataSource == CustomerDataSource.cache) {
+        final syncedAt = _customerRepository.lastFetchedAt;
+        _errorMessage = syncedAt == null
+            ? 'يتم عرض نسخة محلية من بيانات العملاء؛ تعذر التحقق من وقت مزامنتها'
+            : 'يتم عرض نسخة محلية من بيانات العملاء، آخر مزامنة: $syncedAt';
+      } else if (_customerRepository.lastCacheWriteError != null) {
+        _errorMessage =
+            'تم تحديث العملاء من الخادم، لكن تعذر تحديث النسخة المحلية: ${_customerRepository.lastCacheWriteError}';
+      }
       _isLoading = false;
+      notifyListeners();
+    } on CustomerRefreshException catch (e) {
+      if (e.cachedCustomers.isNotEmpty) {
+        _customers = e.cachedCustomers;
+      }
+      _isLoading = false;
+      _errorMessage = e.cachedCustomers.isEmpty && _customers.isEmpty
+          ? 'تعذر تحديث بيانات العملاء: ${e.cause}'
+          : 'تعذر تحديث العملاء؛ يتم عرض نسخة محفوظة قد تكون قديمة: ${e.cause}';
       notifyListeners();
     } catch (e) {
       _isLoading = false;
@@ -57,13 +75,38 @@ class CustomerProvider extends ChangeNotifier with AsyncSessionNotifier {
   }
 
   /// جلب تفاصيل عميل معين
-  Future<void> fetchCustomerById(String customerId) async {
+  Future<void> fetchCustomerById(String customerId,
+      {bool forceRefresh = false}) async {
     _isLoading = true;
+    _errorMessage = null;
     notifyListeners();
 
     try {
-      _selectedCustomer = await _customerRepository.getCustomerById(customerId);
+      final customers = await _customerRepository.getCustomers(
+        forceRefresh: forceRefresh,
+      );
+      _customers = customers;
+      final matches = customers.where((c) => c.id == customerId);
+      _selectedCustomer = matches.isEmpty ? null : matches.first;
+      if (_customerRepository.lastCacheWriteError != null) {
+        _errorMessage =
+            'تم تحديث بيانات العميل من الخادم، لكن تعذر تحديث النسخة المحلية: ${_customerRepository.lastCacheWriteError}';
+      } else if (_customerRepository.lastDataSource ==
+          CustomerDataSource.cache) {
+        _errorMessage = 'يعرض هذا العميل من نسخة محلية قد تكون قديمة';
+      }
       _isLoading = false;
+      notifyListeners();
+    } on CustomerRefreshException catch (e) {
+      if (e.cachedCustomers.isNotEmpty) {
+        _customers = e.cachedCustomers;
+        final matches = e.cachedCustomers.where((c) => c.id == customerId);
+        _selectedCustomer = matches.isEmpty ? null : matches.first;
+      }
+      _isLoading = false;
+      _errorMessage = e.cachedCustomers.isEmpty && _customers.isEmpty
+          ? 'تعذر تحديث بيانات العميل: ${e.cause}'
+          : 'تعذر تحديث العميل؛ يتم عرض نسخة محفوظة قد تكون قديمة: ${e.cause}';
       notifyListeners();
     } catch (e) {
       _isLoading = false;
@@ -84,33 +127,6 @@ class CustomerProvider extends ChangeNotifier with AsyncSessionNotifier {
     notifyListeners();
   }
 
-  /// تحديث رصيد العميل
-  Future<bool> updateCustomerBalance(
-      String customerId, double newBalance) async {
-    _isLoading = true;
-    notifyListeners();
-
-    try {
-      final customer = await _customerRepository.updateCustomerBalance(
-          customerId, newBalance);
-      final index = _customers.indexWhere((c) => c.id == customerId);
-      if (index != -1) {
-        _customers[index] = customer;
-      }
-      if (_selectedCustomer?.id == customerId) {
-        _selectedCustomer = customer;
-      }
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    } catch (e) {
-      _isLoading = false;
-      _errorMessage = e.toString();
-      notifyListeners();
-      return false;
-    }
-  }
-
   /// تسجيل دفعة جديدة
   Future<bool> recordPayment(String customerId, double amount,
       {String? notes}) async {
@@ -119,8 +135,7 @@ class CustomerProvider extends ChangeNotifier with AsyncSessionNotifier {
 
     try {
       await _customerRepository.recordPayment(customerId, amount, notes: notes);
-      // إعادة تحميل بيانات العميل
-      await fetchCustomerById(customerId);
+      await fetchCustomerById(customerId, forceRefresh: true);
       _isLoading = false;
       notifyListeners();
       return true;

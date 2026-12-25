@@ -3,6 +3,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/notification_model.dart';
 import '../services/api_service.dart';
 
+class NotificationUnreadSummary {
+  const NotificationUnreadSummary({
+    required this.count,
+    required this.syncedAt,
+  });
+
+  final int count;
+  final DateTime syncedAt;
+}
+
 class NotificationRepository {
   final ApiService _apiService;
 
@@ -54,6 +64,22 @@ class NotificationRepository {
     }
 
     return notifications;
+  }
+
+  Future<NotificationUnreadSummary> getUnreadCount() async {
+    final response = await _apiService.post({
+      'action': 'notification_unread_count',
+    });
+    final count = response['unread_count'];
+    final syncedAt = DateTime.tryParse(response['synced_at']?.toString() ?? '');
+    if (count is! num || count < 0 || !count.isFinite || syncedAt == null) {
+      throw const FormatException(
+          'استجابة عدد الإشعارات غير المقروءة غير صالحة');
+    }
+    return NotificationUnreadSummary(
+      count: count.toInt(),
+      syncedAt: syncedAt,
+    );
   }
 
   Future<List<Map<String, dynamic>>> getPreferences() async {

@@ -36,6 +36,19 @@ void main() {
       expect(ShipmentSummary.format({'package_count': 6}), '6 طرود');
     });
 
+    test('rejects negative textual counts and falls through invalid details', () {
+      expect(ShipmentSummary.total({'package_count': '-3'}), 0);
+      expect(
+        ShipmentSummary.format({
+          'package_types_json': 'not json',
+          'package_types': [
+            {'type': 'bag', 'label': 'كيس', 'count': 2},
+          ],
+        }),
+        '2 طردان (2 كيسان)',
+      );
+    });
+
     test('combines multiple partial shipments for an invoice', () {
       expect(
         ShipmentSummary.formatAll({

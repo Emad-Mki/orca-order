@@ -49,21 +49,7 @@ String _methodLabel(String method) => switch (method) {
       _ => method,
     };
 
-String _kindLabel(String kind) => switch (kind) {
-      'receipt' => 'سند قبض',
-      'voucher' => 'سند دفع',
-      'reversal' => 'عكس سند',
-      'legacy' => 'حركة سابقة',
-      _ => 'حركة مالية',
-    };
-
-String _statusLabel(VoucherItem item) => switch (item.status) {
-      'active' => 'نشط',
-      'reversed' => 'ملغى',
-      'reversal' => 'عكس',
-      '' => '—',
-      _ => item.status,
-    };
+String _statusLabel(VoucherItem item) => item.statusLabel;
 
 String _dateText(VoucherItem item) {
   final raw = item.paymentDate.isNotEmpty ? item.paymentDate : item.createdAt;
@@ -71,6 +57,12 @@ String _dateText(VoucherItem item) {
 }
 
 String _signedAmount(VoucherItem item) {
+  if (!item.hasKnownDirection) {
+    return 'اتجاه غير معروف · ${formatGroupedNumber(
+      item.amount,
+      decimals: _decimalsFor(item.currency),
+    )} ${item.currencyLabel}';
+  }
   final sign = item.isIn ? '+' : '-';
   final amount = formatGroupedNumber(
     item.amount,
@@ -541,7 +533,11 @@ class _VoucherCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final color = item.isIn ? Colors.green.shade600 : scheme.error;
+    final color = !item.hasKnownDirection
+        ? scheme.onSurfaceVariant
+        : item.isIn
+            ? Colors.green.shade600
+            : scheme.error;
     final reversed = item.status == 'reversed';
     final name =
         item.counterpartyName.isNotEmpty ? item.counterpartyName : 'حركة صندوق';
@@ -573,7 +569,11 @@ class _VoucherCard extends StatelessWidget {
                 radius: 20,
                 backgroundColor: color.withValues(alpha: 0.12),
                 child: Icon(
-                  item.isIn ? Icons.arrow_downward : Icons.arrow_upward,
+                  !item.hasKnownDirection
+                      ? Icons.help_outline
+                      : item.isIn
+                          ? Icons.arrow_downward
+                          : Icons.arrow_upward,
                   color: color,
                   size: 20,
                 ),
@@ -587,7 +587,7 @@ class _VoucherCard extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            _kindLabel(item.kind),
+                            item.kindLabel,
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -676,7 +676,7 @@ class _VoucherDetailSheet extends StatelessWidget {
     final theme = Theme.of(context);
     final reversed = item.status == 'reversed';
     final rows = <(String, String)>[
-      ('نوع السند', _kindLabel(item.kind)),
+      ('نوع السند', item.kindLabel),
       ('الحالة', _statusLabel(item)),
       ('رقم السند', item.paymentId),
       ('الطرف', item.counterpartyName),
@@ -685,7 +685,7 @@ class _VoucherDetailSheet extends StatelessWidget {
         _methodLabel(item.method.isNotEmpty ? item.method : item.paymentMethod)
       ),
       ('الصندوق', item.boxType),
-      ('العملة', item.currency),
+      ('العملة', item.currencyLabel),
       if (item.currency != 'USD')
         (
           'المعادل بالدولار',
@@ -730,8 +730,11 @@ class _VoucherDetailSheet extends StatelessWidget {
             textAlign: TextAlign.center,
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
-              color:
-                  item.isIn ? Colors.green.shade600 : theme.colorScheme.error,
+              color: !item.hasKnownDirection
+                  ? theme.colorScheme.onSurfaceVariant
+                  : item.isIn
+                      ? Colors.green.shade600
+                      : theme.colorScheme.error,
               decoration: reversed ? TextDecoration.lineThrough : null,
             ),
           ),
@@ -801,7 +804,7 @@ class _VoucherDetailSheet extends StatelessWidget {
     BuildContext context, {
     required List<(String, String)> rows,
   }) async {
-    final title = item.kind == 'voucher' ? 'سند دفع' : 'سند قبض';
+    final title = item.kindLabel;
     final amountText = _signedAmount(item);
     final now = DateTime.now();
     final generatedAt =
@@ -825,9 +828,10 @@ class _VoucherDetailSheet extends StatelessWidget {
     VouchersProvider provider,
   ) async {
     final navigator = Navigator.of(context);
+    final pendingReason = provider.pendingReversalReason(item.paymentId);
     final reason = await showDialog<String>(
       context: context,
-      builder: (_) => const _CancelReasonDialog(),
+      builder: (_) => _CancelReasonDialog(initialReason: pendingReason),
     );
     if (reason == null || !context.mounted) return;
     try {
@@ -844,15 +848,19 @@ class _VoucherDetailSheet extends StatelessWidget {
 }
 
 class _CancelReasonDialog extends StatefulWidget {
-  const _CancelReasonDialog();
+  final String? initialReason;
+
+  const _CancelReasonDialog({this.initialReason});
 
   @override
   State<_CancelReasonDialog> createState() => _CancelReasonDialogState();
 }
 
 class _CancelReasonDialogState extends State<_CancelReasonDialog> {
-  final _ctrl = TextEditingController();
+  late final _ctrl = TextEditingController(text: widget.initialReason);
   String? _error;
+
+  bool get _isRetry => widget.initialReason != null;
 
   @override
   void dispose() {
@@ -872,11 +880,12 @@ class _CancelReasonDialogState extends State<_CancelReasonDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('سبب إلغاء السند'),
+      title: Text(_isRetry ? 'إعادة محاولة عكس السند' : 'سبب إلغاء السند'),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
         maxLines: 2,
+        readOnly: _isRetry,
         decoration: InputDecoration(
           hintText: 'مثال: خطأ في المبلغ',
           errorText: _error,
@@ -892,7 +901,7 @@ class _CancelReasonDialogState extends State<_CancelReasonDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('إلغاء السند'),
+          child: Text(_isRetry ? 'إعادة المحاولة' : 'إلغاء السند'),
         ),
       ],
     );

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 import 'package:printing/printing.dart';
@@ -37,40 +39,72 @@ class InvoicePdfArchiveScreen extends StatelessWidget {
                 final file = files[index];
                 final parts =
                     path.basenameWithoutExtension(file.path).split('_');
-                final micros = parts.length > 1 ? int.tryParse(parts[1]) : null;
-                final date = micros == null
-                    ? ''
-                    : DateTime.fromMicrosecondsSinceEpoch(micros, isUtc: true)
-                        .toLocal()
-                        .toString();
-                final version = parts.length > 2
-                    ? parts.sublist(2, parts.length - 1).join('_')
-                    : '';
+                final version = parts.length > 2 ? parts.last : 'غير معروف';
                 return ListTile(
                   leading: const Icon(Icons.picture_as_pdf),
                   title: Text('قالب $version'),
-                  subtitle: Text(date),
-                  trailing: const Icon(Icons.share),
-                  onTap: () async {
-                    try {
-                      await Printing.sharePdf(
-                        bytes: await file.readAsBytes(),
-                        filename: 'invoice-$version.pdf',
-                      );
-                    } catch (error) {
-                      if (context.mounted) {
-                        AppToast.show(
-                          context,
-                          'تعذرت مشاركة النسخة: $error',
-                          isError: true,
-                        );
-                      }
-                    }
-                  },
+                  subtitle: FutureBuilder<DateTime>(
+                    future: file.lastModified(),
+                    builder: (context, modified) => Text(
+                      modified.hasData
+                          ? modified.data!.toLocal().toString()
+                          : 'نسخة محفوظة',
+                    ),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'مشاركة النسخة',
+                    icon: const Icon(Icons.share),
+                    onPressed: () => _share(context, file, version),
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          _ArchivedInvoicePreview(file: file, version: version),
+                    ),
+                  ),
                 );
               },
             );
           },
+        ),
+      );
+
+  Future<void> _share(BuildContext context, File file, String version) async {
+    try {
+      await Printing.sharePdf(
+        bytes: await file.readAsBytes(),
+        filename: 'invoice-$version.pdf',
+      );
+    } catch (error) {
+      if (context.mounted) {
+        AppToast.show(
+          context,
+          'تعذرت مشاركة النسخة: $error',
+          isError: true,
+        );
+      }
+    }
+  }
+}
+
+class _ArchivedInvoicePreview extends StatelessWidget {
+  const _ArchivedInvoicePreview({required this.file, required this.version});
+
+  final File file;
+  final String version;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text('معاينة النسخة المؤرشفة · $version')),
+        body: PdfPreview(
+          build: (_) => file.readAsBytes(),
+          canChangePageFormat: false,
+          canChangeOrientation: false,
+          canDebug: false,
+          allowPrinting: false,
+          allowSharing: false,
+          pdfFileName: 'invoice-$version.pdf',
         ),
       );
 }

@@ -17,6 +17,10 @@ void main() {
       VoucherPdfService.arabicVisualOrder('شام كاش\nسند قبض'),
       'كاش شام\nقبض سند',
     );
+    expect(
+      VoucherPdfService.arabicVisualOrder('المرجع\nABC-123\nالملاحظة'),
+      'المرجع\nABC-123\nالملاحظة',
+    );
   });
 
   test('builds mixed Arabic receipt and payment vouchers', () async {
@@ -32,6 +36,7 @@ void main() {
           ('الحالة', 'نشط'),
           ('الاسم Name', 'أحمد Smith 012345'),
           ('الملاحظات Notes', 'سطر عربي طويل\nSecond line 55.25'),
+          ('مرجع متعدد الأسطر', 'المرجع\nABC-123\nالملاحظة'),
         ],
         generatedAt: '2026-03-17 10:30 UTC',
       );

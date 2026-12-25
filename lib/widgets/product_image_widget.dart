@@ -44,24 +44,7 @@ class ProductImageWidget extends StatefulWidget {
   });
 
   static List<String> imageCandidates(String? source, int width) {
-    final url = source?.trim() ?? '';
-    if (url.isEmpty) return [];
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host != 'drive.google.com') return [url];
-    final id = uri.queryParameters['id'];
-    if (id == null || id.isEmpty) return [url];
-    final version = uri.queryParameters['v'];
-    final common = <String, String>{
-      'id': id,
-      if (version != null) 'v': version
-    };
-    final thumbnail = Uri.https(
-            'drive.google.com', '/thumbnail', {...common, 'sz': 'w$width'})
-        .toString();
-    final direct =
-        Uri.https('drive.google.com', '/uc', {...common, 'export': 'view'})
-            .toString();
-    return [thumbnail, direct];
+    return productImageCandidates(source, width);
   }
 
   @override
@@ -84,7 +67,11 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
   }
 
   void _queueWebLoad() {
-    if (!kIsWeb || (widget.imageUrl?.trim().isEmpty ?? true)) return;
+    if (!kIsWeb ||
+        widget.imageBytes != null ||
+        (widget.imageUrl?.trim().isEmpty ?? true)) {
+      return;
+    }
     _webTicket = _webImageQueue.enqueue(() {
       if (mounted) setState(() => _webReady = true);
     });
@@ -99,7 +86,8 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
   void didUpdateWidget(ProductImageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imageUrl != widget.imageUrl ||
-        oldWidget.imageWidth != widget.imageWidth) {
+        oldWidget.imageWidth != widget.imageWidth ||
+        oldWidget.imageBytes != widget.imageBytes) {
       _retryTimer?.cancel();
       _retryTimer = null;
       _retries = 0;
@@ -208,6 +196,7 @@ class _ProductImageWidgetState extends State<ProductImageWidget> {
         key: ValueKey('$url:$_retries'),
         imageUrl: url,
         cacheManager: ProductImageCacheManager.instance,
+        cacheKey: widget.imageUrl!.trim(),
         width: widget.width,
         height: widget.height,
         memCacheWidth: cacheWidth.clamp(1, 1200),

@@ -211,13 +211,13 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  Future<void> updateDraftNote(
+  Future<int> updateDraftNote(
     int draftId,
     String note, {
     required String environment,
     required String accountId,
   }) async {
-    await (update(orderDrafts)
+    return (update(orderDrafts)
           ..where((t) =>
               t.id.equals(draftId) &
               t.environment.equals(environment) &

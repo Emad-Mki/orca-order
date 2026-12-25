@@ -14,6 +14,7 @@ import '../utils/permissions.dart';
 import '../utils/guarded_navigation.dart';
 import '../utils/smart_product_search.dart';
 import '../utils/number_utils.dart';
+import '../utils/order_unit_options.dart';
 
 class OrderEditScreen extends StatefulWidget {
   final Order order;
@@ -36,7 +37,10 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
   bool _allowPop = false;
   late final String _initialValues;
   late final bool _isCustomer = widget.role == AppRole.customer;
-  late final bool _canEditPrice = !_isCustomer &&
+  late final bool _canViewPrice =
+      PermissionHelper.hasPermission(widget.role, AppPermission.viewFinancials);
+  late final bool _canEditPrice = _canViewPrice &&
+      PermissionHelper.hasPermission(widget.role, AppPermission.priceOrder) &&
       const {'priced', 'customer_confirmed', 'approved'}
           .contains(widget.order.status.toLowerCase());
 
@@ -48,6 +52,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
       _items.add(_EditableOrderItem.fromOrderItem(
         item,
         isCustomer: _isCustomer,
+        canViewPrice: _canViewPrice,
         canEditPrice: _canEditPrice,
       ));
     }
@@ -60,7 +65,8 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
             .map((item) => [
                   item.code,
                   item.quantityController.text,
-                  item.unitController.text,
+                  item.unit,
+                  item.unitFactor,
                   item.priceController.text,
                   item.noteController.text,
                 ])
@@ -182,6 +188,17 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
     searchDebounce?.cancel();
 
     if (selectedProduct == null || !mounted) return;
+    if (selectedProduct.availableUnits.isEmpty ||
+        selectedProduct.hasConflictingUnits) {
+      AppToast.show(
+        context,
+        selectedProduct.availableUnits.isEmpty
+            ? 'لا توجد وحدة معرفة لهذا المنتج'
+            : 'تعريف وحدات المنتج متعارض؛ يرجى مراجعة بياناته',
+        isError: true,
+      );
+      return;
+    }
     if (_items.any((item) => item.code == selectedProduct.code)) {
       AppToast.show(context, 'هذا الصنف موجود في الطلب بالفعل');
       return;
@@ -190,7 +207,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
     setState(() {
       _items.add(_EditableOrderItem.fromProduct(
         selectedProduct,
-        canEditPrice: _canEditPrice,
+        canViewPrice: _canViewPrice,
       ));
     });
   }
@@ -203,6 +220,15 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
 
     final updates = <Map<String, dynamic>>[];
     for (final item in _items) {
+      final selectedUnit = item.unitOptions.where(
+        (option) =>
+            option.unit == item.unit && option.factor == item.unitFactor,
+      );
+      if (selectedUnit.isEmpty) {
+        _showError('اختر وحدة معرفة بمعامل تحويل صحيح للصنف ${item.name}');
+        return;
+      }
+
       final quantity =
           tryParseFormattedNumber(item.quantityController.text.trim());
       if (quantity == null || !quantity.isFinite || quantity <= 0) {
@@ -221,7 +247,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
       updates.add({
         if (item.itemId.isNotEmpty) 'item_id': item.itemId,
         'code': item.code,
-        'unit': item.unitController.text.trim(),
+        'unit': item.unit,
         'quantity': quantity,
         'note': item.noteController.text.trim(),
         if (_canEditPrice && price != null) 'price': price,
@@ -273,6 +299,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
           children: [
             TextField(
               controller: _noteController,
+              enabled: !_isSaving,
               decoration: const InputDecoration(
                 labelText: 'ملاحظة الطلب',
                 border: OutlineInputBorder(),
@@ -343,6 +370,7 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
                 Expanded(
                   child: TextField(
                     controller: item.quantityController,
+                    enabled: !_isSaving,
                     inputFormatters: const [
                       ThousandsSeparatorInputFormatter(),
                     ],
@@ -356,20 +384,39 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: TextField(
-                    controller: item.unitController,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: item.unitOptions
+                            .any((option) => option.unit == item.unit)
+                        ? item.unit
+                        : null,
                     decoration: const InputDecoration(
                       labelText: 'الوحدة',
                       border: OutlineInputBorder(),
                     ),
+                    items: item.unitOptions
+                        .map(
+                          (option) => DropdownMenuItem<String>(
+                            value: option.unit,
+                            child: Text(option.unit),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: _isSaving
+                        ? null
+                        : (unit) {
+                            if (unit == null) return;
+                            setState(() => item.selectUnit(unit));
+                          },
                   ),
                 ),
               ],
             ),
-            if (_canEditPrice) ...[
+            if (_canViewPrice) ...[
               const SizedBox(height: 8),
               TextField(
                 controller: item.priceController,
+                enabled: !_isSaving,
+                readOnly: !_canEditPrice,
                 inputFormatters: const [
                   ThousandsSeparatorInputFormatter(),
                 ],
@@ -384,8 +431,9 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
             const SizedBox(height: 8),
             TextField(
               controller: item.noteController,
+              enabled: !_isSaving,
               decoration: InputDecoration(
-                labelText: _isCustomer ? 'ملاحظة الصنف' : 'ملاحظة المحاسب',
+                labelText: _isCustomer ? 'ملاحظة الصنف' : 'ملاحظة الفريق',
                 border: const OutlineInputBorder(),
               ),
               maxLines: 2,
@@ -402,11 +450,11 @@ class _EditableOrderItem {
   final String code;
   final String name;
   final TextEditingController quantityController;
-  final TextEditingController unitController;
   final TextEditingController priceController;
   final TextEditingController noteController;
 
   // Metadata for tracking
+  String unit;
   double? unitFactor;
   double? basePriceSnapshot;
   String? unit1;
@@ -420,7 +468,7 @@ class _EditableOrderItem {
     required this.code,
     required this.name,
     required String quantity,
-    required String unit,
+    required this.unit,
     required String price,
     required String note,
     this.unitFactor,
@@ -431,13 +479,47 @@ class _EditableOrderItem {
     this.unit3,
     this.factor3,
   })  : quantityController = TextEditingController(text: quantity),
-        unitController = TextEditingController(text: unit),
         priceController = TextEditingController(text: price),
         noteController = TextEditingController(text: note);
+
+  List<OrderUnitOption> get unitOptions => buildOrderUnitOptions(
+        selectedUnit: unit,
+        selectedFactor: unitFactor,
+        unit1: unit1,
+        unit2: unit2,
+        factor2: factor2,
+        unit3: unit3,
+        factor3: factor3,
+      );
+
+  void selectUnit(String selected) {
+    final option = unitOptions.firstWhere((option) => option.unit == selected);
+    final previousFactor = unitFactor;
+    final currentPrice = tryParseFormattedNumber(priceController.text.trim());
+    double? convertedPrice;
+    if (currentPrice != null && currentPrice.isFinite && currentPrice >= 0) {
+      if (previousFactor != null &&
+          previousFactor.isFinite &&
+          previousFactor > 0) {
+        convertedPrice = currentPrice * option.factor / previousFactor;
+      } else if (basePriceSnapshot != null &&
+          basePriceSnapshot!.isFinite &&
+          basePriceSnapshot! >= 0) {
+        convertedPrice = basePriceSnapshot! * option.factor;
+      }
+    }
+    unit = option.unit;
+    unitFactor = option.factor;
+    if (convertedPrice != null && convertedPrice.isFinite) {
+      priceController.text =
+          Product.roundProductPrice(convertedPrice).toStringAsFixed(2);
+    }
+  }
 
   factory _EditableOrderItem.fromOrderItem(
     OrderItem item, {
     required bool isCustomer,
+    required bool canViewPrice,
     required bool canEditPrice,
   }) {
     final quantity = isCustomer
@@ -450,7 +532,7 @@ class _EditableOrderItem {
       name: item.name,
       quantity: quantity?.toString() ?? '',
       unit: item.unit,
-      price: canEditPrice ? price?.toString() ?? '' : '',
+      price: canViewPrice ? price?.toString() ?? '' : '',
       note: isCustomer ? item.customerNote ?? '' : item.accountantNote ?? '',
       unitFactor: item.unitFactor,
       basePriceSnapshot: item.basePriceSnapshot,
@@ -464,7 +546,7 @@ class _EditableOrderItem {
 
   factory _EditableOrderItem.fromProduct(
     Product product, {
-    required bool canEditPrice,
+    required bool canViewPrice,
   }) {
     return _EditableOrderItem(
       itemId: '',
@@ -472,7 +554,7 @@ class _EditableOrderItem {
       name: product.name,
       quantity: '1',
       unit: product.unit,
-      price: canEditPrice ? product.price.toString() : '',
+      price: canViewPrice ? product.price.toString() : '',
       note: '',
       unitFactor: 1.0,
       basePriceSnapshot: product.price,
@@ -486,7 +568,6 @@ class _EditableOrderItem {
 
   void dispose() {
     quantityController.dispose();
-    unitController.dispose();
     priceController.dispose();
     noteController.dispose();
   }

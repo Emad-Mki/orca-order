@@ -7,6 +7,7 @@ const vm = require('node:vm');
 
 function loadBackend(options = {}) {
   const scriptProperties = {
+    ORCA_SECURITY_SCHEMA_VERSION: '1',
     ...(options.scriptProperties || {}),
     getProperty(name) {
       return Object.prototype.hasOwnProperty.call(this, name)
@@ -22,6 +23,7 @@ function loadBackend(options = {}) {
       return this;
     },
   };
+  const scriptCache = new Map();
   const tables = {
     Counters: [
       ['prefix', 'series', 'year', 'last_number', 'updated_at'],
@@ -63,8 +65,11 @@ function loadBackend(options = {}) {
     Utilities: {
       getUuid: () => 'request-id',
       formatDate: (date, timeZone, pattern) => {
-        assert.equal(timeZone, 'UTC');
+        assert.ok(['UTC', 'Asia/Damascus'].includes(timeZone));
         if (pattern === 'yyyy') return String(date.getUTCFullYear());
+        if (pattern === 'yyyy-MM-dd HH:mm:ss') {
+          return date.toISOString().slice(0, 19).replace('T', ' ');
+        }
         assert.equal(pattern, 'yyMMdd');
         const year = String(date.getUTCFullYear()).slice(-2);
         const month = String(date.getUTCMonth() + 1).padStart(2, '0');
@@ -77,16 +82,28 @@ function loadBackend(options = {}) {
       computeHmacSha256Signature: () => {
         throw new Error('PBKDF2 must not call Utilities once per round');
       },
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      computeDigest: (_algorithm, value) =>
+        Array.from(crypto.createHash('sha256').update(String(value)).digest()),
     },
     PropertiesService: { getScriptProperties: () => scriptProperties },
+    CacheService: {
+      getScriptCache: () => ({
+        get: key => scriptCache.get(key) || null,
+        put: (key, value) => scriptCache.set(key, value),
+        remove: key => scriptCache.delete(key),
+      }),
+    },
     Session: { getScriptTimeZone: () => 'UTC' },
     LockService: {
       getScriptLock: () => ({
         tryLock: () => true,
+        waitLock() {},
         releaseLock() {},
       }),
     },
     SpreadsheetApp: {
+      ProtectionType: { SHEET: 'SHEET' },
       flush() {},
       openById: () => ({
         getSheetByName(name) {
@@ -115,6 +132,13 @@ function loadBackend(options = {}) {
                     )
                   );
                 },
+                getDisplayValues() {
+                  return Array.from({ length: rowCount }, (_, r) =>
+                    Array.from({ length: columnCount }, (_, c) =>
+                      String(tables[name][row - 1 + r]?.[column - 1 + c] ?? '')
+                    )
+                  );
+                },
                 setValues(values) {
                   values.forEach((valueRow, r) => {
                     const targetRow = row - 1 + r;
@@ -131,6 +155,18 @@ function loadBackend(options = {}) {
                 },
               };
             },
+            setFrozenRows() {},
+            getProtections: () => [],
+            protect: () => ({
+              setDescription() { return this; },
+              setWarningOnly() {},
+              getEditors: () => [],
+              removeEditors() {},
+              canDomainEdit: () => false,
+              setDomainEdit() {},
+            }),
+            isSheetHidden: () => false,
+            hideSheet() {},
           };
         },
       }),
@@ -154,6 +190,24 @@ function loadBackend(options = {}) {
   Object.keys(context.H).forEach(name => {
     if (!tables[name]) tables[name] = [context.H[name]];
   });
+  const session = {
+    user_id: 'user-1',
+    token: 'valid-token',
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    active: true,
+    session_type: 'session',
+    version: 1,
+    last_seen: new Date().toISOString(),
+    last_activity: new Date().toISOString(),
+  };
+  tables.Sessions = [
+    context.H.Sessions,
+    context.H.Sessions.map(header => session[header] ?? ''),
+  ];
+  scriptCache.set(
+    `session-last-seen:${crypto.createHash('sha256').update('valid-token').digest('hex')}`,
+    '1',
+  );
   return context;
 }
 
@@ -387,13 +441,16 @@ test('batch shelf updates write once per contiguous column, reject stale version
 
 test('receiving goods is idempotent and notification errors do not undo the receipt', () => {
   const backend = loadBackend({ role: 'warehouse' });
-  const product = { code: 'P-1', name: 'Product' };
+  const product = { code: 'P-1', name: 'Product', unit: 'box' };
   const movements = [];
+  const requests = [];
   let quantityApplications = 0;
   backend._all = name => name === 'Inventory_Movements'
     ? movements
-    : name === 'Products' ? [product] : [];
+    : name === 'Products' ? [product]
+      : name === 'Inventory_Receipt_Requests' ? requests : [];
   backend._requireColumns_ = () => {};
+  backend._ensureInventoryReceiptRequests_ = () => {};
   backend._updateProductQuantity = (code, quantity) => {
     assert.equal(code, 'P-1');
     assert.equal(quantity, 2.5);
@@ -401,8 +458,11 @@ test('receiving goods is idempotent and notification errors do not undo the rece
     return true;
   };
   backend._add = (name, entry) => {
-    assert.equal(name, 'Inventory_Movements');
-    movements.push(entry);
+    if (name === 'Inventory_Receipt_Requests') requests.push(entry);
+    else {
+      assert.equal(name, 'Inventory_Movements');
+      movements.push(entry);
+    }
   };
   backend._sendNotificationToRoles = () => {
     throw new Error('test notification failure');
@@ -413,14 +473,277 @@ test('receiving goods is idempotent and notification errors do not undo the rece
     client_request_id: 'request-receive-123',
     code: 'P-1',
     quantity: 2.5,
+    unit: 'box',
+    note: 'Invoice 1',
   };
   const user = { user_id: 'warehouse-user', role: 'warehouse' };
-  assert.equal(backend._handleReceiveGoods(body, user).saved, true);
+  const first = backend._handleReceiveGoods(body, user);
+  assert.equal(first.saved, true);
+  assert.equal(first.movement.note, 'Invoice 1');
+  assert.equal(first.movement.name, 'Product');
+  assert.equal(first.movement.unit, 'box');
   const replay = backend._handleReceiveGoods(body, user);
   assert.equal(replay.duplicate, true);
+  assert.equal(replay.movement.movement_id, first.movement_id);
   assert.equal(quantityApplications, 1);
   assert.equal(movements.length, 1);
   assert.equal(movements[0].client_request_id, body.client_request_id);
+  assert.throws(
+    () => backend._handleReceiveGoods({ ...body, note: 'Different note' }, user),
+    /معرّف الطلب مستخدم لاستلام مختلف/,
+  );
+  assert.throws(
+    () => backend._handleReceiveGoods({ ...body, unit: 'piece' }, user),
+    error => error.code === 'REQUEST_ID_CONFLICT',
+  );
+  delete requests[0].unit_snapshot_json;
+  assert.throws(
+    () => backend._handleReceiveGoods(body, user),
+    error => error.code === 'RECEIPT_REQUIRES_RECONCILIATION',
+  );
+  assert.equal(quantityApplications, 1);
+});
+
+test('doPost exposes the receive_goods contract and replays the same operation', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const user = { user_id: 'warehouse-user', role: 'warehouse' };
+  const product = { code: 'P-1', name: 'Product', unit: 'box' };
+  const movements = [];
+  const requests = [];
+  let applications = 0;
+  backend._auth = () => user;
+  backend._ensureSecuritySheets_ = () => {};
+  backend._backupMaintenanceActive_ = () => false;
+  backend._all = name => name === 'Inventory_Movements'
+    ? movements : name === 'Products' ? [product]
+      : name === 'Inventory_Receipt_Requests' ? requests : [];
+  backend._requireColumns_ = () => {};
+  backend._ensureInventoryReceiptRequests_ = () => {};
+  backend._updateProductQuantity = () => { applications++; return true; };
+  backend._add = (name, entry) =>
+    (name === 'Inventory_Receipt_Requests' ? requests : movements).push(entry);
+  backend._sendNotificationToRoles = () => {};
+  backend.generateId = () => 'MOV-1';
+  const body = {
+    action: 'receive_goods',
+    token: 'valid-token',
+    client_request_id: 'request-receive-123',
+    code: 'P-1',
+    quantity: 2.5,
+    unit: 'box',
+    note: 'Invoice 1',
+  };
+  const send = request => JSON.parse(backend.doPost({
+    postData: { contents: JSON.stringify(request) },
+  }).content);
+  const first = send(body);
+  assert.equal(first.ok, true);
+  assert.equal(first.success, true);
+  assert.equal(first.saved, true);
+  assert.equal(first.movement_id, 'MOV-1');
+  assert.equal(first.movement.code, body.code);
+  assert.equal(first.movement.quantity, body.quantity);
+  assert.equal(first.duplicate, false);
+  const replay = send(body);
+  assert.equal(replay.success, true);
+  assert.equal(replay.saved, true);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.movement_id, first.movement_id);
+  const conflict = send({ ...body, quantity: 3 });
+  assert.equal(conflict.success, false);
+  assert.equal(conflict.error.code, 'REQUEST_ID_CONFLICT');
+  const unitConflict = send({ ...body, unit: 'piece' });
+  assert.equal(unitConflict.success, false);
+  assert.equal(unitConflict.error.code, 'REQUEST_ID_CONFLICT');
+  product.unit = 'piece';
+  const staleUnit = send({ ...body, client_request_id: 'request-stale-unit-123' });
+  assert.equal(staleUnit.error.code, 'RECEIPT_PRODUCT_INVALID');
+  assert.equal(applications, 1);
+});
+
+test('uncertain receipt after stock update fails closed instead of applying twice', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const product = { code: 'P-1', name: 'Product', unit: 'box' };
+  const requests = [];
+  let applications = 0;
+  backend._ensureInventoryReceiptRequests_ = () => {};
+  backend._requireColumns_ = () => {};
+  backend._all = name => name === 'Products' ? [product]
+    : name === 'Inventory_Receipt_Requests' ? requests : [];
+  backend._updateProductQuantity = () => { applications++; return true; };
+  backend._add = (name, entry) => {
+    if (name === 'Inventory_Receipt_Requests') requests.push(entry);
+    else throw new Error('Movement write failed');
+  };
+  const request = {
+    client_request_id: 'uncertain-receipt-123',
+    code: 'P-1',
+    quantity: 2,
+    unit: 'box',
+    note: 'Invoice',
+  };
+  const user = { user_id: 'warehouse-user', role: 'warehouse' };
+  assert.throws(() => backend._handleReceiveGoods({
+    code: 'P-1', quantity: 2,
+  }, user), error => error.code === 'INVALID_REQUEST_ID');
+  assert.throws(() => backend._handleReceiveGoods(request, user), /Movement write failed/);
+  assert.throws(() => backend._handleReceiveGoods(request, user),
+    error => error.code === 'RECEIPT_REQUIRES_RECONCILIATION');
+  assert.throws(() => backend._handleReceiveGoods({ ...request, quantity: 3 }, user),
+    error => error.code === 'REQUEST_ID_CONFLICT');
+  assert.equal(applications, 1);
+});
+
+test('receipt request journal creates its sheet once and checks its schema', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  let sheet = null;
+  let creations = 0;
+  let checks = 0;
+  backend._ss = () => ({
+    getSheetByName: () => sheet,
+    insertSheet: name => {
+      assert.equal(name, 'Inventory_Receipt_Requests');
+      creations++;
+      let rows = 0;
+      let columns = [];
+      sheet = {
+        getLastRow: () => rows,
+        getLastColumn: () => columns.length,
+        getRange: () => ({ getValues: () => [columns] }),
+        appendRow: headers => {
+          assert.ok(headers.includes('request_id'));
+          assert.ok(headers.includes('quantity'));
+          columns = Array.from(headers);
+          rows++;
+        },
+      };
+      return sheet;
+    },
+  });
+  backend._requireColumns_ = (name, headers) => {
+    assert.equal(name, 'Inventory_Receipt_Requests');
+    assert.ok(headers.includes('user_id'));
+    checks++;
+  };
+  backend._ensureInventoryReceiptRequests_();
+  backend._ensureInventoryReceiptRequests_();
+  assert.equal(creations, 1);
+  assert.equal(checks, 2);
+});
+
+test('legacy receipt schemas add snapshot columns without rewriting existing rows', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  backend.H.Inventory_Receipt_Requests.pop();
+  backend.H.Payments.pop();
+  backend.H.Payments.pop();
+  backend._add('Inventory_Receipt_Requests', {
+    request_id: 'old-receipt-123', user_id: 'user-1', code: 'P-1',
+    quantity: 1, note: 'old',
+  });
+  backend._add('Payments', { payment_id: 'legacy-payment', amount: 10 });
+  backend._ensureInventoryReceiptRequests_();
+  backend._ensureCustomerReceiptRateColumn_();
+  backend._ensurePaymentSnapshotColumns_(['opening_input_amount_json']);
+  assert.ok(backend._getHeaders('Inventory_Receipt_Requests').includes('unit_snapshot_json'));
+  assert.ok(backend._getHeaders('Payments').includes('receipt_input_rate_json'));
+  assert.ok(backend._getHeaders('Payments').includes('opening_input_amount_json'));
+  assert.equal(backend._all('Inventory_Receipt_Requests')[0].request_id, 'old-receipt-123');
+  assert.equal(backend._all('Payments')[0].payment_id, 'legacy-payment');
+});
+
+test('inventory receipt documents stay pending until approval and are queryable by request id', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const receipts = [];
+  const receiptItems = [];
+  const movements = [];
+  const products = [
+    { code: 'P-1', name: 'منتج', unit_1: 'قطعة' },
+    { code: 'P-2', name: 'منتج ثانٍ', unit_1: 'علبة' },
+  ];
+  backend._ensureFeatureSheets_ = () => {};
+  backend._requireColumns_ = () => {};
+  backend._all = name => ({
+    Products: products,
+    Inventory_Receipts: receipts,
+    Inventory_Receipt_Items: receiptItems,
+    Inventory_Movements: movements,
+  })[name] || [];
+  backend._add = (name, value) => {
+    if (name === 'Inventory_Receipts') receipts.push(value);
+    if (name === 'Inventory_Receipt_Items') receiptItems.push(value);
+  };
+  backend._updateByField = (name, field, key, updates) => {
+    const rows = backend._all(name);
+    const row = rows.find(item => String(item[field]) === String(key));
+    Object.assign(row, updates);
+  };
+  backend._sheetLiteralText_ = value => String(value || '');
+  backend.generateId = prefix => `${prefix}-document-1`;
+  backend._now = () => '2026-12-18T00:00:00.000Z';
+  backend.writeAudit = () => {};
+  let uuid = 0;
+  backend.Utilities.getUuid = () => `receipt-line-${++uuid}`;
+
+  const user = { user_id: 'admin-1', role: 'admin' };
+  const body = {
+    client_request_id: 'receipt-request-0001',
+    supplier: 'المورد الأول',
+    supplier_invoice_reference: 'INV-774',
+    items: [
+      { code: 'P-1', quantity: 3 },
+      { code: 'P-2', quantity: 1.5 },
+    ],
+  };
+  const created = backend._handleCreateInventoryReceipt_(body, user);
+  assert.equal(created.receipt.status, 'pending');
+  assert.equal(created.receipt.document_number, 'GRN-document-1');
+  assert.equal(created.items.length, 2);
+  assert.equal(movements.length, 0);
+
+  const replay = backend._handleCreateInventoryReceipt_(body, user);
+  assert.equal(replay.duplicate, true);
+  assert.equal(receipts.length, 1);
+  assert.equal(receiptItems.length, 2);
+  assert.throws(
+    () => backend._handleCreateInventoryReceipt_({
+      ...body,
+      items: [{ code: 'P-1', quantity: 5 }],
+    }, user),
+    error => error.code === 'REQUEST_ID_CONFLICT',
+  );
+
+  backend._handleUpdateStockBatch_ = request => {
+    assert.equal(request.items.length, 2);
+    assert.ok(request.items.every(item => item.operation === 'add'));
+    const batchId = 'batch-receipt-1';
+    request.items.forEach(item => movements.push({
+      movement_id: `MOV-${item.code}`,
+      code: item.code,
+      quantity: item.quantity,
+      type: 'receipt',
+      reference_id: batchId,
+      created_at: '2026-12-18T00:01:00.000Z',
+    }));
+    return { success: true, status: 'applied', batch_id: batchId };
+  };
+  const approved = backend._handleApproveInventoryReceipt_(
+    { receipt_id: created.receipt.receipt_id },
+    user,
+  );
+  assert.equal(approved.receipt.status, 'approved');
+  assert.equal(approved.items[0].movement_id, 'MOV-P-1');
+  const queried = backend._handleGetInventoryReceiptResult_({
+    client_request_id: body.client_request_id,
+  }, user);
+  assert.equal(queried.movements.length, 2);
+  assert.equal(queried.items[1].movement_id, 'MOV-P-2');
+  assert.equal(
+    backend._handleApproveInventoryReceipt_(
+      { receipt_id: created.receipt.receipt_id },
+      user,
+    ).duplicate,
+    true,
+  );
 });
 
 test('manual inventory adjustments reject duplicate request ids before changing stock', () => {
@@ -461,6 +784,159 @@ test('manual inventory adjustments reject duplicate request ids before changing 
   assert.equal(quantityApplications, 1);
   assert.equal(movements.length, 1);
   assert.equal(movements[0].client_request_id, body.client_request_id);
+});
+
+test('product updates reject stale versions with current and proposed values', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const product = {
+    code: 'P-1',
+    name: 'Current name',
+    group: 'Parts',
+    version: 4,
+  };
+  backend._all = name => name === 'Products' ? [product] : [];
+  backend._ss = () => ({ getSheetByName: () => ({}) });
+  backend._ensureProductVersionColumn_ = () => {};
+  backend._requireColumns_ = () => {};
+  backend._parseProductInput_ = () => ({
+    code: 'P-1',
+    name: 'Proposed name',
+    group: 'Parts',
+    subGroup: '',
+    unit1: 'piece',
+    price: 12,
+    barcode: '',
+  });
+  assert.throws(
+    () => backend._handleUpdateProduct_({
+      code: 'P-1',
+      name: 'Proposed name',
+      expected_version: 3,
+    }, { user_id: 'admin-1', role: 'admin' }),
+    error => {
+      assert.equal(error.code, 'PRODUCT_VERSION_CONFLICT');
+      assert.equal(error.details.expected_version, 3);
+      assert.equal(error.details.actual_version, 4);
+      assert.equal(error.details.current_values.name, 'Current name');
+      assert.equal(error.details.proposed_values.name, 'Proposed name');
+      return true;
+    },
+  );
+});
+
+test('product input rejects duplicate unit names after normalization', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const valid = {
+    code: 'P-1',
+    name: 'Part',
+    group: 'Parts',
+    sub_group: 'General',
+    unit_1: 'piece',
+    display_price: 10,
+  };
+  assert.throws(
+    () => backend._parseProductInput_({
+      ...valid,
+      unit_2: 'Piece ',
+      factor_2: 12,
+    }),
+    error => error.code === 'DUPLICATE_PRODUCT_UNIT',
+  );
+  assert.throws(
+    () => backend._parseProductInput_({
+      ...valid,
+      unit_2: 'Carton',
+      factor_2: 12,
+      unit_3: ' carton ',
+      factor_3: 24,
+    }),
+    error => error.code === 'DUPLICATE_PRODUCT_UNIT',
+  );
+  assert.equal(backend._parseProductInput_({
+    ...valid,
+    unit_2: 'Carton',
+    factor_2: 12,
+  }).factor2, 12);
+});
+
+test('managed user creation is idempotent and binds the request id to its payload', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const users = [];
+  const customers = [];
+  let nextId = 0;
+  backend._all = name => name === 'Users'
+    ? users
+    : name === 'Customers' ? customers : [];
+  backend._requireColumns_ = () => {};
+  backend._add = (name, record) => {
+    (name === 'Users' ? users : customers).push(record);
+  };
+  backend._deleteRowsByField_ = (name, key, value) => {
+    const records = name === 'Users' ? users : customers;
+    const index = records.findIndex(record => String(record[key]) === String(value));
+    if (index >= 0) records.splice(index, 1);
+  };
+  backend._assertUniqueUsername_ = username => {
+    const normalized = String(username).trim().toLowerCase();
+    if (users.some(row => row.username === normalized)) {
+      throw backend._apiError('USERNAME_EXISTS', 'duplicate', false);
+    }
+    return normalized;
+  };
+  backend._passwordHash_ = () => 'hash';
+  backend._managedUserAudit_ = () => {};
+  backend._now = () => '2026-01-01T00:00:00.000Z';
+  backend.generateId = prefix => `${prefix}-${++nextId}`;
+  backend._digest = value => crypto.createHash('sha256').update(value).digest('hex');
+  const body = {
+    client_request_id: 'managed-user-create-001',
+    username: 'new-user',
+    full_name: 'New User',
+    role: 'accountant',
+    status: 'inactive',
+  };
+  const actor = { user_id: 'admin-1', role: 'admin' };
+
+  const created = backend._handleCreateManagedUser(body, actor);
+  const replay = backend._handleCreateManagedUser(body, actor);
+  assert.equal(users.length, 1);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.user.user_id, created.user.user_id);
+  assert.throws(
+    () => backend._handleCreateManagedUser({
+      ...body,
+      full_name: 'Different User',
+    }, actor),
+    error => error.code === 'IDEMPOTENCY_KEY_CONFLICT',
+  );
+  assert.equal(users.length, 1);
+});
+
+test('only administrators can create or edit administrator accounts', () => {
+  const backend = loadBackend({ role: 'admin' });
+  assert.throws(
+    () => backend._assertManagedUserRolePermission_(
+      { role: 'accountant' },
+      null,
+      'admin',
+    ),
+    error => error.code === 'ROLE_ASSIGNMENT_FORBIDDEN',
+  );
+  assert.throws(
+    () => backend._assertManagedUserRolePermission_(
+      { role: 'accountant' },
+      { role: 'admin' },
+      'admin',
+    ),
+    error => error.code === 'ROLE_ASSIGNMENT_FORBIDDEN',
+  );
+  assert.doesNotThrow(
+    () => backend._assertManagedUserRolePermission_(
+      { role: 'admin' },
+      null,
+      'admin',
+    ),
+  );
 });
 
 function invoiceTemplateFixture(role = 'admin') {
@@ -521,6 +997,7 @@ function invoiceTemplateFixture(role = 'admin') {
   };
   backend.LockService = { getScriptLock: () => ({
     tryLock() { locks++; return !busy; },
+    waitLock() {},
     releaseLock() { releases++; },
   }) };
   backend.Utilities.base64Encode = bytes => Buffer.from(bytes).toString('base64');
@@ -1070,6 +1547,395 @@ test('customer edit APIs reject priced and later orders; request-id lookup is sc
   }, user).found, false);
 });
 
+test('order edits validate unit factors, preserve historical base price, and reject unauthorized prices', () => {
+  const backend = loadBackend();
+  backend._requireOrderOwnership = () => {};
+  backend._sendNotificationToRoles = () => {};
+  backend._add('Products', {
+    code: 'P-UNIT',
+    name: 'Unit product',
+    unit_1: 'piece',
+    unit_2: 'box',
+    factor_2: 10,
+    display_price: 100,
+  });
+  backend._add('Orders', {
+    order_id: 'order-unit',
+    order_number: 'ORD-UNIT',
+    customer_id: 'customer-1',
+    status: 'pending',
+    currency: 'USD',
+    updated_at: new Date().toISOString(),
+    reservation_status: 'reserved',
+  });
+  backend._add('Order_Items', {
+    item_id: 'item-unit',
+    order_id: 'order-unit',
+    code: 'P-UNIT',
+    unit: 'piece',
+    unit_factor: 1,
+    base_price_snapshot: 100,
+    unit_1: 'piece',
+    unit_2: 'box',
+    factor_2: 10,
+    quantity_requested: 1,
+    status: 'pending',
+  });
+  const user = {
+    role: 'customer',
+    user_id: 'user-1',
+    customer_id: 'customer-1',
+  };
+  const update = unit => ({
+    order_id: 'order-unit',
+    items: [{
+      item_id: 'item-unit',
+      code: 'P-UNIT',
+      unit,
+      quantity: 1,
+    }],
+  });
+
+  assert.throws(
+    () => backend._handleEditOrder({
+      ...update('piece'),
+      items: [{ ...update('piece').items[0], price: 1 }],
+    }, user),
+    error => error.code === 'FORBIDDEN',
+  );
+  backend._updateByField('Products', 'code', 'P-UNIT', { display_price: 150 });
+  assert.equal(backend._handleEditOrder(update('box'), user).success, true);
+  let saved = backend._all('Order_Items')[0];
+  assert.equal(saved.unit_factor, 10);
+  assert.equal(saved.base_price_snapshot, 100);
+
+  backend._handleEditOrder(update('piece'), user);
+  const before = JSON.stringify(backend._all('Order_Items'));
+  backend._updateByField('Products', 'code', 'P-UNIT', { factor_2: 'invalid' });
+  assert.throws(
+    () => backend._handleEditOrder(update('box'), user),
+    error => error.code === 'INVALID_UNIT',
+  );
+  saved = backend._all('Order_Items')[0];
+  assert.equal(JSON.stringify([saved]), before);
+});
+
+test('customer receipt allocations require owned invoices and stay within their balance', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '2', SALES_SYP_DECIMALS: '0' },
+  });
+  backend._normalizeSalesPaymentLines_ = rawLines => rawLines.map(line => ({
+    method: line.method,
+    box: 'cash',
+    currency: 'USD',
+    amount: line.amount,
+    equivalent_usd: line.amount,
+  }));
+  backend._roundSalesAmount_ = value => Number(Number(value).toFixed(2));
+  backend._receiptInvoiceSummary_ = () => ({
+    needs_financial_review: false,
+    balance_due_usd: 20,
+  });
+  backend._add('Customers', {
+    customer_id: 'customer-1',
+    customer_name: 'Customer One',
+    status: 'active',
+  });
+  backend._add('Sales_Invoices', {
+    invoice_id: 'invoice-1',
+    customer_id: 'customer-1',
+    status: 'posted',
+    currency: 'USD',
+  });
+  backend._add('Sales_Invoices', {
+    invoice_id: 'invoice-other',
+    customer_id: 'customer-other',
+    status: 'posted',
+    currency: 'USD',
+  });
+  const base = {
+    client_request_id: 'receipt-request-123',
+    customer_id: 'customer-1',
+    received_lines: [{ method: 'cash_usd', amount: 100 }],
+    confirm_customer_credit: true,
+  };
+  const user = { role: 'admin', user_id: 'user-1' };
+
+  assert.throws(
+    () => backend._handleCreateCustomerReceipt({
+      ...base,
+      allocations: [{ invoice_id: 'invoice-other', amount_usd: 10 }],
+    }, user),
+    error => error.code === 'INVALID_ALLOCATION',
+  );
+  assert.throws(
+    () => backend._handleCreateCustomerReceipt({
+      ...base,
+      allocations: [{ invoice_id: 'invoice-1', amount_usd: 20.01 }],
+    }, user),
+    error => error.code === 'ALLOCATION_EXCEEDS_BALANCE',
+  );
+  for (const invalid of ['bad', 0, -1, '0.001']) {
+    assert.throws(
+      () => backend._handleCreateCustomerReceipt({
+        ...base,
+        allocations: [{ invoice_id: 'invoice-1', amount_usd: invalid }],
+      }, user),
+      error => ['INVALID_ALLOCATION', 'INVALID_FINANCIAL_AMOUNT'].includes(error.code),
+    );
+  }
+  assert.throws(
+    () => backend._handleCreateCustomerReceipt({
+      ...base,
+      received_lines: [{ method: 'cash_usd', amount: '0.10' }],
+      allocations: [{ invoice_id: 'invoice-1', amount_usd: '0.11' }],
+    }, user),
+    error => error.code === 'ALLOCATION_EXCEEDS_RECEIPT',
+  );
+  assert.equal(backend._all('Payments').length, 0);
+  assert.equal(backend._all('Sales_Invoice_Allocations').length, 0);
+});
+
+test('customer receipt uses exact currency units and detects changed duplicates', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '2', SALES_SYP_DECIMALS: '0' },
+  });
+  backend._receiptInvoiceSummary_ = () => ({
+    needs_financial_review: false,
+    balance_due_usd: 1,
+  });
+  backend._cashBoxSnapshot_ = () => ({ balance: 0 });
+  backend._writeAuditAfterUnlock_ = () => {};
+  backend._add('Customers', { customer_id: 'customer-1', status: 'active' });
+  backend._add('Sales_Invoices', {
+    invoice_id: 'invoice-1', customer_id: 'customer-1',
+    status: 'posted', currency: 'USD',
+  });
+  backend._writeSalesPayment_ = (line, input) => {
+    const payment = {
+      payment_id: backend.generateId('PAY', 1, true),
+      receipt_id: input.receipt_id,
+      customer_id: input.customer_id,
+      box_type: line.box,
+      currency: line.currency,
+      amount: line.amount,
+      invoice_equivalent: line.equivalent_usd,
+      payment_method: line.method,
+      reference: line.reference,
+      note: line.note,
+      client_request_id: input.client_request_id,
+    };
+    backend._add('Payments', payment);
+    return payment;
+  };
+  const user = { role: 'admin', user_id: 'user-1' };
+  const request = {
+    client_request_id: 'receipt-exact-123',
+    customer_id: 'customer-1',
+    received_lines: [
+      { method: 'cash_usd', amount: '0.10', reference: 'first', note: 'note' },
+      { method: 'cash_usd', amount: '0.20' },
+    ],
+    allocations: [{ invoice_id: 'invoice-1', amount_usd: '0.30' }],
+    confirm_customer_credit: false,
+  };
+  const send = payload => JSON.parse(backend.doPost({
+    postData: { contents: JSON.stringify({
+      action: 'customer_receipt_create', token: 'valid-token', ...payload,
+    }) },
+  }).content);
+  const result = send(request);
+  assert.equal(result.success, true);
+  assert.equal(result.total_usd, 0.3);
+  assert.equal(result.unapplied_credit_usd, 0);
+  assert.deepEqual(
+    Array.from(backend._all('Sales_Invoice_Allocations'), row => row.amount_usd),
+    [0.1, 0.2],
+  );
+  const retry = send(request);
+  assert.equal(retry.success, true);
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.receipt_id, result.receipt_id);
+  assert.throws(
+    () => backend._handleCreateCustomerReceipt({
+      ...request,
+      received_lines: [{ ...request.received_lines[0], note: 'changed' },
+        request.received_lines[1]],
+    }, user),
+    error => error.code === 'IDEMPOTENCY_KEY_CONFLICT',
+  );
+  assert.equal(backend._all('Payments').length, 2);
+  const manyLines = {
+    ...request,
+    client_request_id: 'receipt-twelve-123',
+    received_lines: Array.from({ length: 12 }, () => ({
+      method: 'cash_usd', amount: '0.01',
+    })),
+    allocations: [{ invoice_id: 'invoice-1', amount_usd: '0.12' }],
+  };
+  const many = backend._handleCreateCustomerReceipt(manyLines, user);
+  assert.equal(backend._handleCreateCustomerReceipt(manyLines, user).receipt_id,
+    many.receipt_id);
+});
+
+test('customer receipt enforces configured precision and exact exchange rounding', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '4', SALES_SYP_DECIMALS: '0' },
+  });
+  assert.equal(backend._receiptConvertedUnits_(1, 0, '8', 4), 1250);
+  assert.equal(backend._receiptConvertedUnits_(1, 0, '8', 2), 13);
+  assert.throws(() => backend._receiptUnits_('0.00001', 4),
+    error => error.code === 'INVALID_FINANCIAL_AMOUNT');
+  assert.equal(backend._receiptUnits_('0.0001', 4), 1);
+  const inv = { invoice_id: 'invoice-1', status: 'posted', net_total: '0.0101' };
+  const sources = {
+    Payments: [{
+      order_id: 'invoice-1', currency: 'USD', amount: '0.0100',
+      action_type: 'receive', client_request_id: 'initial',
+    }],
+    Sales_Invoice_Allocations: [],
+  };
+  const summary = backend._receiptInvoiceSummary_(inv, sources);
+  assert.equal(summary.balance_due_usd, 0.0001);
+  assert.equal(summary.financial_status, 'partial');
+  assert.equal(summary.needs_financial_review, false);
+  sources.Payments[0].action_type = 'unknown';
+  assert.equal(backend._receiptInvoiceSummary_(inv, sources).needs_financial_review, true);
+  backend._add('Customers', { customer_id: 'customer-1', status: 'active' });
+  backend._add('Sales_Invoices', {
+    invoice_id: 'invoice-1', customer_id: 'customer-1',
+    status: 'posted', currency: 'USD',
+  });
+  backend._receiptInvoiceSummary_ = () => ({
+    needs_financial_review: false, balance_due_usd: 2,
+  });
+  assert.throws(() => backend._handleCreateCustomerReceipt({
+    client_request_id: 'receipt-credit-123',
+    customer_id: 'customer-1',
+    received_lines: [{ method: 'cash_usd', amount: '1.0001' }],
+    allocations: [{ invoice_id: 'invoice-1', amount_usd: '1.0000' }],
+    confirm_customer_credit: false,
+  }, { role: 'admin', user_id: 'user-1' }),
+  error => error.code === 'CUSTOMER_CREDIT_CONFIRMATION_REQUIRED');
+});
+
+test('customer receipt reports incomplete payment rollback for manual review', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '2', SALES_SYP_DECIMALS: '0' },
+  });
+  backend._add('Customers', { customer_id: 'customer-1', status: 'active' });
+  backend._cashBoxSnapshot_ = () => ({ balance: 0 });
+  backend._restoreBoxBalance_ = () => {};
+  backend._updateBoxBalance = () => { throw new Error('box write failed'); };
+  backend._deleteRowsByField_ = () => { throw new Error('delete failed'); };
+  assert.throws(() => backend._handleCreateCustomerReceipt({
+    client_request_id: 'receipt-rollback-123',
+    customer_id: 'customer-1',
+    received_lines: [{ method: 'cash_usd', amount: '1.00' }],
+    allocations: [],
+    confirm_customer_credit: true,
+  }, { role: 'admin', user_id: 'user-1' }),
+  error => error.code === 'RECEIPT_ROLLBACK_FAILED');
+  assert.equal(backend._all('Payments').length, 1);
+});
+
+test('customer receipt updates its cash box using exact currency units', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '2', SALES_SYP_DECIMALS: '0' },
+  });
+  backend._add('Customers', { customer_id: 'customer-1', status: 'active' });
+  backend._add('Boxes_Balance', {
+    box_id: 'box_cash_box_usd', box_name: 'cash_box',
+    currency: 'USD', balance: 0.1,
+  });
+  const result = backend._handleCreateCustomerReceipt({
+    client_request_id: 'receipt-box-exact-123',
+    customer_id: 'customer-1',
+    received_lines: [
+      { method: 'cash_usd', amount: '0.10' },
+      { method: 'cash_usd', amount: '0.20' },
+    ],
+    allocations: [],
+    confirm_customer_credit: true,
+  }, { role: 'admin', user_id: 'user-1' });
+  assert.equal(result.total_usd, 0.3);
+  assert.equal(backend._all('Boxes_Balance')[0].balance, 0.4);
+  backend._updateByField('Boxes_Balance', 'box_id', 'box_cash_box_usd', {
+    balance: 0.30000000000000004,
+  });
+  assert.throws(
+    () => backend._updateBoxBalance('cash_box', 'USD', 0.1, 'receive', 2),
+    error => error.code === 'CASH_BALANCE_REVIEW_REQUIRED',
+  );
+});
+
+test('customer receipt binds the original SYP exchange rate and fails closed for legacy rates', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '2', SALES_SYP_DECIMALS: '0' },
+  });
+  backend._add('Customers', { customer_id: 'customer-1', status: 'active' });
+  const user = { role: 'admin', user_id: 'user-1' };
+  const request = {
+    client_request_id: 'receipt-rate-test-123',
+    customer_id: 'customer-1',
+    received_lines: [{
+      method: 'cash_syp', amount: 1000, equivalent_usd: 10, exchange_rate: '100.00',
+    }],
+    allocations: [],
+    confirm_customer_credit: true,
+  };
+  const first = backend._handleCreateCustomerReceipt(request, user);
+  assert.equal(first.success, true);
+  const line = request.received_lines[0];
+  assert.equal(backend._handleCreateCustomerReceipt({
+    ...request, received_lines: [{ ...line, exchange_rate: '100' }],
+  }, user).duplicate, true);
+  assert.throws(() => backend._handleCreateCustomerReceipt({
+    ...request, received_lines: [{ ...line, exchange_rate: '100.01' }],
+  }, user), error => error.code === 'IDEMPOTENCY_KEY_CONFLICT');
+  const payment = backend._all('Payments')[0];
+  backend._updateByField('Payments', 'payment_id', payment.payment_id, {
+    receipt_input_rate_json: '',
+  });
+  assert.throws(() => backend._handleCreateCustomerReceipt(request, user),
+    error => error.code === 'RECEIPT_REQUIRES_RECONCILIATION');
+  assert.equal(backend._all('Payments').length, 1);
+});
+
+test('customer receipt invoice listing returns exact balance contract through doPost', () => {
+  const backend = loadBackend({
+    role: 'admin',
+    scriptProperties: { SALES_USD_DECIMALS: '4', SALES_SYP_DECIMALS: '0' },
+  });
+  backend._add('Customers', { customer_id: 'customer-1', full_name: 'Customer' });
+  backend._add('Sales_Invoices', {
+    invoice_id: 'invoice-precise', customer_id: 'customer-1',
+    status: 'posted', currency: 'USD', net_total: '0.0101',
+    invoice_date: '2026-01-01T00:00:00Z',
+  });
+  backend._add('Payments', {
+    payment_id: 'payment-initial', order_id: 'invoice-precise',
+    currency: 'USD', amount: '0.0100', action_type: 'receive',
+    client_request_id: 'initial',
+  });
+  const result = JSON.parse(backend.doPost({
+    postData: { contents: JSON.stringify({
+      action: 'sales_invoice_list', token: 'valid-token',
+      customer_id: 'customer-1', receipt_balances: true,
+    }) },
+  }).content);
+  assert.equal(result.success, true);
+  assert.equal(result.receipt_balances_version, 1);
+  assert.equal(result.invoices[0].balance_due_usd, 0.0001);
+  assert.equal(result.invoices[0].financial_status, 'partial');
+});
+
 test('credit settings are role restricted and audit old and new values', () => {
   const backend = loadBackend({ scriptProperties: { SALES_USD_DECIMALS: '2' } });
   const customer = { customer_id: 'customer-1', credit_limit_usd: 100,
@@ -1226,6 +2092,258 @@ test('shipping status route posts pending order finances with the shipment', () 
   );
 });
 
+test('cash box snapshots reject missing, unknown or incomplete history', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  backend.PropertiesService.getScriptProperties().setProperty('SALES_USD_DECIMALS', '2');
+  const user = { user_id: 'accountant', role: 'accountant' };
+  const boxes = [{ box_name: 'cash_box', currency: 'SYP', balance: 800 }];
+  const payments = [
+    { box_type: 'cash_box', currency: 'SYP', action_type: 'receive',
+      amount: 1000, exchange_rate: 100 },
+    { box_type: 'cash_box', currency: 'SYP', action_type: 'pay',
+      amount: 200, exchange_rate: 100 },
+  ];
+  let locked = false;
+  backend.LockService = { getScriptLock: () => ({
+    tryLock: () => { assert.equal(locked, false); locked = true; return true; },
+    releaseLock: () => { assert.equal(locked, true); locked = false; },
+  }) };
+  backend._all = name => {
+    assert.equal(locked, true);
+    return name === 'Boxes_Balance' ? boxes : name === 'Payments' ? payments : [];
+  };
+  let result = backend._handleGetBoxBalances({}, user);
+  assert.equal(result.balances.cash_box_syp, 800);
+  assert.equal(result.syp_equivalents.cash_box.usd, 8);
+  assert.ok(result.snapshot_at);
+  let statement = backend._handleCashBoxStatement({ box_name: 'cash_box', currency: 'SYP' }, user);
+  assert.equal(statement.complete, true);
+  assert.ok(statement.snapshot_at);
+  payments[1].action_type = 'unexpected';
+  result = backend._handleGetBoxBalances({}, user);
+  assert.equal(result.syp_equivalents.cash_box.usd, null);
+  assert.equal(result.syp_equivalents.cash_box.issue, 'unknown_action');
+  statement = backend._handleCashBoxStatement({ box_name: 'cash_box', currency: 'SYP' }, user);
+  assert.equal(statement.complete, false);
+  assert.equal(statement.movements[1].action_type, 'unexpected');
+  payments[1].action_type = 'pay';
+  payments[1].exchange_rate = '';
+  result = backend._handleGetBoxBalances({}, user);
+  assert.equal(result.syp_equivalents.cash_box.issue, 'missing_equivalent');
+  payments[1].exchange_rate = 100;
+  boxes[0].balance = 900;
+  result = backend._handleGetBoxBalances({}, user);
+  assert.equal(result.syp_equivalents.cash_box.issue, 'incomplete_statement');
+  assert.equal(result.syp_equivalents.cash_box.usd, null);
+  assert.equal(backend._handleCashBoxStatement({ box_name: 'cash_box', currency: 'SYP' }, user).complete, false);
+  assert.equal(locked, false);
+});
+
+test('legacy cash movements hold the snapshot lock through their balance update', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  let locked = false;
+  let writes = 0;
+  backend.LockService = { getScriptLock: () => ({
+    tryLock: () => { assert.equal(locked, false); locked = true; return true; },
+    releaseLock: () => { assert.equal(locked, true); locked = false; },
+  }) };
+  backend._all = name => {
+    if (name === 'Boxes_Balance') {
+      assert.equal(locked, true);
+      return [{ box_name: 'cash_box', currency: 'USD', balance: 100 }];
+    }
+    return [];
+  };
+  backend.generateId = (prefix, count, alreadyLocked) => {
+    assert.equal(locked, true);
+    assert.equal(alreadyLocked, true);
+    return 'PAY-1';
+  };
+  backend._add = () => { assert.equal(locked, true); writes++; };
+  backend._updateBoxBalance = () => { assert.equal(locked, true); writes++; };
+  backend.SpreadsheetApp.flush = () => assert.equal(locked, true);
+  backend._sendNotificationToRoles = () => assert.equal(locked, false);
+  const result = backend._handleRecordPayment({
+    amount: 10, action_type: 'pay', box_type: 'cash_box',
+    currency: 'USD', note: 'Expense',
+  }, { user_id: 'accountant', role: 'accountant' });
+  assert.equal(result.success, true);
+  assert.equal(writes, 2);
+  assert.equal(locked, false);
+});
+
+test('opening balance rejects zero, invalid exchange rates and rounded-to-zero amounts', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  backend.PropertiesService.getScriptProperties().setProperty('SALES_SYP_DECIMALS', '0');
+  const user = { user_id: 'accountant', role: 'accountant' };
+  const request = {
+    box_name: 'cash_box', currency: 'SYP', amount: 100,
+    reason: 'Opening balance', client_request_id: 'opening-request-123',
+  };
+  for (const invalid of [
+    { amount: 0 },
+    { amount: -1 },
+    { exchange_rate: 0 },
+    { exchange_rate: -5 },
+    { exchange_rate: 'invalid' },
+    { amount: 0.00000000001 },
+  ]) {
+    assert.throws(() => backend._handleCashBoxOpeningBalance({ ...request, ...invalid }, user),
+      error => error.code === 'INVALID_OPENING_BALANCE');
+  }
+  assert.throws(() => backend._handleCashBoxOpeningBalance({
+    ...request, currency: 'USD', exchange_rate: 100,
+  }, user), error => error.code === 'INVALID_OPENING_BALANCE');
+});
+
+test('opening balance replays with the same payload and refuses a changed amount', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  backend.PropertiesService.getScriptProperties().setProperty('SALES_USD_DECIMALS', '2');
+  const user = { user_id: 'accountant', role: 'accountant' };
+  const request = {
+    box_name: 'cash_box', currency: 'USD', amount: 25,
+    reason: 'Opening balance', client_request_id: 'opening-request-123',
+  };
+  const first = backend._handleCashBoxOpeningBalance(request, user);
+  assert.equal(first.success, true);
+  const replay = backend._handleCashBoxOpeningBalance(request, user);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.payment_id, first.payment_id);
+  assert.throws(() => backend._handleCashBoxOpeningBalance({
+    ...request, amount: 30,
+  }, user), error => error.code === 'REQUEST_ID_CONFLICT');
+  assert.throws(() => backend._handleCashBoxOpeningBalance({
+    ...request, amount: 25.001,
+  }, user), error => error.code === 'REQUEST_ID_CONFLICT');
+  assert.throws(() => backend._handleCashBoxOpeningBalance(request, {
+    user_id: 'another-accountant', role: 'accountant',
+  }), error => error.code === 'REQUEST_ID_CONFLICT');
+  assert.equal(backend._all('Payments').length, 1);
+  assert.equal(backend._all('Boxes_Balance')[0].balance, 25);
+  backend._updateByField('Payments', 'payment_id', first.payment_id, {
+    opening_input_amount_json: '',
+  });
+  assert.throws(() => backend._handleCashBoxOpeningBalance(request, user),
+    error => error.code === 'CASH_OPENING_REQUIRES_RECONCILIATION');
+});
+
+test('opening balance audit fallback never treats partial or corrupt audit as saved', () => {
+  const user = { user_id: 'accountant', role: 'accountant' };
+  const request = {
+    box_name: 'cash_box', currency: 'USD', amount: 25,
+    reason: 'Opening balance', client_request_id: 'opening-request-123',
+  };
+  const setup = value => {
+    const backend = loadBackend({
+      role: 'accountant', scriptProperties: { SALES_USD_DECIMALS: '2' },
+    });
+    backend._add('Audit_Log', {
+      user_id: user.user_id, action: 'OPEN_CASH_BOX',
+      entity: 'Boxes_Balance', entity_id: 'cash_box:USD', details: value,
+    });
+    return backend;
+  };
+  const matching = JSON.stringify({
+    client_request_id: request.client_request_id, amount: 25,
+    currency: 'USD', reason: request.reason, exchange_rate: null,
+  });
+  let backend = setup(matching);
+  assert.throws(() => backend._handleCashBoxOpeningBalance(request, user),
+    error => error.code === 'CASH_OPENING_REQUIRES_RECONCILIATION');
+  assert.equal(backend._all('Payments').length, 0);
+  backend = loadBackend({
+    role: 'accountant', scriptProperties: { SALES_USD_DECIMALS: '2' },
+  });
+  const originalAll = backend._all;
+  backend._all = name => name === 'Audit_Log'
+    ? [{ action: 'OPEN_CASH_BOX', user_id: user.user_id,
+      entity_id: 'cash_box:USD', details: matching }]
+    : originalAll(name);
+  assert.throws(() => backend._handleCashBoxOpeningBalance(request, user),
+    error => error.code === 'CASH_OPENING_REQUIRES_RECONCILIATION');
+  backend = setup('{"client_request_id":"' + request.client_request_id);
+  assert.throws(() => backend._handleCashBoxOpeningBalance(request, user),
+    error => error.code === 'CASH_OPENING_REQUIRES_RECONCILIATION');
+  assert.equal(backend._all('Payments').length, 0);
+  backend = setup(JSON.stringify({
+    client_request_id: request.client_request_id + '-different',
+    amount: 25, currency: 'USD', reason: request.reason,
+  }));
+  assert.equal(backend._handleCashBoxOpeningBalance(request, user).success, true);
+  assert.equal(backend._all('Payments').length, 1);
+});
+
+test('cash payment rejects invalid actions and nonfinite amounts before writing', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  const user = { user_id: 'accountant', role: 'accountant' };
+  const base = {
+    action_type: 'pay', amount: 10, box_type: 'cash_box',
+    currency: 'USD', note: 'Expense',
+  };
+  for (const invalid of [
+    { action_type: 'unexpected' }, { box_type: 'unknown' },
+    { currency: 'EUR' }, { amount: 'not-a-number' }, { amount: Infinity },
+    { note: '   ' },
+  ]) {
+    assert.throws(() => backend._handleRecordPayment({ ...base, ...invalid }, user));
+  }
+  assert.equal(backend._all('Payments').length, 0);
+  assert.equal(backend._all('Boxes_Balance').length, 0);
+});
+
+test('cash access follows role policy for all supported boxes and currencies', () => {
+  for (const role of ['admin', 'manager', 'accountant']) {
+    for (const box_name of ['cash_box', 'sham_cash']) {
+      for (const currency of ['USD', 'SYP']) {
+        const backend = loadBackend({
+          role, scriptProperties: { SALES_USD_DECIMALS: '2', SALES_SYP_DECIMALS: '0' },
+        });
+        const user = { user_id: 'user-1', role };
+        const body = {
+          box_name, currency, amount: 25, reason: 'Opening balance',
+          client_request_id: 'opening-policy-123',
+        };
+        assert.equal(backend._handleCashBoxOpeningBalance(body, user).success, true);
+        assert.equal(backend._handleCashBoxStatement(body, user).balance, 25);
+        assert.ok(backend._handleGetBoxBalances({}, user));
+      }
+    }
+  }
+  const backend = loadBackend({ role: 'warehouse' });
+  const body = {
+    box_name: 'cash_box', currency: 'USD', amount: 25,
+    reason: 'Opening balance', client_request_id: 'opening-policy-123',
+  };
+  for (const role of ['warehouse', 'salesperson', 'customer']) {
+    const user = { user_id: 'user-1', role };
+    assert.throws(() => backend._handleCashBoxOpeningBalance(body, user), /الصلاحية/);
+    assert.throws(() => backend._handleCashBoxStatement(body, user), /الصلاحية/);
+    assert.throws(() => backend._handleGetBoxBalances({}, user), /الصلاحية/);
+  }
+  const admin = { user_id: 'user-1', role: 'admin' };
+  assert.throws(() => backend._handleCashBoxOpeningBalance({
+    ...body, box_name: 'other-box',
+  }, admin), error => error.code === 'INVALID_OPENING_BALANCE');
+  assert.throws(() => backend._handleCashBoxStatement({
+    ...body, currency: 'EUR',
+  }, admin), error => error.code === 'INVALID_CASH_BOX');
+  assert.equal(backend._all('Payments').length, 0);
+});
+
+test('direct password changes require the same special character as the UI', () => {
+  const backend = loadBackend({ mustChangePassword: 'yes' });
+  backend._verifyPassword_ = () => false;
+  backend._recordPasswordChangeAttempt_ = () => {};
+  const send = password => JSON.parse(backend.doPost({
+    postData: { contents: JSON.stringify({
+      action: 'user_update', token: 'valid-token',
+      old_password: 'old-password', new_password: password,
+    }) },
+  }).content);
+  assert.equal(send('Alphabet123').error.code, 'WEAK_PASSWORD');
+  assert.equal(send('Alphabet123!').error.code, 'INVALID_CREDENTIALS');
+});
+
 test('manager collection totals convert SYP receipts to USD equivalents', () => {
   const backend = loadBackend({ role: 'manager' });
   const properties = backend.PropertiesService.getScriptProperties();
@@ -1328,6 +2446,56 @@ test('payment voucher atomically records mixed-currency payments from multiple b
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.payment_voucher_id, result.payment_voucher_id);
   assert.equal(backend._all('Payments').length, 2);
+});
+
+test('voucher status lookup is fresh and reversal request ids bind their payload', () => {
+  const backend = loadBackend({ role: 'accountant' });
+  backend._add('Payments', {
+    payment_id: 'PAY-LOOKUP',
+    amount: 10,
+    currency: 'USD',
+    box_type: 'cash_box',
+    action_type: 'pay',
+    payment_date: '2026-12-21',
+    created_at: '2026-12-21T10:00:00.000Z',
+  });
+
+  const lookup = backend._handleGetVoucherById(
+    { payment_id: 'PAY-LOOKUP' },
+    { user_id: 'accountant-1', role: 'accountant' },
+  );
+  assert.equal(lookup.voucher.payment_id, 'PAY-LOOKUP');
+  assert.equal(lookup.voucher.status, 'active');
+  assert.equal(backend._handleGetVoucherById(
+    { payment_id: 'missing' },
+    { user_id: 'accountant-1', role: 'accountant' },
+  ).voucher, null);
+
+  backend._add('Payments', {
+    payment_id: 'PAY-REVERSAL',
+    amount: 10,
+    currency: 'USD',
+    action_type: 'pay',
+    reversal_of: 'PAY-LOOKUP',
+    note: 'سبب العكس',
+    client_request_id: 'voucher-request-id-001',
+  });
+  assert.equal(
+    backend._handleReversePayment({
+      payment_id: 'PAY-LOOKUP',
+      reason: 'سبب العكس',
+      client_request_id: 'voucher-request-id-001',
+    }, { user_id: 'accountant-1', role: 'accountant' }).duplicate,
+    true,
+  );
+  assert.throws(
+    () => backend._handleReversePayment({
+      payment_id: 'PAY-OTHER',
+      reason: 'سبب آخر',
+      client_request_id: 'voucher-request-id-001',
+    }, { user_id: 'accountant-1', role: 'accountant' }),
+    error => error.code === 'IDEMPOTENCY_CONFLICT',
+  );
 });
 
 test('payment vouchers require a USD equivalent for Syrian-pound lines and sufficient box balance', () => {
@@ -2162,6 +3330,39 @@ test('sales settings reject stale changes and unauthorized roles', () => {
   );
 });
 
+test('updating sales settings does not rewrite saved invoice snapshots', () => {
+  const backend = loadBackend({ scriptProperties: {
+    SALES_INVOICE_CURRENCY: 'USD',
+    SHAM_CASH_CURRENCY: 'USD',
+    DEFAULT_PRODUCT_CURRENCY: 'USD',
+    SALES_RATE_SYP_PER_USD: '14500',
+    SALES_USD_DECIMALS: '2',
+    SALES_SYP_DECIMALS: '0',
+  } });
+  const historicalInvoice = {
+    invoice_id: 'SI-HISTORICAL',
+    currency: 'USD',
+    subtotal: 12.34,
+    net_total: 11.34,
+    rate_syp_per_usd: 14500,
+    exchange_rate_used: 14500,
+  };
+  const before = { ...historicalInvoice };
+  backend._all = name => name === 'Sales_Invoices' ? [historicalInvoice] : [];
+  backend._add = () => {};
+
+  backend._handleUpdateSalesSettings({
+    invoice_currency: 'USD',
+    sham_cash_currency: 'SYP',
+    default_product_currency: 'USD',
+    rate_syp_per_usd: '16000',
+    usd_decimals: 3,
+    syp_decimals: 1,
+  }, { role: 'admin', user_id: 'admin-1' });
+
+  assert.deepEqual(historicalInvoice, before);
+});
+
 test('legacy sales role names normalize to the salesperson permission role', () => {
   const backend = loadBackend();
   assert.equal(backend._normalizeRole('user'), 'salesperson');
@@ -2598,6 +3799,38 @@ test('proxy endpoint refuses unauthorized roles and missing reasons before mutat
   ));
 });
 
+test('delivery uses its own role check and dedicated audit action', () => {
+  const backend = loadBackend();
+  const order = {
+    order_id: 'ORDER-DELIVER-1',
+    customer_id: 'CUSTOMER-1',
+    status: 'shipping',
+  };
+  const audit = [];
+  backend._all = name => name === 'Orders' ? [{ ...order }] : [];
+  backend._updateByField = (table, key, id, updates) => {
+    assert.equal(table, 'Orders');
+    Object.assign(order, updates);
+  };
+  backend._dispatchStatusNotifications = () => {};
+  backend._add = (table, entry) => {
+    if (table === 'Audit_Log') audit.push(entry);
+  };
+
+  assert.throws(() => backend._handleDeliverOrder(
+    { order_id: order.order_id },
+    { user_id: 'ACCOUNTANT-1', role: 'accountant' },
+  ));
+  const result = backend._handleDeliverOrder(
+    { order_id: order.order_id },
+    { user_id: 'WAREHOUSE-1', role: 'warehouse' },
+  );
+  assert.equal(result.status, 'delivered');
+  assert.equal(audit[0].action, 'DELIVER_ORDER');
+  assert.match(audit[0].details, /shipping/);
+  assert.match(audit[0].details, /delivered/);
+});
+
 test('product serialization preserves catalog details and optional availability status', () => {
   const backend = loadBackend();
   const product = backend._serializeProductForRole(
@@ -2802,6 +4035,116 @@ test('customer cannot access another customer order', () => {
   );
 });
 
+test('notification unread count is server-side and scoped to the signed-in user', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  backend._all = name => name === 'Notifications'
+    ? [
+      { notification_id: 'mine-unread', target_user_id: 'user-1', is_read: false },
+      { notification_id: 'mine-read', target_user_id: 'user-1', is_read: true },
+      { notification_id: 'legacy-unread', user_id: 'user-1', is_read: '0' },
+      { notification_id: 'other-user', target_user_id: 'user-2', is_read: false },
+    ]
+    : [];
+  backend._now = () => '2026-12-18T00:00:00.000Z';
+
+  const summary = backend._handleGetNotificationUnreadCount_({
+    user_id: 'user-1',
+    role: 'warehouse',
+  });
+
+  assert.equal(summary.unread_count, 2);
+  assert.equal(summary.synced_at, '2026-12-18T00:00:00.000Z');
+});
+
+test('support ticket diagnostics whitelist optional operation context without credentials', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const tickets = [];
+  backend._ensureFeatureSheets_ = () => {};
+  backend._all = name => name === 'Support_Tickets' ? tickets : [];
+  backend._add = (name, ticket) => tickets.push(ticket);
+  backend._sheetLiteralText_ = value => String(value || '');
+  backend._now = () => '2026-12-18T00:00:00.000Z';
+  backend.generateId = () => 'TKT-0001';
+  backend._digest = () => 'test-digest';
+  backend.CacheService = {
+    getScriptCache: () => ({
+      get: () => null,
+      put() {},
+    }),
+  };
+  const diagnostics = {
+    app_version: '1.2.3',
+    build_number: '7',
+    device: 'Android',
+    operation_context: {
+      document_type: 'inventory_receipt',
+      document_id: 'GRN-123',
+      error_code: 'RECEIPT_TIMEOUT',
+      request_id: 'receipt-request-123',
+      password: 'must-not-be-persisted',
+      token: 'must-not-be-persisted',
+    },
+    password: 'must-not-be-persisted',
+  };
+  backend._handleSupportTicketCreate_({
+    client_request_id: 'support-request-0001',
+    type: 'bug',
+    description: 'تعذر اعتماد الاستلام',
+    attach_diagnostics: true,
+    diagnostics,
+  }, { user_id: 'warehouse-1', username: 'warehouse', role: 'warehouse' });
+
+  const saved = JSON.parse(tickets[0].diagnostics_json);
+  assert.equal(saved.operation_context.document_id, 'GRN-123');
+  assert.equal(saved.operation_context.error_code, 'RECEIPT_TIMEOUT');
+  assert.equal(saved.operation_context.request_id, 'receipt-request-123');
+  assert.equal(JSON.stringify(saved).includes('must-not-be-persisted'), false);
+});
+
+test('support ticket updates require the latest server version', () => {
+  const backend = loadBackend({ role: 'admin' });
+  const tickets = [{
+    ticket_id: 'TKT-0001',
+    status: 'open',
+    response: '',
+    updated_at: 'version-2',
+  }];
+  const audit = [];
+  backend._all = name => name === 'Support_Tickets' ? tickets : [];
+  backend._updateByField = (_sheet, _field, _id, updates) => {
+    Object.assign(tickets[0], updates);
+    return true;
+  };
+  backend._sheetLiteralText_ = value => String(value || '');
+  backend._now = () => 'version-3';
+  backend.generateId = () => 'AUD-0001';
+  backend._add = (name, entry) => {
+    if (name === 'Audit_Log') audit.push(entry);
+  };
+
+  assert.throws(
+    () => backend._handleSupportTicketUpdate_({
+      ticket_id: 'TKT-0001',
+      status: 'resolved',
+      response: 'stale reply',
+      expected_updated_at: 'version-1',
+    }, { role: 'admin', user_id: 'admin-1' }),
+    error => error.code === 'TICKET_CONFLICT',
+  );
+  assert.equal(tickets[0].status, 'open');
+
+  const result = backend._handleSupportTicketUpdate_({
+    ticket_id: 'TKT-0001',
+    status: 'resolved',
+    response: 'latest reply',
+    expected_updated_at: 'version-2',
+  }, { role: 'admin', user_id: 'admin-1' });
+  assert.equal(result.success, true);
+  assert.equal(tickets[0].status, 'resolved');
+  assert.equal(tickets[0].updated_at, 'version-3');
+  assert.equal(audit.length, 1);
+});
+
 test('notification role targeting includes only active intended roles', () => {
   const backend = loadBackend();
   const sent = [];
@@ -2842,6 +4185,110 @@ test('non-admin users cannot send arbitrary notifications', () => {
       { user_id: 'user-1', role: 'customer' },
     ),
     error => error.code === 'FORBIDDEN',
+  );
+});
+
+test('notification preview counts eligible recipients and send is idempotent', () => {
+  const backend = loadBackend();
+  const notifications = [];
+  backend._all = name => {
+    if (name === 'Users') {
+      return [
+        {
+          user_id: 'customer-user-1',
+          role: 'customer',
+          status: 'active',
+          customer_id: 'customer-1',
+          customer_type: 'retail',
+        },
+      ];
+    }
+    if (name === 'Customers') {
+      return [{ customer_id: 'customer-1', status: 'active' }];
+    }
+    if (name === 'Notifications') return notifications;
+    return [];
+  };
+  backend._ensureFeatureSheets_ = () => {};
+  backend.LockService = {
+    getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }),
+  };
+  backend._createNotificationRecord_ = (userId, title, body, metadata) => {
+    const notificationId = `notice-${notifications.length + 1}`;
+    notifications.push({
+      notification_id: notificationId,
+      target_user_id: userId,
+      title,
+      body,
+      created_by: metadata.created_by,
+      client_request_id: metadata.client_request_id,
+      request_payload_hash: metadata.request_payload_hash,
+      recipient_count: metadata.recipient_count,
+    });
+    return notificationId;
+  };
+  backend._attemptNotificationSend_ = notificationId => {
+    notifications.find(item => item.notification_id === notificationId).status =
+      'sent';
+  };
+  const user = { user_id: 'admin-1', role: 'admin' };
+  const request = {
+    title: 'إعلان',
+    body: 'رسالة',
+    recipient_type: 'all',
+    client_request_id: 'announcement-request-1',
+  };
+
+  const preview = backend._handlePreviewNotificationRecipients_(request, user);
+  assert.equal(preview.recipient_count, 1);
+  assert.equal(notifications.length, 0);
+
+  const first = backend._handleSendNotification(request, user);
+  const retry = backend._handleSendNotification(request, user);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(first.notification_ids)),
+    ['notice-1'],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(retry.notification_ids)),
+    ['notice-1'],
+  );
+  assert.equal(first.created_count, 1);
+  assert.equal(first.sent_count, 1);
+  assert.equal(first.pending_count, 0);
+  assert.equal(retry.is_duplicate, true);
+  assert.equal(notifications.length, 1);
+
+  assert.throws(
+    () => backend._handleSendNotification(
+      { ...request, body: 'محتوى مختلف' },
+      user,
+    ),
+    error => error.code === 'CLIENT_REQUEST_ID_CONFLICT',
+  );
+
+  const legacy = backend._handleSendNotification(
+    { ...request, client_request_id: undefined },
+    user,
+  );
+  assert.ok(legacy.client_request_id.startsWith('legacy:'));
+});
+
+test('stock duplicate scan reports its input count and completion time', () => {
+  const backend = loadBackend();
+  const result = backend._scanStockDuplicates_([
+    { code: 'A-1', name: 'Apple', quantity: 3 },
+    { code: 'B-1', name: 'Orange', quantity: 5 },
+  ]);
+  assert.equal(result.scanned_count, 2);
+  assert.ok(Number.isFinite(Date.parse(result.scanned_at)));
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(result.code_groups)),
+    [],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(result.name_pairs)),
+    [],
   );
 });
 
@@ -3155,6 +4602,10 @@ test('sales invoice create is role-checked, globally numbered and idempotent', (
       },
     ],
     Customer_Product_Prices: [],
+    App_Settings: [],
+    Exchange_Rates: [],
+    Orders: [],
+    Order_Items: [],
     Sales_Invoices: [],
     Sales_Invoice_Items: [],
     Sales_Invoice_Audit: [],
@@ -3496,4 +4947,308 @@ test('shelf locations are audited, normalized and restricted to inventory roles'
 
   assert.equal(staffProduct.shelf_location, 'Aisle 3 - Shelf B');
   assert.equal(Object.hasOwn(customerProduct, 'shelf_location'), false);
+});
+
+test('currency settings are shared, historically recorded and admin-only to edit', () => {
+  const backend = loadBackend();
+  const tables = {
+    App_Settings: [],
+    Exchange_Rates: [],
+    Audit_Log: [],
+  };
+  backend._all = name => tables[name] || [];
+  backend._add = (name, row) => {
+    if (!tables[name]) tables[name] = [];
+    tables[name].push(row);
+  };
+  backend._updateByField = (name, field, value, updates) => {
+    const row = (tables[name] || []).find(
+      item => String(item[field]) === String(value),
+    );
+    if (!row) return false;
+    Object.assign(row, updates);
+    return true;
+  };
+  backend._ensureCurrencySchema_ = () => {};
+  backend.generateId = prefix => `${prefix}-${tables.Exchange_Rates.length + 1}`;
+
+  const admin = { user_id: 'admin-1', username: 'admin', role: 'admin' };
+  const defaults = backend._handleCurrencySettingsGet_(admin).settings;
+  assert.deepEqual(JSON.parse(JSON.stringify(defaults)), {
+    base_currency: 'SYP',
+    exchange_rate: 15000,
+    customer_display_currency: 'SYP',
+    rounding: 1,
+  });
+  assert.equal(tables.Exchange_Rates.length, 1);
+  assert.equal(tables.Exchange_Rates[0].base_pair, 'USD_SYP');
+
+  backend._handleCurrencySettingsUpdate_({
+    base_currency: 'USD',
+    exchange_rate: 16000,
+    customer_display_currency: 'USD',
+    rounding: 500,
+  }, admin);
+  assert.equal(tables.Exchange_Rates.length, 2);
+  assert.equal(tables.Exchange_Rates[0].rate, 15000);
+  assert.equal(tables.Exchange_Rates[1].rate, 16000);
+  assert.equal(backend._handleCurrencySettingsGet_(admin).settings.exchange_rate, 16000);
+  assert.equal(backend._handleExchangeRateHistory_(admin).rates.length, 2);
+
+  assert.throws(
+    () => backend._handleCurrencySettingsUpdate_({
+      base_currency: 'USD',
+      exchange_rate: 17000,
+      customer_display_currency: 'USD',
+      rounding: 1,
+    }, { user_id: 'manager-1', role: 'manager' }),
+    error => error.message.includes('ليست لديك الصلاحية'),
+  );
+  assert.throws(
+    () => backend._handleExchangeRateHistory_({
+      user_id: 'manager-1',
+      role: 'manager',
+    }),
+    error => error.message.includes('ليست لديك الصلاحية'),
+  );
+});
+
+test('stocktake sessions persist matching counts and replay idempotently', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const sessions = [];
+  const items = [];
+  const products = [
+    { code: 'A', name: 'Product A', quantity: 5, version: 2 },
+    { code: 'B', name: 'Product B', quantity: 3, version: 4 },
+  ];
+  backend._needRole = (user, roles) => {
+    assert.ok(roles.includes(user.role));
+  };
+  backend._ensureFeatureSheets_ = () => {};
+  backend._requireColumns_ = () => {};
+  backend._ensureProductVersionColumn_ = () => {};
+  backend._ss = () => ({ getSheetByName: () => ({}) });
+  backend._all = name => {
+    if (name === 'Products') return products;
+    if (name === 'Stocktake_Sessions') return sessions;
+    if (name === 'Stocktake_Items') return items;
+    return [];
+  };
+  backend._appendStocktakeItemRows_ = rows => items.push(...rows);
+  backend._add = (name, row) => {
+    if (name === 'Stocktake_Sessions') sessions.push(row);
+  };
+  backend._now = () => '2026-12-21T00:00:00.000Z';
+  backend.writeAudit = () => {};
+
+  const user = {
+    user_id: 'warehouse-1',
+    username: 'warehouse',
+    full_name: 'Warehouse User',
+    role: 'warehouse',
+  };
+  const request = {
+    request_id: 'stocktake-request-1',
+    note: 'Cycle count',
+    items: [
+      {
+        code: 'A',
+        base_quantity: 5,
+        counted_quantity: 5,
+        expected_version: 2,
+      },
+      {
+        code: 'B',
+        base_quantity: 3,
+        counted_quantity: 4,
+        expected_version: 3,
+      },
+    ],
+  };
+  const created = backend._handleCreateStocktakeSession_(request, user);
+  assert.equal(created.success, true);
+  assert.equal(created.duplicate, false);
+  assert.equal(created.item_count, 2);
+  assert.equal(created.matched_count, 1);
+  assert.equal(created.difference_count, 1);
+  assert.equal(created.conflict_count, 1);
+  assert.equal(sessions.length, 1);
+  assert.equal(items.length, 2);
+  assert.equal(items.find(row => row.code === 'A').difference, 0);
+  assert.equal(items.find(row => row.code === 'B').version_changed, true);
+
+  const replay = backend._handleCreateStocktakeSession_(request, user);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.stocktake_id, created.stocktake_id);
+  assert.equal(sessions.length, 1);
+  assert.equal(items.length, 2);
+
+  assert.throws(
+    () => backend._handleCreateStocktakeSession_({
+      ...request,
+      note: 'Different note',
+    }, user),
+    error => error.code === 'REQUEST_ID_CONFLICT',
+  );
+
+  const staleQuantity = backend._handleCreateStocktakeSession_({
+    request_id: 'stocktake-stale-quantity',
+    note: 'Cycle count',
+    items: [{ code: 'A', base_quantity: 4, counted_quantity: 8, expected_version: 2 }],
+  }, user);
+  assert.equal(staleQuantity.conflict_count, 1);
+  assert.equal(items.find(row => row.request_id === 'stocktake-stale-quantity').version_changed, true);
+
+  products.push({ code: 'A', name: 'Duplicate', quantity: 5, version: 2 });
+  const duplicate = backend._handleCreateStocktakeSession_({
+    request_id: 'stocktake-duplicate',
+    note: 'Cycle count',
+    items: [{ code: 'A', base_quantity: 5, counted_quantity: 8, expected_version: 2 }],
+  }, user);
+  assert.equal(duplicate.conflict_count, 1);
+  const plan = backend._planStockBatch_([{
+    code: 'A', operation: 'set', quantity: 8, expected_version: 2, reason: 'Count',
+  }], products, {}, { conflictPolicy: 'abort' });
+  assert.equal(plan.lines.length, 0);
+  assert.match(plan.errors[0].message, /مكرر/);
+  const staleBatch = backend._planStockBatch_([{
+    code: 'A', operation: 'set', quantity: 8, base_quantity: 4,
+    expected_version: 2, reason: 'Count',
+  }], [products[0]], {}, { conflictPolicy: 'abort' });
+  assert.equal(staleBatch.lines.length, 0);
+  assert.equal(staleBatch.conflicts.length, 1);
+  assert.equal(staleBatch.conflicts[0].server_quantity, 5);
+
+  assert.throws(() => backend._handleCreateStocktakeSession_({
+    request_id: 'stocktake-nonphysical',
+    note: 'Cycle count',
+    items: [{
+      code: 'A', base_quantity: 0, counted_quantity: 1,
+      expected_version: 2, target_field: 'damaged_quantity',
+    }],
+  }, user), error => error.code === 'INVALID_STOCKTAKE_ITEM');
+  const parsed = backend._parseStockBatchItems_({
+    items: [{ code: 'A', operation: 'set', quantity: 1,
+      expected_version: 2, reason: 'Count', target_field: 'damaged_quantity' }],
+  });
+  assert.equal(backend._validateStockBatchItems_(parsed).length, 1);
+  const rejected = backend._commitStockBatch_({
+    items: parsed, batchId: 'batch', conflictPolicy: 'abort',
+  });
+  assert.equal(rejected.status, 'rejected_validation');
+});
+
+test('inventory movements paginate in newest-first order with signed deltas', () => {
+  const backend = loadBackend({ role: 'warehouse' });
+  const rows = [
+    { movement_id: 'M1', code: 'A', type: 'sale', quantity: 2, created_at: '2026-03-01' },
+    { movement_id: 'M2', code: 'A', type: 'sales_return', quantity: 1, created_at: '2026-03-02' },
+    { movement_id: 'M3', code: 'A', type: 'correction', quantity: 4, created_at: '2026-03-03' },
+    { movement_id: 'M4', code: 'A', type: 'receipt', quantity: 3, created_at: '2026-03-04' },
+    { movement_id: 'M5', code: 'B', type: 'sale', quantity: 1, created_at: '2026-03-05' },
+  ];
+  backend._needRole = (user, roles) => {
+    assert.ok(roles.includes(user.role));
+  };
+  backend._all = name => {
+    if (name === 'Inventory_Movements') return rows;
+    if (name === 'Stock_Batches') {
+      return [{
+        batch_id: 'BATCH-1',
+        result_json: JSON.stringify({
+          applied: [{
+            code: 'A',
+            previous_quantity: 8,
+            next_quantity: 12,
+          }],
+        }),
+      }];
+    }
+    return [];
+  };
+
+  const first = backend._handleGetInventoryMovements({
+    code: 'A',
+    page: 1,
+    page_size: 2,
+  }, { role: 'warehouse' });
+  assert.deepEqual(first.movements.map(row => row.movement_id), ['M4', 'M3']);
+  assert.equal(first.movements[0].delta, 3);
+  assert.equal(first.movements[1].delta, null);
+  assert.equal(first.total, 4);
+  assert.equal(first.has_more, true);
+
+  rows[2].reference_id = 'BATCH-1';
+  const second = backend._handleGetInventoryMovements({
+    code: 'A',
+    page: 2,
+    page_size: 2,
+  }, { role: 'warehouse' });
+  assert.deepEqual(second.movements.map(row => row.movement_id), ['M2', 'M1']);
+  assert.equal(second.movements[0].delta, 1);
+  assert.equal(second.movements[1].delta, -2);
+  assert.equal(second.has_more, false);
+});
+
+test('audit serialization redacts sensitive keys, inline credentials, and unknown statuses', () => {
+  const backend = loadBackend();
+  const safe = JSON.parse(backend._auditStringify_({
+    password: 'pass-value',
+    nested: { access_token: 'token-value', name: 'Visible' },
+    note: 'Authorization: bearer-secret user@example.com',
+  }));
+  assert.equal(safe.password, '[مخفي]');
+  assert.equal(safe.nested.access_token, '[مخفي]');
+  assert.equal(safe.nested.name, 'Visible');
+  assert.match(safe.note, /\[محجوب\]/);
+  assert.doesNotMatch(safe.note, /bearer-secret|user@example\.com/);
+  assert.equal(backend._auditStatusOf_({ status: '' }), 'unknown');
+  assert.equal(backend._auditStatusOf_({ status: 'pending-review' }), 'pending-review');
+  assert.equal(backend._auditStatusOf_({ status: 'failed' }), 'failed');
+});
+
+test('security session response marks only the authenticated session as current', () => {
+  const backend = loadBackend();
+  const currentHash = backend._sessionTokenHash_('admin-session-token');
+  backend._needRole = (user, roles) => assert.ok(roles.includes(user.role));
+  backend._all = name => {
+    if (name === 'Users') {
+      return [{
+        user_id: 'admin-1',
+        username: 'admin',
+        full_name: 'Admin',
+        role: 'admin',
+        status: 'active',
+      }];
+    }
+    if (name === 'Sessions') {
+      return [
+        {
+          session_id: 'current-session',
+          user_id: 'admin-1',
+          token_hash: currentHash,
+          device_name: 'Current device',
+          active: true,
+        },
+        {
+          session_id: 'other-session',
+          user_id: 'admin-1',
+          token_hash: 'another-hash',
+          device_name: 'Other device',
+          active: true,
+        },
+      ];
+    }
+    return [];
+  };
+  backend._ss = () => ({
+    getSheetByName: () => ({ getLastRow: () => 0 }),
+  });
+
+  const response = backend._handleSecuritySessionsList_(
+    { role: 'admin' },
+    'admin-session-token',
+  );
+  assert.equal(response.users[0].sessions[0].is_current, true);
+  assert.equal(response.users[0].sessions[1].is_current, false);
 });

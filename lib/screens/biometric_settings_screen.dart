@@ -12,28 +12,50 @@ class BiometricSettingsScreen extends StatefulWidget {
       _BiometricSettingsScreenState();
 }
 
-class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
+class _BiometricSettingsScreenState extends State<BiometricSettingsScreen>
+    with WidgetsBindingObserver {
   bool _enabled = false;
   bool _available = false;
   bool _loading = true;
+  bool _refreshing = false;
   String? _message;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && !_loading) {
+      _refresh();
+    }
+  }
+
   Future<void> _refresh() async {
+    if (!mounted || _refreshing) return;
+    _refreshing = true;
     setState(() => _loading = true);
     try {
       final biometric = await ApiService().auth.biometricEnabled();
       final types = await LocalAuthentication().getAvailableBiometrics();
+      var revocationPending =
+          await ApiService().auth.biometricRevocationPending();
+      if (revocationPending) {
+        revocationPending =
+            !(await ApiService().auth.retryPendingBiometricRevoke());
+      }
       if (!mounted) return;
       setState(() {
         _enabled = biometric;
         _available = types.isNotEmpty;
         _loading = false;
+        if (revocationPending) {
+          _message =
+              'تعذر تأكيد إبطال بيانات البصمة السابقة على الخادم. ستتم إعادة المحاولة عند فتح هذه الشاشة.';
+        }
       });
     } on PlatformException {
       await ApiService().auth.forgetBiometricData();
@@ -54,6 +76,8 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
           _message = 'تعذر التحقق من البصمة؛ يظل الدخول اليدوي متاحًا.';
         });
       }
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -65,6 +89,7 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
     try {
       final types = await LocalAuthentication().getAvailableBiometrics();
       if (types.isEmpty) {
+        if (!mounted) return;
         setState(() {
           _available = false;
           _loading = false;
@@ -78,6 +103,7 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
         persistAcrossBackgrounding: true,
       );
       if (!authenticated) {
+        if (!mounted) return;
         setState(() => _loading = false);
         return;
       }
@@ -129,28 +155,36 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     setState(() {
       _loading = true;
       _message = null;
     });
     try {
-      await ApiService().auth.forgetBiometricCredential();
+      final revoked = await ApiService().auth.forgetBiometricCredential();
       if (mounted) {
         setState(() {
           _enabled = false;
           _loading = false;
-          _message = 'تم حذف بيانات البصمة وإبطالها على الخادم.';
+          _message = revoked
+              ? 'تم حذف بيانات البصمة وإبطالها على الخادم.'
+              : 'تم حذف بيانات البصمة محليًا، لكن تعذر تأكيد إبطالها على الخادم. ستتم إعادة المحاولة لاحقًا.';
         });
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _loading = false;
-          _message = 'تعذر إبطال بيانات هذا الجهاز: $error';
+          _message = 'تعذر حذف بيانات هذا الجهاز: $error';
         });
       }
     }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   @override
@@ -180,6 +214,11 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
             const SizedBox(height: 12),
             Text(_message!, textAlign: TextAlign.center),
           ],
+          OutlinedButton.icon(
+            onPressed: _loading ? null : _refresh,
+            icon: const Icon(Icons.refresh),
+            label: const Text('إعادة التحقق'),
+          ),
           const SizedBox(height: 16),
           if (!_enabled)
             FilledButton.icon(

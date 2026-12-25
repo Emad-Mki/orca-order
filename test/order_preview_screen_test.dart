@@ -33,7 +33,9 @@ Future<void> _pumpPreview(
   List<OrderItem>? items,
   String? customerPhone = '0500000000',
   double discount = 0,
+  double fees = 0,
   double? shippingCost,
+  String? deliveryMethod,
   void Function(bool?)? onResult,
 }) async {
   await tester.pumpWidget(
@@ -59,7 +61,9 @@ Future<void> _pumpPreview(
                       shippingNote: 'Ring twice',
                       paymentMethod: 'Cash',
                       discount: discount,
+                      fees: fees,
                       shippingCost: shippingCost,
+                      deliveryMethod: deliveryMethod,
                     ),
                   ),
                 );
@@ -76,20 +80,36 @@ Future<void> _pumpPreview(
   await tester.pumpAndSettle();
 }
 
-FilledButton _confirmButton(WidgetTester tester) =>
-    tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'تأكيد الطلب'));
+FilledButton _confirmButton(WidgetTester tester) => tester
+    .widget<FilledButton>(find.widgetWithText(FilledButton, 'تأكيد الطلب'));
 
 void main() {
-  testWidgets('customer without discount hides the discount row and shows no shipping',
+  testWidgets('unknown shipping cost is not presented as no shipping',
       (tester) async {
     await _pumpPreview(tester, role: AppRole.customer);
     expect(find.text('ملخص الفاتورة'), findsOneWidget);
     expect(find.text('ملخص الشحن'), findsOneWidget);
     expect(find.text('الحسم'), findsNothing);
-    expect(find.text('لا يوجد شحن'), findsOneWidget);
+    expect(find.text('تكلفة الشحن غير محددة'), findsOneWidget);
+    expect(find.text('طريقة التسليم'), findsOneWidget);
+    expect(find.text('غير محددة'), findsOneWidget);
     expect(find.text('0500000000'), findsOneWidget);
     expect(find.text('Cash'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'explicit zero shipping cost is presented separately from delivery',
+      (tester) async {
+    await _pumpPreview(
+      tester,
+      role: AppRole.customer,
+      shippingCost: 0,
+      deliveryMethod: 'استلام من المستودع',
+    );
+    expect(find.text('الشحن مجاني'), findsOneWidget);
+    expect(find.text('استلام من المستودع'), findsOneWidget);
+    expect(find.text('تكلفة الشحن غير محددة'), findsNothing);
   });
 
   testWidgets('customer with discount and shipping shows both values',
@@ -156,6 +176,18 @@ void main() {
       items: const [],
     );
     expect(_confirmButton(tester).onPressed, isNull);
+  });
+
+  testWidgets('discount above subtotal disables confirmation', (tester) async {
+    await _pumpPreview(
+      tester,
+      role: AppRole.customer,
+      discount: 21,
+      items: [_item('Apple')],
+    );
+    expect(_confirmButton(tester).onPressed, isNull);
+    expect(
+        find.text('الحسم لا يمكن أن يتجاوز إجمالي المنتجات'), findsOneWidget);
   });
 
   testWidgets('valid staff order enables confirm', (tester) async {

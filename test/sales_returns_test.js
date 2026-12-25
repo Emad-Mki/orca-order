@@ -30,14 +30,38 @@ function loadBackend() {
     Logger: { log() {} },
     PropertiesService: { getScriptProperties: () => properties },
     SpreadsheetApp: {
+      ProtectionType: { SHEET: 'sheet' },
       openById() {
         return {
+          insertSheet(name) {
+            tables[name] = [[]];
+            return this.getSheetByName(name);
+          },
           getSheetByName(name) {
             if (!tables[name]) return null;
             return {
               getLastRow: () => tables[name].length,
               getLastColumn: () => (tables[name][0] || []).length,
-              getDataRange: () => ({ getValues: () => tables[name].map(row => [...row]) }),
+              isSheetHidden: () => false,
+              hideSheet: () => {},
+              getProtections: () => [],
+              protect: () => {
+                const protection = {
+                  setDescription: () => protection,
+                  setWarningOnly: () => protection,
+                  getEditors: () => [],
+                  removeEditors: () => {},
+                  canDomainEdit: () => false,
+                  setDomainEdit: () => protection,
+                };
+                return protection;
+              },
+              getDataRange: () => ({
+                getValues: () => tables[name].map(row => [...row]),
+                getDisplayValues: () => tables[name].map(row =>
+                  row.map(value => String(value ?? ''))
+                ),
+              }),
               setFrozenRows() {},
               appendRow(row) {
                 tables[name].push([...row]);
@@ -51,6 +75,13 @@ function loadBackend() {
                     return Array.from({ length: rowCount }, (_, r) =>
                       Array.from({ length: columnCount }, (_, c) =>
                         tables[name][row - 1 + r]?.[column - 1 + c] ?? ''
+                      )
+                    );
+                  },
+                  getDisplayValues() {
+                    return Array.from({ length: rowCount }, (_, r) =>
+                      Array.from({ length: columnCount }, (_, c) =>
+                        String(tables[name][row - 1 + r]?.[column - 1 + c] ?? '')
                       )
                     );
                   },
@@ -79,9 +110,15 @@ function loadBackend() {
       getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }),
     },
     Utilities: {
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
       formatDate(date, _zone, format) {
         if (format === 'yyyy') return String(date.getUTCFullYear());
         return `${String(date.getUTCFullYear()).slice(-2)}${String(date.getUTCMonth() + 1).padStart(2, '0')}${String(date.getUTCDate()).padStart(2, '0')}`;
+      },
+      computeDigest(_algorithm, text) {
+        const crypto = require('node:crypto');
+        return Array.from(crypto.createHash('sha256').update(String(text)).digest(),
+          byte => byte);
       },
     },
   };
@@ -746,7 +783,7 @@ test('invoice overpayment is separated into an unapplied receipt and later audit
   }, { role: 'accountant', user_id: 'test-accountant' }), /معرف العملية مستخدم/);
   assert.equal(
     backend.testTables.Audit_Log.slice(1).some(row =>
-      String(row[backend.H.Audit_Log.indexOf('details')]).includes(allocation.reason)
+      row.some(value => String(value).includes(allocation.reason))
     ),
     true,
   );

@@ -67,6 +67,12 @@ void main() {
       );
     } else {
       expect(find.byType(CachedNetworkImage), findsOneWidget);
+      expect(
+        tester
+            .widget<CachedNetworkImage>(find.byType(CachedNetworkImage))
+            .cacheKey,
+        'https://images.example.test/product.png',
+      );
     }
   });
 

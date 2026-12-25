@@ -38,6 +38,7 @@ class Product {
   final String shelfLocation;
   final String? barcode;
   final String currency;
+  final String priceCurrency;
   final int stock;
   final String? description;
   final DateTime? createdAt;
@@ -93,7 +94,8 @@ class Product {
     this.notes,
     this.shelfLocation = '',
     this.barcode,
-    this.currency = 'USD',
+    String currency = 'USD',
+    String? priceCurrency,
     this.stock = 0,
     this.description,
     this.createdAt,
@@ -105,7 +107,9 @@ class Product {
     this.unit3,
     this.version = 0,
     this.minimumStock = 0,
-  }) : group = group ?? category;
+  })  : group = group ?? category,
+        currency = priceCurrency ?? currency,
+        priceCurrency = priceCurrency ?? currency;
 
   factory Product.fromJson(Map<String, dynamic> json) {
     final stockValue = json['stock_quantity'] ??
@@ -217,7 +221,12 @@ class Product {
       notes: json['notes'],
       shelfLocation: json['shelf_location']?.toString() ?? '',
       barcode: json['barcode']?.toString(),
-      currency: json['currency'] ?? 'USD',
+      currency: json['price_currency']?.toString() ??
+          json['currency']?.toString() ??
+          'USD',
+      priceCurrency: json['price_currency']?.toString() ??
+          json['currency']?.toString() ??
+          'USD',
       stock: stockValue is num
           ? stockValue.toInt()
           : int.tryParse(stockValue?.toString().trim() ?? '') ?? 0,
@@ -382,7 +391,9 @@ class Product {
         'image_modified_time': imageModifiedTime,
         'notes': notes,
         'shelf_location': shelfLocation,
+        'barcode': barcode,
         'currency': currency,
+        'price_currency': priceCurrency,
         'stock': stock,
         'description': description,
         'created_at': createdAt?.toIso8601String(),

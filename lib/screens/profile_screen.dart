@@ -70,7 +70,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _normalizePhone(session[SettingDefinitions.accountPhone.key]);
     _initialName = _nameCtrl.text;
     _initialPhone = _phoneCtrl.text;
+    _nameCtrl.addListener(_onProfileFieldChanged);
+    _phoneCtrl.addListener(_onProfileFieldChanged);
     _refreshPhone();
+  }
+
+  void _onProfileFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool _isSameSession(String? token, String? userId) {
+    final api = ApiService();
+    return token != null &&
+        api.token == token &&
+        api.currentUser?['user_id']?.toString() == userId;
   }
 
   static String _normalizePhone(Object? value) {
@@ -88,30 +101,57 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // Refreshes the phone from the account row; the cached value stays if offline.
   Future<void> _refreshPhone() async {
+    final api = ApiService();
+    final requestToken = api.token;
+    final currentUserSnapshot = api.currentUser;
+    final requestUserId = currentUserSnapshot?['user_id']?.toString();
+    if (requestToken == null || requestUserId == null) return;
+
     try {
-      final response = await ApiService().post({'action': 'validate_session'});
+      final response = await api.post({'action': 'validate_session'});
+
+      // 1. التثبت من هوية الجلسة التي بدأ بها الطلب لمنع خلط البيانات
+      if (!_isSameSession(requestToken, requestUserId)) return;
+
       final user = response['user'];
-      if (user is! Map || !user.containsKey('phone')) return;
+      if (user is! Map) return;
+
+      // 2. مطابقة هوية المستخدم المعاد من السيرفر بالحساب الحالي
+      final responseUserId = (user['user_id'] ?? user['id'])?.toString();
+      if (responseUserId != requestUserId) return;
+
       final phone = _normalizePhone(user['phone']);
-      final current = ApiService().currentUser;
-      if (current != null &&
-          ApiService().token != null &&
-          _normalizePhone(current['phone']) != phone) {
-        final updated = Map<String, dynamic>.from(current)..['phone'] = phone;
-        await ApiService().setSession(ApiService().token, updated);
+
+      // 3. تحديث الجلسة العالمية إذا لزم الأمر (قبل فحص mounted لأنها حالة عالمية)
+      final current = api.currentUser;
+      if (current != null && _isSameSession(requestToken, requestUserId)) {
+        if (_normalizePhone(current['phone']) != phone) {
+          final updated = Map<String, dynamic>.from(current)..['phone'] = phone;
+          await api.setSession(requestToken, updated);
+        }
       }
-      if (!mounted || _phoneCtrl.text != _initialPhone) return;
+
+      // 4. تحديث واجهة المستخدم بعد التأكد من الحالة والجلسة
+      if (!mounted) return;
+      if (!_isSameSession(requestToken, requestUserId) ||
+          _loading ||
+          _phoneCtrl.text != _initialPhone) {
+        return;
+      }
+
       setState(() {
-        _phoneCtrl.text = phone;
         _initialPhone = phone;
+        _phoneCtrl.text = phone;
       });
     } catch (_) {
-      // Offline or expired session: keep the locally cached phone.
+      // فشل الشبكة أو الجلسة منتهية: الحفاظ على البيانات المحلية المخبأة
     }
   }
 
   @override
   void dispose() {
+    _nameCtrl.removeListener(_onProfileFieldChanged);
+    _phoneCtrl.removeListener(_onProfileFieldChanged);
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _currentPasswordCtrl.dispose();
@@ -121,73 +161,120 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _updateProfile() async {
+    final api = ApiService();
+    final requestToken = api.token;
+    final snapshotSession = api.currentUser;
+    final requestUserId = snapshotSession?['user_id']?.toString();
+
+    // تثبيت لقطة كاملة للطلب (Snapshot) لضمان اتساق البيانات
+    final snapshotNameText = _nameCtrl.text;
+    final snapshotPhoneText = _phoneCtrl.text;
+    final snapshotName = snapshotNameText.trim();
+    final snapshotPhone = _normalizePhone(snapshotPhoneText);
+
+    final initialNameSnapshot = _initialName;
+    final initialPhoneSnapshot = _initialPhone;
+
+    final phoneChanged = snapshotPhone != _normalizePhone(initialPhoneSnapshot);
+    final nameChanged = snapshotName != initialNameSnapshot;
+    final canEditName = _canEditName;
+
     final changingPassword = _passCtrl.text.isNotEmpty ||
         _currentPasswordCtrl.text.isNotEmpty ||
         _confirmPasswordCtrl.text.isNotEmpty;
+    final currentPassword = _currentPasswordCtrl.text;
+    final newPassword = _passCtrl.text;
+    final confirmPassword = _confirmPasswordCtrl.text;
+
     if (changingPassword) {
-      if (_currentPasswordCtrl.text.isEmpty ||
-          _passCtrl.text.isEmpty ||
-          _confirmPasswordCtrl.text.isEmpty) {
+      if (currentPassword.isEmpty ||
+          newPassword.isEmpty ||
+          confirmPassword.isEmpty) {
         _showMessage('أدخل كلمة المرور الحالية والجديدة وتأكيدها.');
         return;
       }
-      if (_passCtrl.text != _confirmPasswordCtrl.text) {
+      if (newPassword != confirmPassword) {
         _showMessage('تأكيد كلمة المرور الجديدة غير مطابق.');
         return;
       }
-      if (_passCtrl.text.length < 10 ||
-          !RegExp(r'[A-Za-z]').hasMatch(_passCtrl.text) ||
-          !RegExp(r'\d').hasMatch(_passCtrl.text) ||
-          _passCtrl.text == _currentPasswordCtrl.text ||
+      if (newPassword.length < 10 ||
+          !RegExp(r'[A-Za-z]').hasMatch(newPassword) ||
+          !RegExp(r'\d').hasMatch(newPassword) ||
+          !RegExp(r'[!@#$%^&*(),.?":{}|<>]').hasMatch(newPassword) ||
+          newPassword == currentPassword ||
           RegExp(
             r'^(password|password123|1234567890|qwerty123|admin123|welcome1)$',
             caseSensitive: false,
           ).hasMatch(_passCtrl.text)) {
         _showMessage(
-          'استخدم 10 محارف على الأقل، مع أحرف وأرقام، واختر كلمة مختلفة عن الحالية وغير شائعة.',
+          'استخدم 10 محارف على الأقل، مع أحرف وأرقام ورمز خاص، واختر كلمة مختلفة عن الحالية وغير شائعة.',
         );
         return;
       }
     }
+
     setState(() => _loading = true);
     try {
-      final response = await ApiService().post({
+      final response = await api.post({
         'action': 'user_update',
-        if (_canEditName && _nameCtrl.text.trim() != _initialName)
-          SettingDefinitions.accountName.key: _nameCtrl.text.trim(),
-        if (_phoneCtrl.text.trim() != _initialPhone.trim())
-          SettingDefinitions.accountPhone.key: _normalizePhone(_phoneCtrl.text),
+        if (canEditName && nameChanged)
+          SettingDefinitions.accountName.key: snapshotName,
+        if (phoneChanged) SettingDefinitions.accountPhone.key: snapshotPhone,
         if (changingPassword) ...{
-          'old_password': _currentPasswordCtrl.text,
-          'new_password': _passCtrl.text,
+          'old_password': currentPassword,
+          'new_password': newPassword,
         },
       });
-      if (!mounted) return;
-      final currentSession = ApiService().currentUser;
-      if (currentSession != null && ApiService().token != null) {
-        final updatedSession = Map<String, dynamic>.from(currentSession);
-        if (_canEditName &&
-            _nameCtrl.text.trim().isNotEmpty &&
-            _nameCtrl.text.trim() != _initialName) {
-          updatedSession['full_name'] = _nameCtrl.text.trim();
-          updatedSession['name'] = _nameCtrl.text.trim();
+
+      if (!_isSameSession(requestToken, requestUserId)) return;
+
+      final serverUser = response['user'];
+
+      // تحديث الجلسة من بيانات الخادم أو اللقطة المرسلة (Snapshot) وليس من الحقول الحالية
+      if (snapshotSession != null && requestToken != null) {
+        final Map<String, dynamic> updatedSession;
+        if (serverUser is Map<String, dynamic>) {
+          updatedSession = Map<String, dynamic>.from(serverUser);
+          updatedSession['token'] ??= requestToken;
+        } else {
+          updatedSession = Map<String, dynamic>.from(snapshotSession);
+          if (canEditName && nameChanged) {
+            updatedSession['full_name'] = snapshotName;
+            updatedSession['name'] = snapshotName;
+          }
+          if (phoneChanged) {
+            updatedSession['phone'] = snapshotPhone;
+          }
         }
-        if (_phoneCtrl.text.trim() != _initialPhone.trim()) {
-          updatedSession['phone'] = _normalizePhone(_phoneCtrl.text);
+
+        await api.setSession(requestToken, updatedSession);
+
+        if (mounted && _isSameSession(requestToken, requestUserId)) {
+          context
+              .findAncestorStateOfType<OrcaAppState>()
+              ?.updateSession(updatedSession);
         }
-        await ApiService().setSession(
-          ApiService().token,
-          updatedSession,
-        );
-        if (!mounted) return;
-        context
-            .findAncestorStateOfType<OrcaAppState>()
-            ?.updateSession(updatedSession);
       }
-      if (mounted) {
+
+      if (mounted && _isSameSession(requestToken, requestUserId)) {
         setState(() {
-          _initialName = _nameCtrl.text;
-          _initialPhone = _phoneCtrl.text;
+          // تحديث القيم الابتدائية للحقول التي حُفظت فعلًا فقط
+          if (serverUser is Map<String, dynamic>) {
+            _initialName = (serverUser['full_name'] ??
+                    serverUser['name'] ??
+                    snapshotNameText)
+                .toString();
+            _initialPhone =
+                _normalizePhone(serverUser['phone'] ?? snapshotPhoneText);
+          } else {
+            _initialName = snapshotNameText;
+            _initialPhone = snapshotPhoneText;
+          }
+
+          // مزامنة نصوص الحقول مع القيم المحفوظة رسمياً
+          _nameCtrl.text = _initialName;
+          _phoneCtrl.text = _initialPhone;
+
           _currentPasswordCtrl.clear();
           _passCtrl.clear();
           _confirmPasswordCtrl.clear();
@@ -265,7 +352,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _nameCtrl,
+                      enabled: !_loading,
                       readOnly: !_canEditName,
+                      onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
                         labelText: 'الاسم الكامل',
                         border: const OutlineInputBorder(),
@@ -282,6 +371,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: 14),
                     TextField(
                       controller: _phoneCtrl,
+                      enabled: !_loading,
+                      onChanged: (_) => setState(() {}),
                       keyboardType: TextInputType.phone,
                       textDirection: TextDirection.ltr,
                       textAlign: TextAlign.right,
@@ -336,6 +427,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: 14),
                     TextField(
                       controller: _currentPasswordCtrl,
+                      enabled: !_loading,
                       obscureText: !_showCurrentPassword,
                       decoration: InputDecoration(
                         labelText: 'كلمة المرور الحالية',
@@ -355,6 +447,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _passCtrl,
+                      enabled: !_loading,
                       obscureText: !_showNewPassword,
                       decoration: InputDecoration(
                         labelText: 'كلمة المرور الجديدة',
@@ -375,6 +468,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _confirmPasswordCtrl,
+                      enabled: !_loading,
                       obscureText: !_showConfirmPassword,
                       decoration: InputDecoration(
                         labelText: 'تأكيد كلمة المرور الجديدة',

@@ -58,12 +58,53 @@ class ProductFormDraft {
 
 /// يحوّل النص إلى رقم موجب أو صفر. يعيد null إذا كان النص فارغًا أو غير صالح.
 double? parseProductNumber(String raw) {
-  final text = raw.trim();
-  if (text.isEmpty) return null;
+  final text = _normalizeProductNumber(raw);
+  if (text == null || text.isEmpty) return null;
   final value = double.tryParse(text);
   if (value == null || !value.isFinite) return null;
   return value;
 }
+
+String? _normalizeProductNumber(String raw) {
+  var normalized = StringBuffer();
+  for (final rune in raw.trim().runes) {
+    if (rune >= 0x0660 && rune <= 0x0669) {
+      normalized.writeCharCode(0x30 + rune - 0x0660);
+    } else if (rune >= 0x06F0 && rune <= 0x06F9) {
+      normalized.writeCharCode(0x30 + rune - 0x06F0);
+    } else if (rune == 0x066B) {
+      normalized.write('.');
+    } else if (rune == 0x066C) {
+      normalized.write(',');
+    } else {
+      normalized.writeCharCode(rune);
+    }
+  }
+  final text = normalized.toString();
+  if (text.isEmpty) return '';
+
+  final sign = text.startsWith('-') ? '-' : '';
+  final unsigned = sign.isEmpty ? text : text.substring(1);
+  if (unsigned.contains('-') || unsigned.isEmpty && sign.isNotEmpty) {
+    return sign.isNotEmpty && unsigned.isEmpty ? '-' : null;
+  }
+  final pieces = unsigned.split('.');
+  if (pieces.length > 2) return null;
+  final integer = pieces.first;
+  if (integer.contains(',')) {
+    if (!RegExp(r'^\d{1,3}(?:,\d{3})+$').hasMatch(integer)) return null;
+  } else if (!RegExp(r'^\d*$').hasMatch(integer)) {
+    return null;
+  }
+  final fraction = pieces.length == 2 ? pieces[1] : '';
+  if (!RegExp(r'^\d*$').hasMatch(fraction)) return null;
+  final normalizedInteger = integer.replaceAll(',', '');
+  if (pieces.length == 1) return '$sign$normalizedInteger';
+  return '$sign${normalizedInteger.isEmpty ? '0' : normalizedInteger}.$fraction';
+}
+
+String _normalizeUnitName(String value) =>
+    value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
 /// يتحقق من النموذج ويعيد خرائط أخطاء مفهرسة حسب الحقل. الخريطة الفارغة تعني أن النموذج صالح.
 Map<String, String> validateProductDraft(ProductFormDraft draft) {
@@ -76,8 +117,23 @@ Map<String, String> validateProductDraft(ProductFormDraft draft) {
   requireText(ProductFormFields.code, draft.code, 'رمز المادة مطلوب');
   requireText(ProductFormFields.name, draft.name, 'اسم المادة مطلوب');
   requireText(ProductFormFields.group, draft.group, 'المجموعة الأساسية مطلوبة');
-  requireText(ProductFormFields.subGroup, draft.subGroup, 'المجموعة الفرعية مطلوبة');
+  requireText(
+      ProductFormFields.subGroup, draft.subGroup, 'المجموعة الفرعية مطلوبة');
   requireText(ProductFormFields.unit1, draft.unit1, 'الوحدة الأولى مطلوبة');
+
+  final unitNames = <String, String>{
+    ProductFormFields.unit1: draft.unit1,
+    ProductFormFields.unit2: draft.unit2,
+    ProductFormFields.unit3: draft.unit3,
+  };
+  final seenUnits = <String>{};
+  for (final entry in unitNames.entries) {
+    final name = _normalizeUnitName(entry.value);
+    if (name.isEmpty) continue;
+    if (!seenUnits.add(name)) {
+      errors[entry.key] = 'يجب أن تكون أسماء الوحدات مختلفة';
+    }
+  }
 
   final price = parseProductNumber(draft.displayPrice);
   if (draft.displayPrice.trim().isEmpty) {
@@ -128,11 +184,10 @@ Map<String, String> validateProductDraft(ProductFormDraft draft) {
   return errors;
 }
 
-/// يسمح بالأرقام ونقطة عشرية واحدة فقط، ويحذف الأصفار البادئة تلقائيًا عند الكتابة.
+/// يطبع الأرقام العربية ويفهم فواصل الآلاف الصحيحة دون دمج المدخلات غير الصالحة.
 class ProductNumberInputFormatter extends TextInputFormatter {
   const ProductNumberInputFormatter();
 
-  static final _invalidChars = RegExp(r'[^0-9.]');
   static final _leadingZeros = RegExp(r'^0+(?=\d)');
 
   @override
@@ -140,14 +195,11 @@ class ProductNumberInputFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    var text = newValue.text.replaceAll(_invalidChars, '');
-    final firstDot = text.indexOf('.');
-    if (firstDot != -1) {
-      text = text.substring(0, firstDot + 1) +
-          text.substring(firstDot + 1).replaceAll('.', '');
-    }
-    text = text.replaceFirst(_leadingZeros, '');
+    final normalized = _normalizeProductNumber(newValue.text);
+    if (normalized == null) return newValue;
+    var text = normalized.replaceFirst(_leadingZeros, '');
     if (text.startsWith('.')) text = '0$text';
+    if (text.startsWith('-.')) text = text.replaceFirst('-.', '-0.');
 
     return TextEditingValue(
       text: text,

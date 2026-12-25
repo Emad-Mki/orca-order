@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +15,19 @@ class LocalNotificationService {
   Future<void> Function(Map<String, dynamic>)? onTap;
   Map<String, dynamic>? pendingTap;
   bool _initialized = false;
+  int _sessionGeneration = 0;
+
+  @visibleForTesting
+  static Map<String, dynamic>? decodePayload(String payload) {
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (error) {
+      debugPrint(
+          '[Notifications] ignoring invalid notification payload: ${error.runtimeType}');
+    }
+    return null;
+  }
 
   static const channels = <String, AndroidNotificationChannel>{
     'orders': AndroidNotificationChannel(
@@ -69,8 +83,8 @@ class LocalNotificationService {
       onDidReceiveNotificationResponse: (response) {
         final payload = response.payload;
         if (payload == null || payload.isEmpty) return;
-        final decoded = jsonDecode(payload);
-        if (decoded is Map<String, dynamic>) {
+        final decoded = decodePayload(payload);
+        if (decoded != null) {
           onTap?.call(decoded);
         }
       },
@@ -80,8 +94,8 @@ class LocalNotificationService {
     if (launchDetails?.didNotificationLaunchApp == true &&
         launchPayload != null &&
         launchPayload.isNotEmpty) {
-      final decoded = jsonDecode(launchPayload);
-      if (decoded is Map<String, dynamic>) {
+      final decoded = decodePayload(launchPayload);
+      if (decoded != null) {
         pendingTap = decoded;
       }
     }
@@ -155,8 +169,10 @@ class LocalNotificationService {
   }) async {
     if (notificationId.isNotEmpty && !_showingIds.add(notificationId)) return;
     try {
+      final generation = _sessionGeneration;
       await initialize();
       if (await _wasRemembered(notificationId)) return;
+      if (generation != _sessionGeneration) return;
       final channel = channels[channelId] ?? channels['general']!;
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
@@ -183,6 +199,10 @@ class LocalNotificationService {
         notificationDetails: details,
         payload: jsonEncode(payload),
       );
+      if (generation != _sessionGeneration) {
+        await plugin.cancel(id: notificationId.hashCode & 0x7fffffff);
+        return;
+      }
       await remember(notificationId);
     } finally {
       _showingIds.remove(notificationId);
@@ -198,5 +218,23 @@ class LocalNotificationService {
 
   void clearPendingTap() {
     pendingTap = null;
+  }
+
+  void invalidatePendingShows() {
+    _sessionGeneration++;
+  }
+
+  Future<void> clearForLogout() async {
+    invalidatePendingShows();
+    try {
+      await initialize();
+      await plugin.cancelAll();
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(_seenIdsKey);
+      clearPendingTap();
+    } catch (error) {
+      debugPrint('[Notifications] logout cleanup failed: ${error.runtimeType}');
+      rethrow;
+    }
   }
 }

@@ -20,6 +20,7 @@ class _NotificationPreferencesScreenState
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -29,19 +30,21 @@ class _NotificationPreferencesScreenState
   }
 
   Future<void> _load() async {
+    if (_saving) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final categories = await _repository.getPreferences();
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration || _saving) return;
       setState(() {
         _categories = categories;
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration || _saving) return;
       setState(() {
         _loading = false;
         _error = 'تعذر تحميل تفضيلات الإشعارات. تحقق من اتصالك وحاول مجددًا.';
@@ -54,6 +57,7 @@ class _NotificationPreferencesScreenState
     final oldCategories = _categories;
     final category = Map<String, dynamic>.from(_categories[index]);
     category['enabled'] = enabled;
+    ++_loadGeneration;
     setState(() {
       _saving = true;
       _categories = [..._categories]..[index] = category;
@@ -75,7 +79,12 @@ class _NotificationPreferencesScreenState
       });
       AppToast.show(context, 'تعذر حفظ تفضيل الإشعارات', isError: true);
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _loading = false;
+        });
+      }
     }
   }
 

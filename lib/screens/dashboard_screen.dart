@@ -249,7 +249,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     try {
       final data = await ApiService().post({
         'action': 'getDashboardStats',
-        'token': widget.session['token'],
       });
       if (mounted && data['success'] == true) {
         final stats = data['stats'];
@@ -275,7 +274,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       final data = await ApiService().post({
         'action': 'getCustomerStatement',
         'customer_id': widget.session['customer_id'],
-        'token': widget.session['token'],
       });
       if (mounted && data['success'] == true) {
         setState(() {

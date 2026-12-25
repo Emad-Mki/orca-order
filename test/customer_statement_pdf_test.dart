@@ -49,4 +49,48 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('rejects missing or invalid financial values instead of printing zero',
+      () async {
+    final base = {
+      'customer': <String, dynamic>{},
+      'finalBalance': 0,
+      'statement': [
+        {
+          'debit': 0,
+          'credit': 0,
+          'balance': 0,
+        }
+      ],
+    };
+    final validZeroValues =
+        await CustomerStatementPdfScreen.buildForTesting(base);
+    expect(validZeroValues.length, greaterThan(1000));
+
+    await expectLater(
+      CustomerStatementPdfScreen.buildForTesting({
+        ...base,
+        'statement': [
+          {'debit': 'not-a-number', 'credit': 0, 'balance': 0}
+        ],
+      }),
+      throwsFormatException,
+    );
+    await expectLater(
+      CustomerStatementPdfScreen.buildForTesting({
+        ...base,
+        'statement': [
+          {'credit': 0, 'balance': 0}
+        ],
+      }),
+      throwsFormatException,
+    );
+    await expectLater(
+      CustomerStatementPdfScreen.buildForTesting({
+        ...base,
+        'finalBalance': double.infinity,
+      }),
+      throwsFormatException,
+    );
+  });
 }

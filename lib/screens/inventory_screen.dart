@@ -11,7 +11,6 @@ import '../widgets/product_skeleton_widget.dart';
 import '../widgets/stock_item_card.dart';
 import 'stock_history_screen.dart';
 import 'add_product_screen.dart';
-import 'homepage_screen.dart';
 import '../utils/permissions.dart';
 import '../utils/smart_product_search.dart';
 import '../utils/number_utils.dart';
@@ -54,7 +53,25 @@ class _InventoryScreenState extends State<InventoryScreen> {
   bool _shelfSaving = false;
   bool _leavingWithShelfDrafts = false;
   Future<void>? _fetchRequest;
-  final StockProvider _stock = StockProvider();
+  late final StockProvider _stock;
+
+  String get _stockDraftScope {
+    final userId = (widget.session['user_id'] ??
+            widget.session['customer_id'] ??
+            widget.session['id'] ??
+            widget.session['username'])
+        ?.toString()
+        .trim();
+    return jsonEncode([
+      AppConfig.environmentName,
+      AppConfig.apiUrl,
+      userId ?? '',
+      widget.session['role']?.toString() ?? '',
+      widget.session['warehouse_id']?.toString() ??
+          widget.session['branch_id']?.toString() ??
+          '',
+    ]);
+  }
 
   String get _shelfDraftsKey =>
       'inventory_shelf_location_drafts_${AppConfig.environmentName}_'
@@ -360,6 +377,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
+    _stock = StockProvider(storageScope: _stockDraftScope);
     _stock.addListener(_onStockChanged);
     _stock.restoreDraft();
     _fetchInventory();
@@ -376,9 +394,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 
   String _statusLabel(StockStatus status) => switch (status) {
-        StockStatus.out => 'نافد',
-        StockStatus.low => 'منخفض',
-        StockStatus.ok => 'متوفر',
+        StockStatus.out => 'الرصيد نافد',
+        StockStatus.low => 'رصيد منخفض',
+        StockStatus.ok => 'رصيد فعلي',
       };
 
   Color _statusColor(BuildContext context, StockStatus status) {
@@ -396,6 +414,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       'low' =>
         _stockStatusFor(quantity, minimum: p.minimumStock) == StockStatus.low,
       'out' => _stockStatusFor(quantity) == StockStatus.out,
+      'unavailable' => p.availableForSale <= 0,
       'reserved' => p.reservedQuantity > 0,
       'negative' => quantity < 0,
       _ => true,
@@ -478,10 +497,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     'المواد',
                     formatGroupedNumber(_products.length),
                     theme.colorScheme.primary),
-                _summaryTile(theme, 'منخفض', formatGroupedNumber(lowCount),
+                _summaryTile(theme, 'رصيد منخفض', formatGroupedNumber(lowCount),
                     Colors.orange.shade800),
-                _summaryTile(theme, 'نافد', formatGroupedNumber(outCount),
-                    theme.colorScheme.error),
+                _summaryTile(theme, 'الرصيد نافد',
+                    formatGroupedNumber(outCount), theme.colorScheme.error),
               ],
             ),
             if (values.isNotEmpty) ...[
@@ -501,8 +520,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
   Widget _buildStatusChips() {
     const filters = [
       ('all', 'الكل'),
-      ('low', 'منخفض'),
-      ('out', 'نافد'),
+      ('low', 'رصيد منخفض'),
+      ('out', 'الرصيد نافد'),
+      ('unavailable', 'غير متاح للبيع'),
       ('reserved', 'محجوز'),
       ('negative', 'سالب'),
     ];
@@ -542,8 +562,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
       'المجموعة الفرعية',
       'الكمية',
       'المحجوز',
-      'المتاح',
-      'الحالة',
+      'المتاح للبيع',
+      'حالة الرصيد الفعلي',
       if (includeShelfLocation) 'مكان الرف',
       if (showPrices) ...['السعر', 'العملة'],
     ];
@@ -942,9 +962,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         setDialogState(() => saving = true);
                         clientRequestId ??= ClientRequestId.create();
 
-                        final homeState =
-                            context.findAncestorStateOfType<HomePageState>();
-                        final session = homeState?.widget.session;
                         final pageContext = this.context;
                         final navigator = Navigator.of(context);
 
@@ -956,13 +973,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             'type': isAdding ? 'receipt' : 'adjustment',
                             'note': noteCtrl.text,
                             'client_request_id': clientRequestId,
-                            'username': session?['username'],
-                            'token': session?['token'],
                           });
 
                           navigator.pop();
                           await _refreshAfterInventoryMutation();
-                          AppToast.show(pageContext, 'تم تحديث المخزون');
+                          if (pageContext.mounted) {
+                            AppToast.show(pageContext, 'تم تحديث المخزون');
+                          }
                         } catch (e) {
                           if (e is! ApiException ||
                               (!e.transportFailure && !e.retryable)) {
@@ -1088,9 +1105,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         return;
                       }
                       setDialogState(() => saving = true);
-                      final homeState =
-                          context.findAncestorStateOfType<HomePageState>();
-                      final session = homeState?.widget.session;
                       final pageContext = this.context;
                       final navigator = Navigator.of(context);
                       try {
@@ -1101,18 +1115,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           'damaged_quantity': damaged,
                           'expected_inbound_quantity': inbound,
                           'note': noteController.text.trim(),
-                          'username': session?['username'],
-                          'token': session?['token'],
                         });
                         navigator.pop();
                         await _refreshAfterInventoryMutation();
-                        AppToast.show(pageContext, 'تم تحديث حالة المخزون');
+                        if (pageContext.mounted) {
+                          AppToast.show(pageContext, 'تم تحديث حالة المخزون');
+                        }
                       } catch (e) {
                         if (context.mounted) {
                           setDialogState(() => saving = false);
                         }
-                        AppToast.show(pageContext, 'تعذر تحديث المخزون: $e',
-                            isError: true);
+                        if (pageContext.mounted) {
+                          AppToast.show(pageContext, 'تعذر تحديث المخزون: $e',
+                              isError: true);
+                        }
                       }
                     },
               child: const Text('حفظ'),
@@ -1131,13 +1147,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 
   Future<void> _showReservationPolicyDialog() async {
-    final homeState = context.findAncestorStateOfType<HomePageState>();
-    final session = homeState?.widget.session;
     try {
       final response = await ApiService().post({
         'action': 'order_reservation_settings_get',
-        'username': session?['username'],
-        'token': session?['token'],
       });
       if (!mounted) return;
       final initialHours = int.tryParse(
@@ -1182,9 +1194,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
       await ApiService().post({
         'action': 'order_reservation_settings_update',
         'reservation_hours': hours,
-        'username': session?['username'],
-        'token': session?['token'],
       });
+      if (!mounted) return;
       AppToast.show(context, 'تم تحديث مدة الحجز إلى $hours ساعة');
     } catch (e) {
       if (!mounted) return;
@@ -1231,10 +1242,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     );
                 if (!mounted) return;
                 navigator.pop();
-                AppToast.show(pageContext, 'تم تحديث حد إعادة الطلب');
+                if (pageContext.mounted) {
+                  AppToast.show(pageContext, 'تم تحديث حد إعادة الطلب');
+                }
                 await _refreshAfterInventoryMutation();
               } catch (e) {
-                if (!mounted) return;
+                if (!pageContext.mounted) return;
                 AppToast.show(pageContext, 'تعذر تحديث الحد: $e',
                     isError: true);
               }
@@ -1282,25 +1295,23 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
               final navigator = Navigator.of(context);
               final pageContext = this.context;
-              final session = context
-                  .findAncestorStateOfType<HomePageState>()
-                  ?.widget
-                  .session;
               try {
                 await ApiService().post({
                   'action': 'createLowStockRequest',
                   'code': p.code,
                   'requested_qty': qty,
                   'note': noteCtrl.text,
-                  'username': session?['username'],
-                  'token': session?['token'],
                 });
                 if (!mounted) return;
                 navigator.pop();
-                AppToast.show(pageContext, 'تم إرسال طلب النواقص للمسؤول');
+                if (pageContext.mounted) {
+                  AppToast.show(pageContext, 'تم إرسال طلب النواقص للمسؤول');
+                }
               } catch (e) {
                 if (!mounted) return;
-                AppToast.show(pageContext, 'خطأ: $e', isError: true);
+                if (pageContext.mounted) {
+                  AppToast.show(pageContext, 'خطأ: $e', isError: true);
+                }
               }
             },
             child: const Text('إرسال الطلب'),

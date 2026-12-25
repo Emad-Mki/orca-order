@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import '../models/product.dart';
 import '../services/api_service.dart';
@@ -50,7 +51,7 @@ class ProductRepository {
 
       return _visibleProducts(products);
     } catch (e) {
-      print('Error fetching products: $e');
+      debugPrint('Error fetching products: $e');
       if (_apiService.token != requestToken) rethrow;
       if (forceRefresh) rethrow;
       final cachedProducts = await _localRepo.getProducts();
@@ -86,7 +87,7 @@ class ProductRepository {
 
       return items.map((item) => Product.fromJson(item)).toList();
     } catch (e) {
-      print('Error searching products: $e');
+      debugPrint('Error searching products: $e');
       // Fallback to local search
       return _searchLocalProducts(query);
     }
@@ -108,7 +109,7 @@ class ProductRepository {
               p.origin.toLowerCase().contains(lowerQuery))
           .toList();
     } catch (e) {
-      print('Error in local search: $e');
+      debugPrint('Error in local search: $e');
       return [];
     }
   }
@@ -124,7 +125,7 @@ class ProductRepository {
 
       return categories.map((c) => c.toString()).toList();
     } catch (e) {
-      print('Error fetching product categories: $e');
+      debugPrint('Error fetching product categories: $e');
       return [];
     }
   }

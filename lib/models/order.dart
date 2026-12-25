@@ -9,6 +9,8 @@ class Order {
   final String? customerPhone;
   final String status;
   final String currency;
+  final double? exchangeRateUsed;
+  final String? rateId;
   final int? currencyDecimals;
   final String? note;
   final String? accountantNotes;
@@ -51,8 +53,10 @@ class Order {
     required this.customerId,
     required this.customerName,
     this.customerPhone,
-    required this.status,
+    required String status,
     required this.currency,
+    this.exchangeRateUsed,
+    this.rateId,
     this.currencyDecimals,
     this.note,
     this.accountantNotes,
@@ -88,7 +92,7 @@ class Order {
     this.paymentTermDays,
     this.shipmentData,
     this.items,
-  });
+  }) : status = status.trim().toLowerCase();
 
   factory Order.fromMap(Map<String, dynamic> map) => Order.fromJson(map);
 
@@ -154,8 +158,11 @@ class Order {
         fallback: 'غير معروف',
       ),
       customerPhone: _nullableText(json['customer_phone']),
-      status: textValue(json['status']),
+      status: textValue(json['status']).trim().toLowerCase(),
       currency: textValue(json['currency'], fallback: 'USD'),
+      exchangeRateUsed: parseNullablePrice(
+          json['exchange_rate_used'] ?? json['exchange_rate']),
+      rateId: _nullableText(json['rate_id']),
       currencyDecimals: int.tryParse(
         json['currency_decimals']?.toString() ?? '',
       ),
@@ -214,6 +221,8 @@ class Order {
     String? customerPhone,
     String? status,
     String? currency,
+    double? exchangeRateUsed,
+    String? rateId,
     int? currencyDecimals,
     String? note,
     String? accountantNotes,
@@ -258,6 +267,8 @@ class Order {
       customerPhone: customerPhone ?? this.customerPhone,
       status: status ?? this.status,
       currency: currency ?? this.currency,
+      exchangeRateUsed: exchangeRateUsed ?? this.exchangeRateUsed,
+      rateId: rateId ?? this.rateId,
       currencyDecimals: currencyDecimals ?? this.currencyDecimals,
       note: note ?? this.note,
       accountantNotes: accountantNotes ?? this.accountantNotes,
@@ -325,6 +336,8 @@ class Order {
         'customer_phone': customerPhone,
         'status': status,
         'currency': currency,
+        'exchange_rate_used': exchangeRateUsed,
+        'rate_id': rateId,
         'currency_decimals': currencyDecimals,
         'note': note,
         'accountant_notes': accountantNotes,

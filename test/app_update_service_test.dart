@@ -24,7 +24,7 @@ Map<String, Object> _manifest({
       'https://github.com/Emad-Mki/Orca-Order-updates/releases/download/V1.0.0.03/app-release.apk',
   String sha256Value =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  String packageName = 'com.example.orca_order',
+  String packageName = 'com.orcallc.orca_order',
 }) {
   return {
     'schemaVersion': 1,
@@ -58,7 +58,7 @@ void main() {
           apkUrl:
               'https://github.com/Emad-Mki/Orca-Order-updates/releases/download/V1.0.0.01/app-release.apk',
         ),
-        expectedPackageName: 'com.example.orca_order',
+        expectedPackageName: 'com.orcallc.orca_order',
       );
 
       expect(
@@ -75,7 +75,7 @@ void main() {
             apkUrl:
                 'https://github.com/Emad-Mki/Orca-Order-updates/releases/download/V1.0.0.01/app-release.apk ',
           ),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
@@ -84,11 +84,11 @@ void main() {
     test('validates required and optional updates by numeric build', () {
       final optional = UpdateManifest.fromJson(
         _manifest(minimumSupportedBuild: 2),
-        expectedPackageName: 'com.example.orca_order',
+        expectedPackageName: 'com.orcallc.orca_order',
       );
       final required = UpdateManifest.fromJson(
         _manifest(minimumSupportedBuild: 3),
-        expectedPackageName: 'com.example.orca_order',
+        expectedPackageName: 'com.orcallc.orca_order',
       );
 
       expect(optional.buildNumber, 3);
@@ -101,14 +101,14 @@ void main() {
       expect(
         () => UpdateManifest.fromJson(
           _manifest(sha256Value: 'not-a-hash'),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
       expect(
         () => UpdateManifest.fromJson(
           _manifest(apkUrl: 'http://downloads.example.invalid/app.apk'),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
@@ -118,7 +118,7 @@ void main() {
             apkUrl:
                 'https://github.com/Emad-Mki/orca-order-updates/releases/latest/download/app-release.apk',
           ),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
@@ -128,14 +128,14 @@ void main() {
             apkUrl:
                 'https://github.com/Emad-Mki/orca-order-updates/releases/download/v1.0.0.03/orca.apk',
           ),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
       expect(
         () => UpdateManifest.fromJson(
           _manifest(packageName: 'com.other.app'),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
@@ -145,7 +145,7 @@ void main() {
       expect(
         () => UpdateManifest.fromJson(
           _manifest(buildNumber: 3, minimumSupportedBuild: 4),
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
@@ -156,18 +156,76 @@ void main() {
       expect(
         () => UpdateManifest.fromJson(
           incomplete,
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
       expect(
         () => UpdateManifest.fromJson(
           {..._manifest(), 'schemaVersion': 2},
-          expectedPackageName: 'com.example.orca_order',
+          expectedPackageName: 'com.orcallc.orca_order',
         ),
         throwsFormatException,
       );
     });
+  });
+
+  test('failed automatic checks retry after the shorter retry interval',
+      () async {
+    final directory =
+        await Directory.systemTemp.createTemp('orca-update-check-');
+    const pathProviderChannel = MethodChannel(
+      'plugins.flutter.io/path_provider',
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      pathProviderChannel,
+      (call) async => directory.path,
+    );
+    PackageInfo.setMockInitialValues(
+      appName: 'Orca Order',
+      packageName: AppConfig.androidPackageName,
+      version: '1.0.0.00',
+      buildNumber: '2',
+      buildSignature: '',
+    );
+    final now = DateTime.now();
+    final previousAttempt = now.subtract(
+        AppUpdateService.automaticRetryInterval + const Duration(minutes: 1));
+    final previousSuccess =
+        previousAttempt.subtract(const Duration(minutes: 1));
+    SharedPreferences.setMockInitialValues({
+      'orca_update.last_auto_check': previousAttempt.millisecondsSinceEpoch,
+      'orca_update.last_successful_check':
+          previousSuccess.millisecondsSinceEpoch,
+    });
+
+    final updater = AppUpdateService(
+      manifestUrl: 'https://127.0.0.1:1/manifest.json',
+    );
+    addTearDown(() async {
+      updater.dispose();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathProviderChannel, null);
+      await directory.delete(recursive: true);
+    });
+
+    await updater.initialize();
+    await HttpOverrides.runWithHttpOverrides(
+      updater.checkForUpdates,
+      _RealHttpOverrides(),
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(updater.status, AppUpdateStatus.error);
+    expect(
+      prefs.getInt('orca_update.last_auto_check'),
+      greaterThan(previousAttempt.millisecondsSinceEpoch),
+    );
+    expect(
+      prefs.getInt('orca_update.last_successful_check'),
+      previousSuccess.millisecondsSinceEpoch,
+    );
   });
 
   test(
@@ -186,7 +244,7 @@ void main() {
       );
       PackageInfo.setMockInitialValues(
         appName: 'Orca Order',
-        packageName: 'com.example.orca_order',
+        packageName: 'com.orcallc.orca_order',
         version: '1.0.0.00',
         buildNumber: '2',
         buildSignature: '',
@@ -204,7 +262,7 @@ void main() {
           'sizeBytes': 76561458,
           'releaseNotes': 'تحسينات جديدة وإصلاحات الأخطاء.',
           'publishedAt': '2026-11-14T06:10:01Z',
-          'packageName': 'com.example.orca_order',
+          'packageName': 'com.orcallc.orca_order',
         }),
       });
 

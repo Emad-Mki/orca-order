@@ -143,7 +143,8 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('تأكيد إعدادات البيع'),
         content: const Text(
-          'تُستخدم الإعدادات الجديدة للعمليات الجديدة ولا تعدّل العمليات السابقة.',
+          'حفظ الإعدادات لا يعيد كتابة قيم المستندات السابقة. وتُستخدم الدقة '
+          'والإعدادات الحالية في العمليات الجديدة وأي عمليات لاحقة على المستندات.',
         ),
         actions: [
           TextButton(

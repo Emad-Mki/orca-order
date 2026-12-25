@@ -97,9 +97,17 @@ class SalesInvoiceStore {
       if (!invoices.every(_valid)) {
         throw const FormatException('Invalid invoice snapshot');
       }
-      final rows = {
-        for (final row in await _read(file)) '${row['invoice_id']}': row
-      };
+      List<Map<String, dynamic>> existing;
+      try {
+        existing = await _read(file);
+      } on FormatException {
+        final quarantine = File(
+          '${file.path}.corrupt-${DateTime.now().microsecondsSinceEpoch}',
+        );
+        await file.rename(quarantine.path);
+        existing = [];
+      }
+      final rows = {for (final row in existing) '${row['invoice_id']}': row};
       for (final row in invoices) {
         rows['${row['invoice_id']}'] = row;
       }

@@ -14,70 +14,177 @@ class DraftsListScreen extends StatefulWidget {
   State<DraftsListScreen> createState() => _DraftsListScreenState();
 }
 
+class _RenameDraftDialog extends StatefulWidget {
+  final OrderDraft draft;
+  const _RenameDraftDialog({required this.draft});
+
+  @override
+  State<_RenameDraftDialog> createState() => _RenameDraftDialogState();
+}
+
+class _RenameDraftDialogState extends State<_RenameDraftDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.draft.customTitle ?? '');
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final draft = widget.draft;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final provider = context.read<DraftsProvider>();
+      await provider.saveDraft(OrderDraft(
+        id: draft.id,
+        customerId: draft.customerId,
+        customerName: draft.customerName,
+        updatedAt: DateTime.now(),
+        items: draft.items,
+        note: draft.note,
+        currency: draft.currency,
+        customTitle: _ctrl.text,
+        clientRequestId: draft.clientRequestId,
+      ));
+      if (!mounted) return;
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = context.read<DraftsProvider>().error ??
+            'تعذرت إعادة تسمية المسودة: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('إعادة تسمية المسودة'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _ctrl,
+            enabled: !_saving,
+            decoration: const InputDecoration(labelText: 'اسم المسودة'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
+        ElevatedButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('حفظ'),
+        ),
+      ],
+    );
+  }
+}
+
 class _DraftsListScreenState extends State<DraftsListScreen> {
+  bool _initialLoadPending = true;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<DraftsProvider>().loadDrafts();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await context.read<DraftsProvider>().loadDrafts();
+      if (mounted) setState(() => _initialLoadPending = false);
     });
   }
 
-  void _renameDraft(OrderDraft draft) {
-    final ctrl = TextEditingController(text: draft.customTitle ?? '');
-    showDialog(
+  Future<void> _renameDraft(OrderDraft draft) async {
+    await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('إعادة تسمية المسودة'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: 'اسم المسودة'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('إلغاء')),
-          ElevatedButton(
-            onPressed: () {
-              final newDraft = OrderDraft(
-                id: draft.id,
-                customerId: draft.customerId,
-                customerName: draft.customerName,
-                updatedAt: DateTime.now(),
-                items: draft.items,
-                note: draft.note,
-                currency: draft.currency,
-                customTitle: ctrl.text,
-                clientRequestId: draft.clientRequestId,
-              );
-              context.read<DraftsProvider>().saveDraft(newDraft);
-              Navigator.pop(context);
-            },
-            child: const Text('حفظ'),
-          ),
-        ],
-      ),
+      builder: (_) => _RenameDraftDialog(draft: draft),
     );
   }
 
-  void _confirmDelete(OrderDraft draft) {
-    showDialog(
+  Future<void> _confirmDelete(OrderDraft draft) async {
+    final draftId = draft.id;
+    if (draftId == null) return;
+    var deleting = false;
+    String? error;
+    await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حذف المسودة'),
-        content: const Text('هل أنت متأكد من حذف هذه المسودة نهائياً؟'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('إلغاء')),
-          TextButton(
-            onPressed: () {
-              context.read<DraftsProvider>().deleteDraft(draft.id!);
-              Navigator.pop(context);
-            },
-            child: const Text('حذف', style: TextStyle(color: Colors.red)),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Text('حذف المسودة'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('هل أنت متأكد من حذف هذه المسودة نهائياً؟'),
+                if (error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: deleting ? null : () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              TextButton(
+                onPressed: deleting
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          deleting = true;
+                          error = null;
+                        });
+                        final provider = context.read<DraftsProvider>();
+                        final deleted = await provider.deleteDraft(draftId);
+                        if (!dialogContext.mounted) return;
+                        if (deleted) {
+                          Navigator.pop(dialogContext);
+                          return;
+                        }
+                        setDialogState(() {
+                          deleting = false;
+                          error = provider.error ?? 'تعذر تأكيد حذف المسودة.';
+                        });
+                      },
+                child: deleting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('حذف', style: TextStyle(color: Colors.red)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -91,10 +198,39 @@ class _DraftsListScreenState extends State<DraftsListScreen> {
       ),
       body: Consumer<DraftsProvider>(
         builder: (context, provider, child) {
-          if (provider.isLoading) {
+          if (_initialLoadPending || provider.isLoading) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (provider.drafts.isEmpty) {
+          if (provider.drafts.isEmpty && provider.invalidDraftIds.isEmpty) {
+            if (provider.error != null) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.error_outline,
+                          size: 56, color: Theme.of(context).colorScheme.error),
+                      const SizedBox(height: 12),
+                      const Text('تعذر تحميل المسودات'),
+                      const SizedBox(height: 8),
+                      Text(
+                        provider.error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: provider.loadDrafts,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
             return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -107,11 +243,43 @@ class _DraftsListScreenState extends State<DraftsListScreen> {
             );
           }
 
+          final bannerCount = provider.error == null ? 0 : 1;
+          final invalidIds = provider.invalidDraftIds;
+          final invalidCount = invalidIds.length;
           return ListView.builder(
             padding: const EdgeInsets.all(8),
-            itemCount: provider.drafts.length,
+            itemCount: bannerCount + invalidCount + provider.drafts.length,
             itemBuilder: (context, index) {
-              final draft = provider.drafts[index];
+              if (index < bannerCount) {
+                return Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: ListTile(
+                    leading: const Icon(Icons.warning_amber_outlined),
+                    title: const Text('تعذر تحديث المسودات'),
+                    subtitle: Text(provider.error!),
+                    trailing: IconButton(
+                      tooltip: 'إعادة المحاولة',
+                      onPressed: provider.loadDrafts,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                  ),
+                );
+              }
+              final afterBanner = index - bannerCount;
+              if (afterBanner < invalidCount) {
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: ListTile(
+                    leading: const Icon(Icons.build_circle_outlined),
+                    title: Text(
+                        'مسودة تحتاج إصلاحًا (#${invalidIds[afterBanner]})'),
+                    subtitle: const Text(
+                        'بياناتها غير صالحة. لم تُحذف تلقائيًا؛ تواصل مع الدعم لإصلاحها.'),
+                  ),
+                );
+              }
+              final draft = provider.drafts[afterBanner - invalidCount];
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(

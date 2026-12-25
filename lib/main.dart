@@ -12,6 +12,7 @@ import 'package:toastification/toastification.dart';
 import 'core/app_toast.dart';
 import 'providers/image_scan_provider.dart';
 import 'providers/notification_provider.dart';
+import 'providers/currency_provider.dart';
 import 'repositories/repositories.dart';
 import 'screens/screens.dart';
 import 'providers/providers.dart';
@@ -475,6 +476,7 @@ class OrcaAppState extends State<OrcaApp>
   }
 
   Future<void> _logout() async {
+    FcmService.instance.clearUserSession();
     unawaited(_imageScan.clearAll());
     if (mounted) {
       DeepLinkService.clearSession();
@@ -519,6 +521,7 @@ class OrcaAppState extends State<OrcaApp>
                 }
                 return authProvider;
               }),
+              ChangeNotifierProvider(create: (_) => CurrencyProvider()),
               ChangeNotifierProvider(
                   create: (_) => OrdersProvider(_orderRepository)),
               ChangeNotifierProvider(

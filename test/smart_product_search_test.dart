@@ -7,6 +7,7 @@ Product product({
   required String name,
   String group = '',
   String origin = '',
+  String? barcode,
 }) {
   return Product(
     code: code,
@@ -14,6 +15,7 @@ Product product({
     category: group,
     group: group,
     origin: origin,
+    barcode: barcode,
     unit: 'قطعة',
     price: 1,
   );
@@ -36,6 +38,13 @@ void main() {
     expect(index.search('مسكة مارسيدس'), contains(handle));
     expect(index.search('مس با ما').first, handle);
     expect(index.search('مارسيدس مسكة').first, handle);
+  });
+
+  test('finds a valid token assignment when a greedy choice would fail', () {
+    final candidate = product(code: 'P-1', name: 'abcd abc');
+    final index = SmartProductSearchIndex([candidate]);
+
+    expect(index.search('ab cd'), [candidate]);
   });
 
   test('normalizes Arabic letters, diacritics and Arabic numerals', () {
@@ -63,5 +72,30 @@ void main() {
     expect(index.search('MS-1').first, exactCode);
     expect(index.search('مسكة باب'), [nameMatch]);
     expect(index.search('مجهول'), isEmpty);
+  });
+
+  test('preserves barcode through JSON serialization', () {
+    final original = product(
+      code: 'ITEM-1',
+      name: 'منتج',
+      barcode: '8691234567890',
+    );
+
+    final restored = Product.fromJson(original.toJson());
+
+    expect(restored.barcode, original.barcode);
+  });
+
+  test('matches exact and partial barcode queries', () {
+    final withBarcode = product(
+      code: 'ITEM-1',
+      name: 'منتج مختلف',
+      barcode: '8691234567890',
+    );
+    final nameMatch = product(code: 'ITEM-2', name: '869123');
+    final index = SmartProductSearchIndex([nameMatch, withBarcode]);
+
+    expect(index.search('8691234567890').first, withBarcode);
+    expect(index.search('86912345').first, withBarcode);
   });
 }

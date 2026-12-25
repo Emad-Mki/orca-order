@@ -23,6 +23,7 @@ class _PreparationOrdersScreenState extends State<PreparationOrdersScreen> {
   bool _isLoading = false;
   String? _error;
   String _selectedFilter = 'all'; // all, approved, preparing, prepared
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -39,43 +40,55 @@ class _PreparationOrdersScreenState extends State<PreparationOrdersScreen> {
 
   /// جلب طلبات التحضير من الخادم
   Future<void> _loadOrders() async {
+    if (_isLoading) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
     try {
-      // جلب الطلبات بالحالات المتعلقة بالتجهيز
       final preparationStatuses = ['approved', 'preparing', 'prepared'];
-      final List<Order> allPreparationOrders = [];
-
-      for (var status in preparationStatuses) {
+      final failures = <String, Object>{};
+      final allPreparationOrders = <Order>[];
+      for (final status in preparationStatuses) {
         try {
-          final orders = await _orderRepository.getOrders(status: status);
-          allPreparationOrders.addAll(orders);
+          allPreparationOrders
+              .addAll(await _orderRepository.getOrders(status: status));
+          final fetchError = _orderRepository.lastFetchError;
+          if (fetchError != null) {
+            failures[status] = fetchError;
+          }
         } catch (e) {
-          print('Error fetching $status orders: $e');
+          failures[status] = e;
         }
       }
+      if (!mounted || generation != _loadGeneration) return;
 
-      // إزالة التكرارات بناءً على orderId
       final uniqueOrders = <String, Order>{};
-      for (var order in allPreparationOrders) {
+      for (final order in allPreparationOrders) {
         uniqueOrders[order.orderId] = order;
       }
 
       setState(() {
         _allOrders = uniqueOrders.values.toList();
-        _filterOrders();
+        _error = failures.isEmpty
+            ? null
+            : failures.length == preparationStatuses.length
+                ? 'تعذر تحميل طلبات التحضير. ${failures.entries.map((entry) => '${entry.key}: ${entry.value}').join('؛ ')}'
+                : 'تعذر تحميل بعض طلبات التحضير (${failures.keys.join('، ')}). قد تكون القائمة غير مكتملة.';
       });
+      _filterOrders();
     } catch (e) {
-      setState(() {
-        _error = 'فشل تحميل طلبات التحضير: ${e.toString()}';
-      });
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _error = 'فشل تحميل طلبات التحضير: ${e.toString()}';
+        });
+      }
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -106,9 +119,9 @@ class _PreparationOrdersScreenState extends State<PreparationOrdersScreen> {
       return dateB.compareTo(dateA);
     });
 
-    setState(() {
-      _filteredOrders = filtered;
-    });
+    if (mounted) {
+      setState(() => _filteredOrders = filtered);
+    }
   }
 
   /// تحديث الفلتر المختار
@@ -189,11 +202,41 @@ class _PreparationOrdersScreenState extends State<PreparationOrdersScreen> {
 
           const SizedBox(height: 16),
 
+          if (_error != null && _allOrders.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Material(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.warning_amber, color: theme.colorScheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: TextStyle(
+                              color: theme.colorScheme.onErrorContainer),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _isLoading ? null : _loadOrders,
+                        icon: const Icon(Icons.refresh),
+                        tooltip: 'إعادة المحاولة',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           // عرض القائمة
           Expanded(
             child: _isLoading && _filteredOrders.isEmpty
                 ? const Center(child: CircularProgressIndicator())
-                : _error != null && _filteredOrders.isEmpty
+                : _error != null && _allOrders.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -228,7 +271,9 @@ class _PreparationOrdersScreenState extends State<PreparationOrdersScreen> {
                                 ),
                                 const SizedBox(height: 16),
                                 Text(
-                                  'لا توجد طلبات تحضير',
+                                  _allOrders.isEmpty
+                                      ? 'لا توجد طلبات تحضير'
+                                      : 'لا توجد طلبات تطابق البحث أو الفلتر',
                                   style: TextStyle(
                                     fontSize: 18,
                                     color: theme.colorScheme.onSurfaceVariant,
@@ -236,7 +281,9 @@ class _PreparationOrdersScreenState extends State<PreparationOrdersScreen> {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  'الطلبات المعتمدة ستظهر هنا',
+                                  _allOrders.isEmpty
+                                      ? 'الطلبات المعتمدة ستظهر هنا'
+                                      : 'جرّب تغيير البحث أو الفلتر المختار',
                                   style: TextStyle(
                                     fontSize: 14,
                                     color: theme.colorScheme.onSurfaceVariant,

@@ -34,6 +34,44 @@ class _ControlledRepository extends LocalRepository {
   Future<List<OrderDraft>> getAllDrafts() async => [];
 }
 
+class _DraftStateRepository extends LocalRepository {
+  _DraftStateRepository(super.db);
+
+  bool failRead = false;
+
+  @override
+  Future<List<OrderDraft>> getAllDrafts() async {
+    if (failRead) throw StateError('read failed');
+    return [_draft('existing')];
+  }
+
+  @override
+  // Keep the draft present to simulate a deletion that did not take effect.
+  Future<void> deleteDraft(int id) => Future<void>.value();
+}
+
+class _DelayedReadRepository extends LocalRepository {
+  _DelayedReadRepository(super.db);
+
+  final staleRead = Completer<List<OrderDraft>>();
+  bool delayNextRead = true;
+  bool deleted = false;
+
+  @override
+  Future<List<OrderDraft>> getAllDrafts() {
+    if (delayNextRead) {
+      delayNextRead = false;
+      return staleRead.future;
+    }
+    return Future.value(deleted ? [] : [_draft('existing')]);
+  }
+
+  @override
+  Future<void> deleteDraft(int id) async {
+    deleted = true;
+  }
+}
+
 OrderDraft _draft(String note) => OrderDraft(
       id: 1,
       customerId: '',
@@ -71,6 +109,50 @@ void main() {
     await oldWrite;
     await rejected;
     expect(repo.writes, ['old']);
+    provider.dispose();
+    await db.close();
+  });
+
+  test('load failure is retained for the screen to display', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final repo = _DraftStateRepository(db)..failRead = true;
+    final provider = DraftsProvider(repo);
+
+    await provider.loadDrafts();
+
+    expect(provider.drafts, isEmpty);
+    expect(provider.error, contains('read failed'));
+    expect(provider.isLoading, isFalse);
+    provider.dispose();
+    await db.close();
+  });
+
+  test('delete reports success only after the draft disappears', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final repo = _DraftStateRepository(db);
+    final provider = DraftsProvider(repo);
+
+    await provider.loadDrafts();
+    await provider.deleteDraft(1);
+
+    expect(provider.drafts, hasLength(1));
+    expect(provider.error, contains('تعذر حذف المسودة'));
+    provider.dispose();
+    await db.close();
+  });
+
+  test('stale concurrent load cannot restore a deleted draft', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final repo = _DelayedReadRepository(db);
+    final provider = DraftsProvider(repo);
+
+    final staleLoad = provider.loadDrafts();
+    await provider.deleteDraft(1);
+    repo.staleRead.complete([_draft('existing')]);
+    await staleLoad;
+
+    expect(provider.drafts, isEmpty);
+    expect(provider.error, isNull);
     provider.dispose();
     await db.close();
   });

@@ -67,8 +67,11 @@ class AuditLogDetailScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    entry.description.isNotEmpty ? entry.description : entry.action,
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                    entry.safeDescription.isNotEmpty
+                        ? entry.safeDescription
+                        : entry.action,
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -77,8 +80,12 @@ class AuditLogDetailScreen extends StatelessWidget {
                     children: [
                       _tag(auditModuleLabel(entry.module), scheme.primary),
                       _tag(
-                        entry.isFailed ? 'فشل' : 'نجاح',
-                        entry.isFailed ? scheme.error : Colors.green,
+                        entry.outcomeLabel,
+                        entry.isFailed
+                            ? scheme.error
+                            : entry.isSuccess
+                                ? Colors.green
+                                : scheme.onSurfaceVariant,
                       ),
                       if (entry.isSensitive) _tag('حساسة', Colors.orange),
                     ],
@@ -101,7 +108,8 @@ class AuditLogDetailScreen extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+        style:
+            TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -200,7 +208,7 @@ class AuditLogDetailScreen extends StatelessWidget {
 
   /// يعرض القيم الخام عند عدم قدرتها على التحويل إلى خرائط
   Widget _rawValues(BuildContext context) {
-    if (entry.oldValue.isEmpty && entry.newValue.isEmpty) {
+    if (entry.safeOldValue.isEmpty && entry.safeNewValue.isEmpty) {
       return const SizedBox.shrink();
     }
     return Card(
@@ -209,8 +217,8 @@ class AuditLogDetailScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _infoRow(context, 'القيمة القديمة', entry.oldValue),
-            _infoRow(context, 'القيمة الجديدة', entry.newValue),
+            _infoRow(context, 'القيمة القديمة', entry.safeOldValue),
+            _infoRow(context, 'القيمة الجديدة', entry.safeNewValue),
           ],
         ),
       ),
@@ -232,14 +240,15 @@ class AuditLogDetailScreen extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               child: Column(
                 children: [
-                  _infoRow(context, 'المستخدم', entry.userName),
+                  _infoRow(context, 'المستخدم', entry.safeUserName),
                   _infoRow(context, 'الدور', auditRoleLabel(entry.role)),
                   _infoRow(context, 'الوقت', entry.timestampDisplay),
-                  _infoRow(context, 'الكيان', entry.entityLabel),
+                  _infoRow(context, 'الكيان', entry.safeEntityLabel),
                   _infoRow(context, 'رقم الكيان', entry.entityId),
                   _infoRow(context, 'الإصدار', entry.appVersion),
                   _infoRow(context, 'المعرّف', entry.logId),
-                  if (entry.notes.isNotEmpty) _infoRow(context, 'ملاحظات', entry.notes),
+                  if (entry.safeNotes.isNotEmpty)
+                    _infoRow(context, 'ملاحظات', entry.safeNotes),
                 ],
               ),
             ),
@@ -247,7 +256,10 @@ class AuditLogDetailScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             'القيم قبل وبعد التعديل',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(context)
+                .textTheme
+                .titleSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
           _diffTable(context),
@@ -257,7 +269,9 @@ class AuditLogDetailScreen extends StatelessWidget {
               onPressed: () => _openEntity(context),
               icon: const Icon(Icons.open_in_new),
               label: Text(
-                entry.entity == 'Orders' ? 'الذهاب إلى الطلب' : 'الذهاب إلى كشف العميل',
+                entry.entity == 'Orders'
+                    ? 'الذهاب إلى الطلب'
+                    : 'الذهاب إلى كشف العميل',
               ),
             ),
           ],

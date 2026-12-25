@@ -305,9 +305,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
       if (!mounted) return;
       final rawBalance = response['finalBalance'];
-      final balance = rawBalance is num
-          ? rawBalance.toDouble()
-          : double.tryParse(rawBalance?.toString() ?? '0') ?? 0;
+      final parsedBalance = tryParseFormattedNumber(rawBalance);
+      final needsReview = response['needs_manual_review'] == true ||
+          parsedBalance == null ||
+          !parsedBalance.isFinite;
+      final balance = needsReview ? 0 : parsedBalance;
       if (!await preferences.setString(reminderKey, dateKey)) {
         throw StateError('تعذر حفظ تاريخ عرض رسالة الرصيد');
       }
@@ -348,19 +350,25 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   Row(
                     children: [
                       Icon(
-                        balance > 0
-                            ? Icons.account_balance_wallet_outlined
-                            : Icons.shopping_bag_outlined,
-                        color: balance > 0
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.tertiary,
+                        needsReview
+                            ? Icons.warning_amber_outlined
+                            : balance > 0
+                                ? Icons.account_balance_wallet_outlined
+                                : Icons.shopping_bag_outlined,
+                        color: needsReview
+                            ? theme.colorScheme.error
+                            : balance > 0
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.tertiary,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          balance > 0
-                              ? 'إجمالي الرصيد المتبقّي عليك'
-                              : 'تذكير بالطلب',
+                          needsReview
+                              ? 'الرصيد يحتاج إلى مراجعة'
+                              : balance > 0
+                                  ? 'إجمالي الرصيد المتبقّي عليك'
+                                  : 'تذكير بالطلب',
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
@@ -374,7 +382,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  if (balance > 0)
+                  if (needsReview)
+                    Text(
+                      'لا يمكن تأكيد الرصيد الآن. راجع كشف الحساب لمعرفة التفاصيل.',
+                      style: theme.textTheme.bodyLarge,
+                    )
+                  else if (balance > 0)
                     Text(
                       formatMoney(balance, currency: 'USD'),
                       style: theme.textTheme.headlineSmall?.copyWith(
@@ -390,7 +403,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      if (balance > 0)
+                      if (balance > 0 || needsReview)
                         Expanded(
                           child: FilledButton.icon(
                             onPressed: () {
@@ -652,11 +665,15 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(InventoryScreen(session: widget.session))),
         _buildMenuOption(Icons.input, 'الاستلامات',
             () => _navigate(InventoryReceiptsScreen(session: widget.session))),
-        _buildMenuOption(Icons.fact_check, 'الجرد',
+        _buildMenuOption(Icons.swap_horiz, 'حركات المخزون',
             () => _navigate(const InventoryMovementsScreen())),
-        _buildMenuOption(Icons.receipt_long, 'الفواتير',
+        _buildMenuOption(Icons.mark_email_unread_outlined, 'الطلبات الجديدة',
             () => _navigate(const NewOrdersListScreen())),
-        _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
+        _buildMenuOption(Icons.history, 'سجل الطلبات',
+            () => _navigate(OrdersScreen(session: widget.session))),
+        _buildMenuOption(Icons.price_check, 'قائمة التسعير',
+            () => _navigate(PricingQueueScreen(session: widget.session))),
+        _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات المرحلة',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
         _buildMenuOption(Icons.payments, 'سندات القبض والدفع',
             () => _navigate(PaymentsScreen(session: widget.session))),
@@ -687,13 +704,17 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(InventoryScreen(session: widget.session))),
         _buildMenuOption(Icons.input, 'الاستلامات',
             () => _navigate(InventoryReceiptsScreen(session: widget.session))),
-        _buildMenuOption(Icons.fact_check, 'الجرد',
+        _buildMenuOption(Icons.swap_horiz, 'حركات المخزون',
             () => _navigate(const InventoryMovementsScreen())),
-        _buildMenuOption(Icons.receipt_long, 'الفواتير',
+        _buildMenuOption(Icons.mark_email_unread_outlined, 'الطلبات الجديدة',
             () => _navigate(const NewOrdersListScreen())),
+        _buildMenuOption(Icons.history, 'سجل الطلبات',
+            () => _navigate(OrdersScreen(session: widget.session))),
+        _buildMenuOption(Icons.price_check, 'قائمة التسعير',
+            () => _navigate(PricingQueueScreen(session: widget.session))),
         _buildMenuOption(Icons.assessment, 'التقارير',
             () => _navigate(ReportsScreen(session: widget.session))),
-        _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
+        _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات المرحلة',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
         _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
             () => _navigate(const SalesReturnsScreen())),
@@ -708,11 +729,15 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       options.addAll([
         _buildMenuOption(Icons.people, 'العملاء',
             () => _navigate(CustomersScreen(session: widget.session))),
-        _buildMenuOption(Icons.receipt_long, 'الفواتير',
+        _buildMenuOption(Icons.mark_email_unread_outlined, 'الطلبات الجديدة',
             () => _navigate(const NewOrdersListScreen())),
+        _buildMenuOption(Icons.history, 'سجل الطلبات',
+            () => _navigate(OrdersScreen(session: widget.session))),
+        _buildMenuOption(Icons.price_check, 'قائمة التسعير',
+            () => _navigate(PricingQueueScreen(session: widget.session))),
         _buildMenuOption(Icons.payments, 'سندات القبض والدفع',
             () => _navigate(PaymentsScreen(session: widget.session))),
-        _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات',
+        _buildMenuOption(Icons.point_of_sale, 'فواتير المبيعات المرحلة',
             () => _navigate(SalesInvoicesScreen(session: widget.session))),
         _buildMenuOption(Icons.assignment_return, 'مرتجعات المبيعات',
             () => _navigate(const SalesReturnsScreen())),

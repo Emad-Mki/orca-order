@@ -1,55 +1,110 @@
+import 'package:flutter/foundation.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
 import '../services/database_service.dart';
 import 'local_repository.dart';
+
+class CustomerRefreshException implements Exception {
+  final List<Customer> cachedCustomers;
+  final Object cause;
+
+  const CustomerRefreshException({
+    required this.cachedCustomers,
+    required this.cause,
+  });
+
+  @override
+  String toString() => cause.toString();
+}
+
+enum CustomerDataSource { cache, server }
 
 /// مستودع العملاء
 /// مسؤول عن جلب بيانات العملاء وكشف الحساب
 class CustomerRepository {
   final ApiService _apiService = ApiService();
   final AppDatabase? _db;
+  final Future<Map<String, dynamic>> Function() _fetchCustomers;
+  String? lastCacheWriteError;
+  String? lastRefreshError;
+  DateTime? lastFetchedAt;
+  CustomerDataSource? lastDataSource;
 
-  CustomerRepository({AppDatabase? db}) : _db = db;
+  CustomerRepository({
+    AppDatabase? db,
+    Future<Map<String, dynamic>> Function()? fetchCustomers,
+  })  : _db = db,
+        _fetchCustomers =
+            fetchCustomers ?? ApiService().customers.getCustomers;
 
   /// جلب قائمة العملاء
   Future<List<Customer>> getCustomers({bool forceRefresh = false}) async {
+    lastCacheWriteError = null;
+    lastRefreshError = null;
+    lastDataSource = null;
     final requestToken = _apiService.token;
-    if (!forceRefresh && _db != null) {
-      final localCustomers = await LocalRepository(_db).getCustomers();
-      if (_apiService.token != requestToken) {
-        throw StateError('تغير الحساب أثناء تحميل العملاء');
+    List<Customer>? cachedCustomers;
+    if (_db != null) {
+      try {
+        cachedCustomers = await LocalRepository(_db).getCustomers();
+        if (_apiService.token != requestToken) {
+          throw StateError('تغير الحساب أثناء تحميل العملاء');
+        }
+        if (!forceRefresh && cachedCustomers.isNotEmpty) {
+          lastDataSource = CustomerDataSource.cache;
+          lastFetchedAt = await LocalRepository(_db).getLastSync('customers');
+          return cachedCustomers;
+        }
+      } catch (e) {
+        if (_apiService.token != requestToken) rethrow;
+        debugPrint('Customer cache read failed: $e');
       }
-      if (localCustomers.isNotEmpty) return localCustomers;
     }
 
+    late final List<Customer> customers;
     try {
-      final response = await _apiService.customers.getCustomers();
+      final response = await _fetchCustomers();
       if (_apiService.token != requestToken) {
         throw StateError('تغير الحساب أثناء تحميل العملاء');
       }
-      final List data = response['customers'] ?? response['data'] ?? [];
-      final customers = data.map((item) => Customer.fromJson(item)).toList();
-
-      if (_db != null) {
+      final data = response['customers'] ?? response['data'];
+      if (data is! List) {
+        throw const FormatException('استجابة قائمة العملاء غير صالحة');
+      }
+      customers = data.map((item) {
+        if (item is! Map) {
+          throw const FormatException('تحتوي قائمة العملاء على سجل غير صالح');
+        }
+        return Customer.fromJson(Map<String, dynamic>.from(item));
+      }).toList();
+    } catch (e) {
+      debugPrint('Error fetching customers: $e');
+      if (_apiService.token != requestToken) rethrow;
+      lastRefreshError = e.toString();
+      throw CustomerRefreshException(
+        cachedCustomers: cachedCustomers ?? const [],
+        cause: e,
+      );
+    }
+    if (_db != null) {
+      try {
         await LocalRepository(_db).saveCustomers(customers);
         await LocalRepository(_db).updateLastSync('customers');
+      } catch (e) {
+        lastCacheWriteError = e.toString();
+        debugPrint('Failed to cache refreshed customers: $e');
       }
-
-      return customers;
-    } catch (e) {
-      print('Error fetching customers: $e');
-      if (_apiService.token != requestToken) rethrow;
-      if (_db != null) {
-        return await LocalRepository(_db).getCustomers();
-      }
-      rethrow;
     }
+    lastDataSource = CustomerDataSource.server;
+    lastFetchedAt = DateTime.now();
+    return customers;
   }
 
   /// جلب عميل بواسطة المعرف
-  Future<Customer?> getCustomerById(String customerId) async {
+  Future<Customer?> getCustomerById(String customerId,
+      {bool forceRefresh = false}) async {
     // يمكن تنفيذها عبر جلب كل العملاء أو طلب خاص
-    final customers = await getCustomers();
+    final customers = await getCustomers(forceRefresh: forceRefresh);
     try {
       return customers.firstWhere((c) => c.id == customerId);
     } catch (e) {
@@ -57,8 +112,9 @@ class CustomerRepository {
     }
   }
 
-  /// جلب كشف حساب العميل
-  Future<BalanceInfo?> getCustomerStatement(String customerId) async {
+  /// جلب حركات كشف حساب العميل
+  Future<List<Map<String, dynamic>>> getCustomerStatement(
+      String customerId) async {
     try {
       final response =
           await _apiService.customers.getCustomerStatement(customerId);
@@ -67,20 +123,27 @@ class CustomerRepository {
         throw Exception(response['error'] ?? 'فشل جلب كشف الحساب');
       }
 
-      final data = response['statement'] ?? response['data'] ?? {};
-      return BalanceInfo.fromJson(data);
+      return parseCustomerStatement(response);
     } catch (e) {
-      print('Error fetching customer statement: $e');
+      debugPrint('Error fetching customer statement: $e');
       rethrow;
     }
   }
 
-  /// تحديث رصيد العميل (تجريبي)
-  Future<Customer> updateCustomerBalance(
-      String customerId, double newBalance) async {
-    final response = await _apiService.customers
-        .updateCustomer(customerId, {'balance': newBalance});
-    return Customer.fromJson(response['customer'] ?? response['data']);
+  @visibleForTesting
+  static List<Map<String, dynamic>> parseCustomerStatement(
+      Map<String, dynamic> response) {
+    final statement = response['statement'] ?? response['data'];
+    if (statement is! List) {
+      throw const FormatException(
+          'استجابة كشف الحساب لا تحتوي على قائمة حركات');
+    }
+    return statement.map((row) {
+      if (row is! Map) {
+        throw const FormatException('حركة كشف الحساب ليست كائن بيانات صالحًا');
+      }
+      return Map<String, dynamic>.from(row);
+    }).toList();
   }
 
   /// تسجيل دفعة

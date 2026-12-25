@@ -35,6 +35,15 @@ void main() {
     expect(order.isRead, isFalse);
   });
 
+  test('normalizes order status when constructed from API data', () {
+    final order = Order.fromJson({
+      'order_id': 'ORD-1',
+      'status': '  ShIpPiNg  ',
+    });
+
+    expect(order.status, 'shipping');
+  });
+
   test('accounting invoice numbers are preserved from text or numeric cells',
       () {
     final legacyOrder = Order.fromJson({'order_id': 'OLD-1'});

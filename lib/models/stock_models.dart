@@ -20,7 +20,10 @@ Map<String, dynamic> _asMap(dynamic value) {
 
 List<Map<String, dynamic>> _asMapList(dynamic value) {
   if (value is! List) return const [];
-  return value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  return value
+      .whereType<Map>()
+      .map((e) => Map<String, dynamic>.from(e))
+      .toList();
 }
 
 /// حالة المخزون كما يحسبها الخادم
@@ -162,6 +165,19 @@ enum StockOperation {
         return StockOperation.set;
     }
   }
+
+  static StockOperation parseDraft(dynamic value) {
+    switch (value?.toString()) {
+      case 'set':
+        return StockOperation.set;
+      case 'add':
+        return StockOperation.add;
+      case 'subtract':
+        return StockOperation.subtract;
+      default:
+        throw FormatException('Unknown stock operation: $value');
+    }
+  }
 }
 
 /// سطر في سلة التعديلات المحلية (مسودة)
@@ -173,6 +189,7 @@ class StockDraftLine {
   final String reason;
   final double baseQuantity;
   final int expectedVersion;
+  final String targetField;
 
   const StockDraftLine({
     required this.code,
@@ -182,6 +199,7 @@ class StockDraftLine {
     required this.reason,
     required this.baseQuantity,
     required this.expectedVersion,
+    this.targetField = 'physical_quantity',
   });
 
   /// الكمية الناتجة عن هذا السطر على الواجهة (تقديرية، الخادم هو المرجع)
@@ -202,6 +220,7 @@ class StockDraftLine {
     StockOperation? operation,
     double? quantity,
     String? reason,
+    String? targetField,
   }) {
     return StockDraftLine(
       code: code,
@@ -211,6 +230,7 @@ class StockDraftLine {
       reason: reason ?? this.reason,
       baseQuantity: baseQuantity,
       expectedVersion: expectedVersion,
+      targetField: targetField ?? this.targetField,
     );
   }
 
@@ -219,8 +239,10 @@ class StockDraftLine {
         'code': code,
         'operation': operation.wire,
         'quantity': quantity,
+        'base_quantity': baseQuantity,
         'expected_version': expectedVersion,
         'reason': reason,
+        'target_field': targetField,
       };
 
   Map<String, dynamic> toJson() => {
@@ -231,17 +253,40 @@ class StockDraftLine {
         'reason': reason,
         'base_quantity': baseQuantity,
         'expected_version': expectedVersion,
+        'target_field': targetField,
       };
 
   factory StockDraftLine.fromJson(Map<String, dynamic> json) {
+    String requiredText(String key) {
+      final value = json[key]?.toString().trim() ?? '';
+      if (value.isEmpty) throw FormatException('Missing stock draft $key');
+      return value;
+    }
+
+    double requiredFiniteNumber(String key) {
+      final value = json[key];
+      final parsed =
+          value is num ? value.toDouble() : double.tryParse('$value');
+      if (parsed == null || !parsed.isFinite) {
+        throw FormatException('Invalid stock draft $key');
+      }
+      return parsed;
+    }
+
+    final version = json['expected_version'];
+    if (version is! int || version < 0) {
+      throw const FormatException('Invalid stock draft expected_version');
+    }
+
     return StockDraftLine(
-      code: json['code']?.toString() ?? '',
-      name: json['name']?.toString() ?? '',
-      operation: StockOperation.parse(json['operation']),
-      quantity: _toDouble(json['quantity']),
-      reason: json['reason']?.toString() ?? '',
-      baseQuantity: _toDouble(json['base_quantity']),
-      expectedVersion: _toInt(json['expected_version']),
+      code: requiredText('code'),
+      name: requiredText('name'),
+      operation: StockOperation.parseDraft(json['operation']),
+      quantity: requiredFiniteNumber('quantity'),
+      reason: requiredText('reason'),
+      baseQuantity: requiredFiniteNumber('base_quantity'),
+      expectedVersion: version,
+      targetField: json['target_field']?.toString() ?? 'physical_quantity',
     );
   }
 }
@@ -365,8 +410,9 @@ class StockBatchOutcome {
       status: json['status']?.toString() ?? '',
       batchId: json['batch_id']?.toString() ?? '',
       errors: _asMapList(json['errors']).map(StockBatchError.fromJson).toList(),
-      conflicts:
-          _asMapList(json['conflicts']).map(StockBatchConflict.fromJson).toList(),
+      conflicts: _asMapList(json['conflicts'])
+          .map(StockBatchConflict.fromJson)
+          .toList(),
       applied:
           _asMapList(json['applied']).map(StockAppliedLine.fromJson).toList(),
       duplicate: json['duplicate'] == true,

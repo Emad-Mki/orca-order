@@ -10,6 +10,7 @@ import '../screens/product_detail_screen.dart';
 import '../screens/customer_statement_screen.dart';
 import '../screens/sales_invoices_screen.dart';
 import '../services/api_service.dart';
+import 'notification_read_events.dart';
 import '../utils/app_toast.dart';
 import '../utils/permissions.dart';
 import 'guide_coordinator.dart';
@@ -53,18 +54,18 @@ class DeepLinkService {
     bool markRead = true,
   }) async {
     _pendingNotification = Map<String, dynamic>.from(data);
-    final notificationId = data['notification_id']?.toString().trim() ??
-        data['id']?.toString().trim();
-    if (markRead && notificationId != null && notificationId.isNotEmpty) {
-      unawaited(_markNotificationRead(notificationId));
-    }
     GuideCoordinator.interrupt();
     await resumePendingNotification();
   }
 
   static Future<void> _markNotificationRead(String notificationId) async {
+    final userId = ApiService().currentUser?['user_id']?.toString() ?? '';
     try {
       await ApiService().notifications.markRead(notificationId);
+      NotificationReadEvents.publish(
+        notificationId: notificationId,
+        userId: userId,
+      );
     } catch (error) {
       debugPrint('Unable to mark opened notification as read: $error');
     }
@@ -101,6 +102,14 @@ class DeepLinkService {
       );
       return;
     }
+
+    // Mark as read only AFTER validating session and permissions.
+    final notificationId = data['notification_id']?.toString().trim() ??
+        data['id']?.toString().trim();
+    if (notificationId != null && notificationId.isNotEmpty) {
+      unawaited(_markNotificationRead(notificationId));
+    }
+
     final uri = Uri.tryParse(notification.deepLink);
     if (uri == null || uri.hasScheme || uri.hasAuthority) {
       AppToast.hide();

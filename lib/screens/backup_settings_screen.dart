@@ -12,11 +12,13 @@ import '../utils/permissions.dart';
 class BackupSettingsScreen extends StatelessWidget {
   final Map<String, dynamic> session;
   final bool logsOnly;
+  final BackupService? service;
 
   const BackupSettingsScreen({
     super.key,
     required this.session,
     this.logsOnly = false,
+    this.service,
   });
 
   @override
@@ -26,7 +28,7 @@ class BackupSettingsScreen extends StatelessWidget {
 
     return ChangeNotifierProvider<BackupProvider>(
       create: (_) {
-        final provider = BackupProvider();
+        final provider = BackupProvider(service: service);
         if (fullAccess) {
           provider.loadAdmin();
         } else {
@@ -59,6 +61,14 @@ class _AdminViewState extends State<_AdminView> {
   bool _emailEnabled = false;
   String? _syncedVersion;
 
+  bool _isDirty(BackupSettings s) {
+    return _schedule != s.schedule ||
+        _hour != s.hour ||
+        _weekday != s.weekday ||
+        _emailEnabled != s.emailEnabled ||
+        _emailController.text != s.notifyEmail;
+  }
+
   @override
   void dispose() {
     _emailController.dispose();
@@ -76,12 +86,13 @@ class _AdminViewState extends State<_AdminView> {
   }
 
   Future<void> _createBackup(BackupProvider p) async {
-    final error = await p.createBackup();
+    final result = await p.createBackup();
     if (!mounted) return;
+    if (result.isBusy) return;
     _snack(
       context,
-      error ?? 'تم إنشاء النسخة الاحتياطية بنجاح',
-      error: error != null,
+      result.error ?? 'تم إنشاء النسخة الاحتياطية بنجاح',
+      error: result.error != null,
     );
   }
 
@@ -91,7 +102,7 @@ class _AdminViewState extends State<_AdminView> {
       _snack(context, 'أدخل بريداً إلكترونياً صالحاً', error: true);
       return;
     }
-    final error = await p.saveSettings(
+    final result = await p.saveSettings(
       schedule: _schedule,
       hour: _hour,
       weekday: _weekday,
@@ -99,10 +110,11 @@ class _AdminViewState extends State<_AdminView> {
       emailEnabled: _emailEnabled,
     );
     if (!mounted) return;
+    if (result.isBusy) return;
     _snack(
       context,
-      error ?? 'تم حفظ إعدادات الجدولة',
-      error: error != null,
+      result.error ?? 'تم حفظ إعدادات الجدولة',
+      error: result.error != null,
     );
   }
 
@@ -113,18 +125,18 @@ class _AdminViewState extends State<_AdminView> {
   ) async {
     switch (action) {
       case 'verify':
-        final error = await p.verify(item);
-        if (!mounted) return;
-        _snack(context, error ?? 'تم التحقق من النسخة',
-            error: error != null);
+        final result = await p.verify(item);
+        if (!mounted || result.isBusy) return;
+        _snack(context, result.error ?? 'تم التحقق من النسخة',
+            error: result.error != null);
         return;
       case 'pin':
-        final error = await p.setPinned(item, !item.pinned);
-        if (!mounted) return;
+        final result = await p.setPinned(item, !item.pinned);
+        if (!mounted || result.isBusy) return;
         _snack(
           context,
-          error ?? (item.pinned ? 'تم إلغاء التثبيت' : 'تم تثبيت النسخة'),
-          error: error != null,
+          result.error ?? (item.pinned ? 'تم إلغاء التثبيت' : 'تم تثبيت النسخة'),
+          error: result.error != null,
         );
         return;
       case 'delete':
@@ -135,17 +147,17 @@ class _AdminViewState extends State<_AdminView> {
           action: 'حذف',
         );
         if (!confirmed) return;
-        final error = await p.delete(item);
-        if (!mounted) return;
-        _snack(context, error ?? 'تم حذف النسخة', error: error != null);
+        final result = await p.delete(item);
+        if (!mounted || result.isBusy) return;
+        _snack(context, result.error ?? 'تم حذف النسخة', error: result.error != null);
         return;
       case 'restore':
-        final result = await showDialog<({bool success, String? error})>(
+        final result = await showDialog<({bool success, bool isBusy, String? error})>(
           context: context,
           barrierDismissible: false,
           builder: (_) => _RestoreDialog(provider: p, item: item),
         );
-        if (!mounted || result == null) return;
+        if (!mounted || result == null || result.isBusy) return;
         _snack(
           context,
           result.error ?? 'تمت استعادة البيانات بنجاح',
@@ -160,32 +172,88 @@ class _AdminViewState extends State<_AdminView> {
     final p = context.watch<BackupProvider>();
 
     if (!p.hasLoaded) {
-      if (p.loadError != null) {
+      if (p.adminLoadError != null) {
         return _ErrorView(
-          message: p.loadError!,
+          message: p.adminLoadError!,
           onRetry: () => p.loadAdmin(),
         );
       }
       return const Center(child: CircularProgressIndicator());
     }
 
-    // مزامنة النموذج عند تغيّر الإعدادات من الخادم (تعارض الإصدار أو التحميل).
+    // مزامنة النموذج عند تغيّر الإعدادات من الخادم.
+    // يتم التحديث تلقائياً فقط إذا لم تكن هناك تعديلات محلية غير محفوظة.
     final s = p.settings;
     if (_syncedVersion != s.version) {
-      _syncedVersion = s.version;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _applySettings(s);
-      });
+      if (_syncedVersion == null || !_isDirty(s)) {
+        _syncedVersion = s.version;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _applySettings(s);
+        });
+      }
     }
 
+    final hasConflict = _syncedVersion != s.version && _isDirty(s);
+
     return RefreshIndicator(
-      onRefresh: () => p.loadAdmin(),
+      onRefresh: p.isBusy
+          ? () async {}
+          : () => p.loadAdmin(),
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           if (p.isBusy) const LinearProgressIndicator(),
-          if (p.loadError != null)
-            _notice(context, Icons.error_outline, p.loadError!, error: true),
+          if (hasConflict)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.sync_problem,
+                          color: Theme.of(context).colorScheme.onErrorContainer),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'تغيّرت الإعدادات على الخادم ولديك تعديلات غير محفوظة.',
+                          style: TextStyle(
+                            color:
+                                Theme.of(context).colorScheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          _syncedVersion = s.version;
+                          _applySettings(s);
+                        },
+                        child: const Text('تحميل قيم الخادم'),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () {
+                          // إبقاء المسودة يعني اعتبار النسخة الحالية هي الأساس للمقارنة القادمة
+                          setState(() => _syncedVersion = s.version);
+                        },
+                        child: const Text('الإبقاء على مسودتي'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          if (p.adminLoadError != null)
           _statusCard(context, p),
           const SizedBox(height: 12),
           _createCard(context, p),
@@ -337,7 +405,9 @@ class _AdminViewState extends State<_AdminView> {
                 IconButton(
                   tooltip: 'ساعة أقل',
                   icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: _hour > 0 ? () => setState(() => _hour--) : null,
+                  onPressed: (p.isBusy || _hour <= 0)
+                      ? null
+                      : () => setState(() => _hour--),
                 ),
                 Text(
                   '${_hour.toString().padLeft(2, '0')}:00',
@@ -346,7 +416,9 @@ class _AdminViewState extends State<_AdminView> {
                 IconButton(
                   tooltip: 'ساعة أكثر',
                   icon: const Icon(Icons.add_circle_outline),
-                  onPressed: _hour < 23 ? () => setState(() => _hour++) : null,
+                  onPressed: (p.isBusy || _hour >= 23)
+                      ? null
+                      : () => setState(() => _hour++),
                 ),
               ],
             ),
@@ -361,7 +433,9 @@ class _AdminViewState extends State<_AdminView> {
                   ChoiceChip(
                     label: Text(weekdayLabels[i]),
                     selected: _weekday == i + 1,
-                    onSelected: (_) => setState(() => _weekday = i + 1),
+                    onSelected: p.isBusy
+                        ? null
+                        : (_) => setState(() => _weekday = i + 1),
                   ),
               ],
             ),
@@ -371,11 +445,12 @@ class _AdminViewState extends State<_AdminView> {
             contentPadding: EdgeInsets.zero,
             title: const Text('إشعار بالبريد عند فشل النسخ'),
             value: _emailEnabled,
-            onChanged: (v) => setState(() => _emailEnabled = v),
+            onChanged: p.isBusy ? null : (v) => setState(() => _emailEnabled = v),
           ),
           if (_emailEnabled)
             TextField(
               controller: _emailController,
+              enabled: !p.isBusy,
               keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(
                 labelText: 'البريد الإلكتروني',
@@ -387,7 +462,9 @@ class _AdminViewState extends State<_AdminView> {
             width: double.infinity,
             height: 48,
             child: FilledButton(
-              onPressed: p.isBusy ? null : () => _saveSchedule(p),
+              onPressed: (p.isBusy || (!_isDirty(p.settings) && _syncedVersion == p.settings.version))
+                  ? null
+                  : () => _saveSchedule(p),
               child: const Text('حفظ الجدولة'),
             ),
           ),
@@ -460,7 +537,7 @@ class _LogsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.watch<BackupProvider>();
     return RefreshIndicator(
-      onRefresh: () => p.loadLogs(),
+      onRefresh: p.isBusy ? () async {} : () => p.loadLogs(),
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -484,16 +561,16 @@ class _LogsList extends StatelessWidget {
     final p = context.watch<BackupProvider>();
 
     if (p.logs.isEmpty) {
-      if (p.isLoading) {
+      if (p.logsLoading) {
         return const Padding(
           padding: EdgeInsets.all(24),
           child: Center(child: CircularProgressIndicator()),
         );
       }
-      if (p.loadError != null) {
+      if (p.logsLoadError != null) {
         return Column(
           children: [
-            _notice(context, Icons.error_outline, p.loadError!, error: true),
+            _notice(context, Icons.error_outline, p.logsLoadError!, error: true),
             OutlinedButton.icon(
               onPressed: () => p.loadLogs(),
               icon: const Icon(Icons.refresh),
@@ -542,6 +619,7 @@ class _RestoreDialogState extends State<_RestoreDialog> {
   late final Future<RestorePreview> _previewFuture;
   RestorePreview? _preview;
   bool _submitting = false;
+  String? _submitError;
 
   @override
   void initState() {
@@ -573,61 +651,99 @@ class _RestoreDialogState extends State<_RestoreDialog> {
         _selectedSheets(preview).isNotEmpty;
   }
 
+  void _onSheetToggle(String name, bool checked, RestorePreview preview) {
+    setState(() {
+      if (checked) {
+        _deselected.remove(name);
+        // إذا اخترنا جدولاً تابعاً، يجب اختيار متبوعه تلقائياً
+        final deps = preview.dependenciesMap[name] ?? [];
+        for (final dep in deps) {
+          _deselected.remove(dep);
+        }
+      } else {
+        _deselected.add(name);
+        // إذا ألغينا متبوعاً، يجب إلغاء كل توابعه
+        for (final sheet in preview.sheets) {
+          if (sheet.dependencies.contains(name)) {
+            _deselected.add(sheet.name);
+          }
+        }
+      }
+    });
+  }
+
   Future<void> _submit() async {
     final preview = _preview;
     if (preview == null) return;
     final sheets = _selectedSheets(preview);
     final allSelected = sheets.length == preview.sheets.length;
-    setState(() => _submitting = true);
-    final error = await widget.provider.restore(
+    setState(() {
+      _submitting = true;
+      _submitError = null;
+    });
+    final result = await widget.provider.restore(
       widget.item,
       password: _passwordController.text,
+      previewToken: preview.previewToken,
       sheets: allSelected ? null : sheets,
     );
     if (!mounted) return;
-    Navigator.pop(context, (success: error == null, error: error));
+    if (result.isBusy) {
+      setState(() {
+        _submitting = false;
+        _submitError = 'توجد عملية نسخ احتياطي جارية؛ لم تُنفذ الاستعادة. حاول مجددًا بعد انتهائها.';
+      });
+      return;
+    }
+    Navigator.pop(context, (success: result.isSuccess, isBusy: result.isBusy, error: result.error));
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('استعادة نسخة'),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: FutureBuilder<RestorePreview>(
-          future: _previewFuture,
-          builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              );
-            }
-            if (snap.hasError || _preview == null) {
-              return Text(
-                BackupProvider.messageFor(snap.error ?? 'error'),
-              );
-            }
-            return SingleChildScrollView(child: _body(context, _preview!));
-          },
+    return ListenableBuilder(
+      listenable: widget.provider,
+      builder: (context, _) => PopScope(
+        canPop: !_submitting,
+        child: AlertDialog(
+          title: const Text('استعادة نسخة'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: FutureBuilder<RestorePreview>(
+              future: _previewFuture,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (snap.hasError || _preview == null) {
+                  return Text(
+                    BackupProvider.messageFor(snap.error ?? 'error'),
+                  );
+                }
+                return SingleChildScrollView(child: _body(context, _preview!));
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _submitting ? null : () => Navigator.pop(context),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: _canSubmit ? _submit : null,
+              child: _submitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('استعادة'),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.pop(context),
-          child: const Text('إلغاء'),
-        ),
-        FilledButton(
-          onPressed: _canSubmit ? _submit : null,
-          child: _submitting
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('استعادة'),
-        ),
-      ],
     );
   }
 
@@ -639,6 +755,8 @@ class _RestoreDialogState extends State<_RestoreDialog> {
       children: [
         Text('النسخة: ${preview.backup.name}'),
         Text('التاريخ: ${_fmtDate(preview.backup.createdAt)}'),
+        if (_submitError != null)
+          _notice(context, Icons.error_outline, _submitError!, error: true),
         const SizedBox(height: 8),
         _notice(
           context,
@@ -653,16 +771,20 @@ class _RestoreDialogState extends State<_RestoreDialog> {
             value: !_deselected.contains(sheet.name),
             onChanged: _submitting
                 ? null
-                : (checked) => setState(() {
-                      if (checked == true) {
-                        _deselected.remove(sheet.name);
-                      } else {
-                        _deselected.add(sheet.name);
-                      }
-                    }),
+                : (checked) => _onSheetToggle(sheet.name, checked == true, preview),
             title: Text(sheet.name),
-            subtitle: Text(
-              'في النسخة: ${sheet.backupRows} صف • الحالي: ${sheet.currentRows} صف',
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'في النسخة: ${sheet.backupRows} صف • الحالي: ${sheet.currentRows} صف',
+                ),
+                if (sheet.dependencies.isNotEmpty)
+                  Text(
+                    'يعتمد على: ${sheet.dependencies.join('، ')}',
+                    style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic),
+                  ),
+              ],
             ),
             secondary: sheet.columnsBlank.isEmpty && sheet.columnsDropped.isEmpty
                 ? null

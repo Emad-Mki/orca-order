@@ -18,6 +18,7 @@ void main() {
     required AppRole role,
     VoidCallback? onApprove,
     VoidCallback? onPrepare,
+    VoidCallback? onDeliver,
     VoidCallback? onEdit,
     VoidCallback? onProxyCustomerConfirm,
     VoidCallback? onPrint,
@@ -31,6 +32,7 @@ void main() {
           userRole: role,
           onApprove: onApprove,
           onPrepare: onPrepare,
+          onDeliver: onDeliver,
           onEdit: onEdit,
           onProxyCustomerConfirm: onProxyCustomerConfirm,
           onPrint: onPrint,
@@ -189,6 +191,35 @@ void main() {
       role: AppRole.warehouse,
     ));
     expect(find.text('متابعة التعبئة'), findsOneWidget);
+  });
+
+  testWidgets('delivery requires delivery permission and normalizes status',
+      (tester) async {
+    var deliveries = 0;
+    await tester.pumpWidget(buildActions(
+      status: ' SHIPPING ',
+      role: AppRole.accountant,
+      onDeliver: () => deliveries++,
+    ));
+    expect(find.text('تسليم'), findsNothing);
+
+    await tester.pumpWidget(buildActions(
+      status: ' SHIPPING ',
+      role: AppRole.warehouse,
+      onDeliver: () => deliveries++,
+    ));
+    expect(find.text('تسليم'), findsOneWidget);
+    await tester.tap(find.text('تسليم'));
+    expect(deliveries, 1);
+  });
+
+  testWidgets('priced status is normalized before showing customer action',
+      (tester) async {
+    await tester.pumpWidget(buildActions(
+      status: ' PRICED ',
+      role: AppRole.customer,
+    ));
+    expect(find.text('موافق على السعر'), findsOneWidget);
   });
 
   testWidgets('customer edit action stays hidden and staff edits by policy',

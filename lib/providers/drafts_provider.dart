@@ -13,6 +13,7 @@ class DraftsProvider with ChangeNotifier, AsyncSessionNotifier {
   String? _error;
   Timer? _debounceTimer;
   Future<void> _writeQueue = Future<void>.value();
+  int _loadGeneration = 0;
 
   DraftsProvider(this._localRepository);
 
@@ -20,6 +21,8 @@ class DraftsProvider with ChangeNotifier, AsyncSessionNotifier {
   bool get isLoading => _isLoading;
   SaveStatus get saveStatus => _saveStatus;
   String? get error => _error;
+  List<int> get invalidDraftIds =>
+      _localRepository.invalidDraftIds;
 
   Future<T> _queueWrite<T>(Future<T> Function() operation) {
     final scope = _localRepository.draftScope;
@@ -35,16 +38,30 @@ class DraftsProvider with ChangeNotifier, AsyncSessionNotifier {
   }
 
   Future<void> loadDrafts() async {
+    final generation = ++_loadGeneration;
+    final requestScope = _localRepository.draftScope;
     _isLoading = true;
     notifyListeners();
     try {
-      _drafts = await _localRepository.getAllDrafts();
-      _error = null;
+      final drafts = await _localRepository.getAllDrafts();
+      if (generation != _loadGeneration ||
+          requestScope != _localRepository.draftScope) {
+        return;
+      }
+      _drafts = drafts;
+      _error = _localRepository.lastDraftLoadWarning;
     } catch (e) {
+      if (generation != _loadGeneration ||
+          requestScope != _localRepository.draftScope) {
+        return;
+      }
       _error = e.toString();
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (generation == _loadGeneration &&
+          requestScope == _localRepository.draftScope) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -60,6 +77,7 @@ class DraftsProvider with ChangeNotifier, AsyncSessionNotifier {
         return id;
       } catch (e) {
         _saveStatus = SaveStatus.error;
+        _error = e.toString();
         if (e.toString().contains('DISK_FULL')) {
           _error = 'المساحة ممتلئة، لا يمكن حفظ المسودة';
         } else {
@@ -92,15 +110,21 @@ class DraftsProvider with ChangeNotifier, AsyncSessionNotifier {
     }
   }
 
-  Future<void> deleteDraft(int id) async {
+  Future<bool> deleteDraft(int id) async {
     _debounceTimer?.cancel();
     _error = null;
     try {
       await _queueWrite(() => _localRepository.deleteDraft(id));
       await loadDrafts();
+      if (_drafts.any((draft) => draft.id == id) ||
+          invalidDraftIds.contains(id)) {
+        throw StateError('تعذر حذف المسودة من قاعدة البيانات');
+      }
+      return true;
     } catch (e) {
       _error = e.toString();
       notifyListeners();
+      return false;
     }
   }
 
@@ -108,7 +132,11 @@ class DraftsProvider with ChangeNotifier, AsyncSessionNotifier {
     _saveStatus = SaveStatus.saving;
     notifyListeners();
     try {
-      await _localRepository.updateDraftNote(id, note);
+      final updated =
+          await _queueWrite(() => _localRepository.updateDraftNote(id, note));
+      if (updated != 1) {
+        throw StateError('تعذر تأكيد تحديث ملاحظة المسودة');
+      }
       _saveStatus = SaveStatus.saved;
       // Partial update local list to avoid full reload
       final index = _drafts.indexWhere((d) => d.id == id);

@@ -76,6 +76,7 @@ class OrderOffer {
         status == 'active' &&
         componentMinimum != null &&
         componentMinimum > 0 &&
+        quantity.isFinite &&
         quantity >= componentMinimum &&
         (!isBundle ||
             (quantity / componentMinimum).isFinite &&

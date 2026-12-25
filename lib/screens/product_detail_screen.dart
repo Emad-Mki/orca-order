@@ -6,6 +6,7 @@ import '../utils/utils.dart';
 import '../utils/app_toast.dart';
 import '../widgets/product_availability_badge.dart';
 import '../widgets/product_image_widget.dart';
+import '../widgets/product_price_display.dart';
 import '../services/api_service.dart';
 import '../services/product_favorites_store.dart';
 import '../services/product_share_service.dart';
@@ -721,12 +722,11 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  formatMoneyShort(
-                      product.offerPrice != null && product.offerPrice! > 0
-                          ? product.offerPrice!
-                          : product.price,
-                      currency: product.currency),
+                PriceText(
+                  amount: product.offerPrice != null && product.offerPrice! > 0
+                      ? product.offerPrice!
+                      : product.price,
+                  currency: product.priceCurrency,
                   style: theme.textTheme.headlineSmall?.copyWith(
                     color: colors.primary,
                     fontWeight: FontWeight.w800,
@@ -735,11 +735,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 if (product.offerPrice != null &&
                     product.offerPrice! > 0 &&
                     product.priceConfigured)
-                  Text(
-                    formatMoneyShort(
-                      product.price,
-                      currency: product.currency,
-                    ),
+                  PriceText(
+                    amount: product.price,
+                    currency: product.priceCurrency,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                       decoration: TextDecoration.lineThrough,
@@ -750,8 +748,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           ..._secondaryUnitWidgets(context),
           if (canViewWholesale && product.wholesalePrice != null) ...[
             const SizedBox(height: 8),
-            Text(
-              'سعر الجملة (${product.unit}): ${formatMoneyShort(product.wholesalePrice!, currency: product.currency)}',
+            PriceText(
+              amount: product.wholesalePrice!,
+              currency: product.priceCurrency,
+              prefix: 'سعر الجملة (${product.unit}): ',
               style: theme.textTheme.titleSmall?.copyWith(
                 color: theme.brightness == Brightness.dark
                     ? Colors.green.shade300
@@ -764,14 +764,26 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               product.quantityPrice != null &&
               product.quantityThreshold != null) ...[
             const SizedBox(height: 6),
-            Text(
-              'سعر الكمية: ${formatMoneyShort(product.quantityPrice!, currency: product.currency)} / ${product.unit} عند ${_formatProductQuantity(product.quantityThreshold!)} ${product.quantityUnit ?? product.unit}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.brightness == Brightness.dark
-                    ? colors.tertiary
-                    : colors.tertiary,
-                fontWeight: FontWeight.w600,
-              ),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                PriceText(
+                  amount: product.quantityPrice!,
+                  currency: product.priceCurrency,
+                  prefix: 'سعر الكمية: ',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.tertiary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  ' / ${product.unit} عند ${_formatProductQuantity(product.quantityThreshold!)} ${product.quantityUnit ?? product.unit}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.tertiary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
           ],
         ],

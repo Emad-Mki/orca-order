@@ -242,6 +242,8 @@ class RestoreSheetPreview {
   final int currentRows;
   final List<String> columnsBlank;
   final List<String> columnsDropped;
+  final List<String> requiredBy;
+  final List<String> dependencies;
 
   const RestoreSheetPreview({
     required this.name,
@@ -249,6 +251,8 @@ class RestoreSheetPreview {
     required this.currentRows,
     required this.columnsBlank,
     required this.columnsDropped,
+    required this.requiredBy,
+    required this.dependencies,
   });
 
   factory RestoreSheetPreview.fromJson(Map<String, dynamic> json) {
@@ -260,6 +264,8 @@ class RestoreSheetPreview {
       currentRows: _asInt(json['current_rows']),
       columnsBlank: list(json['columns_blank']),
       columnsDropped: list(json['columns_dropped']),
+      requiredBy: list(json['required_by']),
+      dependencies: list(json['dependencies']),
     );
   }
 }
@@ -268,17 +274,31 @@ class RestorePreview {
   final BackupItem backup;
   final List<RestoreSheetPreview> sheets;
   final List<String> excludedSheets;
+  final String previewToken;
+  final Map<String, List<String>> dependenciesMap;
 
   const RestorePreview({
     required this.backup,
     required this.sheets,
     required this.excludedSheets,
+    required this.previewToken,
+    required this.dependenciesMap,
   });
 
   factory RestorePreview.fromJson(Map<String, dynamic> json) {
     final backup = json['backup'];
     final sheets = json['sheets'];
     final excluded = json['excluded_sheets'];
+    final deps = json['dependencies'];
+    final depsMap = <String, List<String>>{};
+    if (deps is Map) {
+      deps.forEach((key, value) {
+        if (value is List) {
+          depsMap[key.toString()] = value.map((e) => e.toString()).toList();
+        }
+      });
+    }
+
     return RestorePreview(
       backup: BackupItem.fromJson(
           backup is Map ? Map<String, dynamic>.from(backup) : const {}),
@@ -292,6 +312,8 @@ class RestorePreview {
       excludedSheets: excluded is List
           ? excluded.map((e) => e.toString()).toList()
           : const [],
+      previewToken: _asString(json['preview_token']),
+      dependenciesMap: depsMap,
     );
   }
 }

@@ -75,22 +75,48 @@ class _CustomerStatementPdfScreenState
     final theme = await AppPdfFontTheme.load();
     final generatedAt = DateTime.now();
     final numberFormat = NumberFormat('#,##0.00', 'en_US');
-    double amount(dynamic value) {
-      if (value is num) return value.toDouble();
-      return double.tryParse(value?.toString().replaceAll(',', '') ?? '') ?? 0;
+    double amount(dynamic value, String field) {
+      final parsed = switch (value) {
+        num number => number.toDouble(),
+        String text => double.tryParse(text
+            .replaceAll(',', '')
+            .replaceAll('\$', '')
+            .replaceAll(RegExp(r'\bUSD\b|\bSYP\b', caseSensitive: false), '')
+            .trim()),
+        _ => null,
+      };
+      if (parsed == null || !parsed.isFinite) {
+        throw FormatException('قيمة $field مفقودة أو غير صالحة');
+      }
+      return parsed;
     }
 
-    String money(dynamic value) => numberFormat.format(amount(value));
+    String money(double value) => numberFormat.format(value);
     String date(dynamic value) {
       final parsed = DateTime.tryParse(value?.toString() ?? '');
       return parsed == null ? '-' : DateFormat('yyyy/MM/dd').format(parsed);
     }
 
+    final parsedRows = <({
+      Map<String, dynamic> row,
+      double debit,
+      double credit,
+      double balance
+    })>[];
+    for (var index = 0; index < statement.length; index++) {
+      final row = statement[index];
+      parsedRows.add((
+        row: row,
+        debit: amount(row['debit'], 'مدين في الحركة ${index + 1}'),
+        credit: amount(row['credit'], 'دائن في الحركة ${index + 1}'),
+        balance: amount(row['balance'], 'الرصيد في الحركة ${index + 1}'),
+      ));
+    }
     final debits =
-        statement.fold<double>(0, (total, row) => total + amount(row['debit']));
-    final credits = statement.fold<double>(
-        0, (total, row) => total + amount(row['credit']));
-    final balance = amount(data['finalBalance']);
+        parsedRows.fold<double>(0, (total, item) => total + item.debit);
+    final credits =
+        parsedRows.fold<double>(0, (total, item) => total + item.credit);
+    final balance = amount(data['finalBalance'], 'الرصيد النهائي');
     const navy = PdfColor.fromInt(0xFF123047);
     const teal = PdfColor.fromInt(0xFF087E8B);
     const pale = PdfColor.fromInt(0xFFF0F5F8);
@@ -298,15 +324,17 @@ class _CustomerStatementPdfScreenState
                     )
                     .toList(),
               ),
-              ...statement.map((row) {
-                final debit = amount(row['debit']);
-                final credit = amount(row['credit']);
+              ...List.generate(parsedRows.length, (index) {
+                final parsed = parsedRows[index];
+                final row = parsed.row;
+                final debit = parsed.debit;
+                final credit = parsed.credit;
                 return pw.TableRow(
-                  decoration: statement.indexOf(row).isEven
+                  decoration: index.isEven
                       ? const pw.BoxDecoration(color: PdfColors.white)
                       : const pw.BoxDecoration(color: pale),
                   children: [
-                    amountCell(money(row['balance'])),
+                    amountCell(money(parsed.balance)),
                     amountCell(credit == 0 ? '—' : money(credit),
                         color: credit == 0 ? null : green),
                     amountCell(debit == 0 ? '—' : money(debit),

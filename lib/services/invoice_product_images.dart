@@ -23,6 +23,7 @@ class InvoiceProductImages {
   final Directory? directory;
   final Future<Uint8List> Function(Uri) _download;
   static const int maxBytes = 2 * 1024 * 1024;
+  static const Duration downloadTimeout = Duration(seconds: 30);
   static final Map<String, Future<void>> _writes = {};
 
   Future<File> _file(String invoiceId, String code) async {
@@ -36,40 +37,46 @@ class InvoiceProductImages {
   static Future<Uint8List> _downloadImage(Uri url) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      var current = url;
-      for (var redirects = 0; redirects < 4; redirects++) {
-        if (current.scheme != 'https' || current.userInfo.isNotEmpty) {
-          throw const FormatException('Invalid image URL');
-        }
-        final request = await client.getUrl(current);
-        request.followRedirects = false;
-        final response =
-            await request.close().timeout(const Duration(seconds: 12));
-        if (response.isRedirect) {
-          final location = response.headers.value(HttpHeaders.locationHeader);
-          if (location == null) throw const FormatException('Invalid redirect');
-          await response.drain<void>();
-          current = current.resolve(location);
-          continue;
-        }
-        if (response.statusCode != HttpStatus.ok ||
-            response.contentLength > maxBytes) {
-          throw const FormatException('Invalid image response');
-        }
-        final output = BytesBuilder(copy: false);
-        var size = 0;
-        await for (final chunk
-            in response.timeout(const Duration(seconds: 12))) {
-          size += chunk.length;
-          if (size > maxBytes) throw const FormatException('Image too large');
-          output.add(chunk);
-        }
-        return output.takeBytes();
-      }
-      throw const FormatException('Too many image redirects');
+      return await _downloadInternal(client, url).timeout(downloadTimeout);
     } finally {
       client.close(force: true);
     }
+  }
+
+  static Future<Uint8List> _downloadInternal(HttpClient client, Uri url) async {
+    var current = url;
+    for (var redirects = 0; redirects < 4; redirects++) {
+      if (current.scheme != 'https' || current.userInfo.isNotEmpty) {
+        throw const FormatException('Invalid image URL');
+      }
+      final request = await client.getUrl(current);
+      request.followRedirects = false;
+      final response =
+          await request.close().timeout(const Duration(seconds: 12));
+      if (response.isRedirect) {
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        if (location == null) throw const FormatException('Invalid redirect');
+        await response
+            .take(1)
+            .drain<void>()
+            .timeout(const Duration(seconds: 2), onTimeout: () {});
+        current = current.resolve(location);
+        continue;
+      }
+      if (response.statusCode != HttpStatus.ok ||
+          (response.contentLength > 0 && response.contentLength > maxBytes)) {
+        throw const FormatException('Invalid image response');
+      }
+      final output = BytesBuilder(copy: false);
+      var size = 0;
+      await for (final chunk in response.timeout(const Duration(seconds: 12))) {
+        size += chunk.length;
+        if (size > maxBytes) throw const FormatException('Image too large');
+        output.add(chunk);
+      }
+      return output.takeBytes();
+    }
+    throw const FormatException('Too many image redirects');
   }
 
   static Future<void> _validate(Uint8List bytes) async {
@@ -126,7 +133,27 @@ class InvoiceProductImages {
         continue;
       }
       final file = await _file(invoiceId, entry.key);
-      if (await file.exists()) continue;
+      if (await file.exists()) {
+        try {
+          final existingBytes = await file.readAsBytes();
+          await _validate(existingBytes);
+          continue;
+        } on FileSystemException catch (error) {
+          debugPrint(
+              'Invoice image cache could not be read: ${error.runtimeType}');
+          continue;
+        } catch (error) {
+          debugPrint(
+              'Invoice image cache is corrupt; refreshing snapshot: ${error.runtimeType}');
+          try {
+            await file.delete();
+          } on FileSystemException catch (deleteError) {
+            debugPrint(
+                'Corrupt invoice image could not be removed: ${deleteError.runtimeType}');
+            continue;
+          }
+        }
+      }
       final key = file.path;
       if (_writes.containsKey(key)) {
         try {
@@ -138,7 +165,7 @@ class InvoiceProductImages {
         continue;
       }
       final operation = () async {
-        final bytes = await _download(url);
+        final bytes = await _download(url).timeout(downloadTimeout);
         await _validate(bytes);
         await file.parent.create(recursive: true);
         final temp =
@@ -169,13 +196,20 @@ class InvoiceProductImages {
     for (final code in codes.toSet()) {
       final file = await _file(invoiceId, code);
       try {
-        if (!await file.exists() || await file.length() > maxBytes) continue;
+        if (!await file.exists()) continue;
+        if (await file.length() > maxBytes) {
+          await file.delete();
+          continue;
+        }
         final bytes = await file.readAsBytes();
         await _validate(bytes);
         result[code] = bytes;
       } catch (error) {
         debugPrint(
-            'Invoice image cache invalid; using placeholder: ${error.runtimeType}');
+            'Invoice image cache invalid; deleting: ${error.runtimeType}');
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
       }
     }
     return result;

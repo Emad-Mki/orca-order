@@ -389,6 +389,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
     setState(() {
       _isLoading = true;
       _error = null;
+      _draftReady = false;
     });
 
     try {
@@ -397,8 +398,12 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
       await provider.fetchOrderDetails(widget.order.orderId);
       if (!mounted) return;
 
-      if (provider.errorMessage != null) {
-        setState(() => _error = provider.errorMessage);
+      if (provider.errorMessage != null ||
+          provider.currentOrder?.orderId != widget.order.orderId) {
+        setState(
+            () => _error = provider.errorMessage ?? 'تعذر تحميل بيانات الطلب');
+      } else if (provider.items.isEmpty) {
+        setState(() => _error = 'لا يمكن تسعير طلب بلا بنود.');
       } else {
         // Fetch products to get unit information for multi-unit support
         final productRepository = ProductRepository(database);
@@ -677,6 +682,37 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
 
   Future<void> _submitPricing({required bool submitForCustomer}) async {
     if (_isSaving) return;
+    if (_isLoading || !_draftReady || _error != null || _pricingItems.isEmpty) {
+      AppToast.show(
+        context,
+        'انتظر اكتمال تحميل بنود الطلب قبل اعتماد التسعير وإرساله.',
+        isError: true,
+      );
+      return;
+    }
+    final provider = Provider.of<OrderDetailProvider>(context, listen: false);
+    if (provider.isLoading ||
+        provider.currentOrder?.orderId != widget.order.orderId ||
+        provider.items.isEmpty) {
+      AppToast.show(
+        context,
+        'بيانات الطلب غير مكتملة. أعد تحميل الطلب قبل إرساله.',
+        isError: true,
+      );
+      return;
+    }
+    final pricingOrderSnapshot = provider.currentOrder!;
+    final pricingItemsSnapshot = List<OrderItem>.unmodifiable(provider.items);
+    bool targetUnchanged() {
+      final currentItems = provider.items;
+      return identical(provider.currentOrder, pricingOrderSnapshot) &&
+          currentItems.length == pricingItemsSnapshot.length &&
+          List<bool>.generate(
+            currentItems.length,
+            (index) =>
+                identical(currentItems[index], pricingItemsSnapshot[index]),
+          ).every((same) => same);
+    }
 
     final discountCalculation = _discountCalculation;
     if (discountCalculation == null) {
@@ -687,8 +723,7 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
       );
       return;
     }
-    final currentOrder =
-        Provider.of<OrderDetailProvider>(context, listen: false).currentOrder;
+    final currentOrder = provider.currentOrder;
     final oldDiscountType = currentOrder?.discountType ??
         ((currentOrder?.discount ?? 0) > 0 ? 'amount' : 'none');
     final oldDiscountInput = currentOrder?.discountInput ??
@@ -707,9 +742,8 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
     setState(() => _isSaving = true);
 
     try {
-      final provider = Provider.of<OrderDetailProvider>(context, listen: false);
-      final overridesOffer =
-          PricingItem.needsOfferPriceOverride(_pricingItems, provider.items);
+      final overridesOffer = PricingItem.needsOfferPriceOverride(
+          _pricingItems, pricingItemsSnapshot);
       if (overridesOffer) {
         final confirmed = await showDialog<bool>(
           context: context,
@@ -730,6 +764,9 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
         );
         if (confirmed != true || !mounted) return;
       }
+      if (!targetUnchanged() || provider.isLoading) {
+        throw StateError('تغير الطلب أو بدأ تحميله مجددًا؛ أعد المحاولة.');
+      }
 
       final nextAccountingInvoice = _accountingInvoiceController.text
           .replaceAll(RegExp(r'\s+'), ' ')
@@ -747,16 +784,19 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
         }
         if (!mounted) return;
       }
+      if (!targetUnchanged() || provider.isLoading) {
+        throw StateError('تغير الطلب أثناء الحفظ؛ أعد تحميله قبل الإرسال.');
+      }
 
       // Map local pricing items back to OrderItem models for the provider
       final List<OrderItem> updatedOrderItems = _pricingItems.map((pItem) {
         // Find if this item already exists in the provider's original list
         final originalItemIndex =
-            provider.items.indexWhere((i) => i.code == pItem.productId);
+            pricingItemsSnapshot.indexWhere((i) => i.code == pItem.productId);
 
         if (originalItemIndex != -1) {
           // Update existing item
-          return provider.items[originalItemIndex].copyWith(
+          return pricingItemsSnapshot[originalItemIndex].copyWith(
             quantityApproved: pItem.quantity,
             unit: pItem.unit,
             finalPrice: pItem.unitPrice,
@@ -818,12 +858,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
         }
       }).toList();
 
-      // Update the provider's items list
-      provider.setItems(updatedOrderItems);
-
       if (!mounted) return;
       final success = await provider.savePricing(
         context: context,
+        expectedOrderId: widget.order.orderId,
+        items: updatedOrderItems,
         subtotal: _subtotal,
         total: discountCalculation.netTotal,
         discountInput: _discountController.text,
@@ -896,7 +935,9 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
           actions: [
             IconButton(
               icon: const Icon(Icons.add),
-              onPressed: _showAddProductDialog,
+              onPressed: _isLoading || _error != null || !_draftReady
+                  ? null
+                  : _showAddProductDialog,
             ),
           ],
         ),
@@ -945,7 +986,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: _isSaving
+                    onPressed: _isSaving ||
+                            _isLoading ||
+                            !_draftReady ||
+                            _error != null ||
+                            _pricingItems.isEmpty
                         ? null
                         : () => _submitPricing(submitForCustomer: false),
                     style: OutlinedButton.styleFrom(
@@ -956,7 +1001,11 @@ class _OrderPricingScreenState extends State<OrderPricingScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: _isSaving
+                    onPressed: _isSaving ||
+                            _isLoading ||
+                            !_draftReady ||
+                            _error != null ||
+                            _pricingItems.isEmpty
                         ? null
                         : () => _submitPricing(submitForCustomer: true),
                     style: ElevatedButton.styleFrom(

@@ -271,7 +271,6 @@ class VoucherPdfService {
     PdfColor color = PdfColors.black,
     pw.TextAlign alignment = pw.TextAlign.right,
   }) {
-    final groups = _textGroups(text);
     final spans = <pw.InlineSpan>[];
 
     void add(String value, {required bool arabic}) {
@@ -293,16 +292,22 @@ class VoucherPdfService {
       );
     }
 
-    if (groups.runs.isEmpty) {
-      add(text, arabic: false);
-    } else {
-      add(groups.trailingWhitespace, arabic: false);
-      for (var index = groups.runs.length - 1; index >= 0; index--) {
-        final run = groups.runs[index];
-        add(run.text.toString(), arabic: run.arabic);
-        if (index > 0) add(groups.separators[index - 1], arabic: false);
+    final lines = text.split('\n');
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      final line = lines[lineIndex];
+      final groups = _textGroups(line);
+      if (groups.runs.isEmpty) {
+        add(line, arabic: false);
+      } else {
+        add(groups.trailingWhitespace, arabic: false);
+        for (var index = groups.runs.length - 1; index >= 0; index--) {
+          final run = groups.runs[index];
+          add(run.text.toString(), arabic: run.arabic);
+          if (index > 0) add(groups.separators[index - 1], arabic: false);
+        }
+        add(groups.leadingWhitespace, arabic: false);
       }
-      add(groups.leadingWhitespace, arabic: false);
+      if (lineIndex < lines.length - 1) add('\n', arabic: false);
     }
 
     return pw.RichText(

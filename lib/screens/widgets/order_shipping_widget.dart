@@ -76,7 +76,7 @@ class OrderShippingWidget extends StatelessWidget {
                   shipments[index]['shipping_cost_internal'] != null)
                 _buildInfoRow(
                   'تكلفة الشحن الداخلية',
-                  '\$${shipments[index]['shipping_cost_internal']}',
+                  _formatShippingCost(shipments[index]),
                   valueColor: theme.colorScheme.error,
                 ),
               if (shipments[index]['tracking_no']?.toString().isNotEmpty ==
@@ -92,6 +92,16 @@ class OrderShippingWidget extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _formatShippingCost(Map<String, dynamic> shipment) {
+    final amount = shipment['shipping_cost_internal'];
+    final currency =
+        shipment['shipping_cost_currency']?.toString().trim().toUpperCase();
+    if (currency == 'USD' || currency == 'SYP') {
+      return '$amount $currency';
+    }
+    return '$amount (العملة غير محددة)';
   }
 
   Widget _buildInfoRow(String label, String value,

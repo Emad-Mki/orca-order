@@ -212,6 +212,11 @@ class StockItemCard extends StatelessWidget {
           formatGroupedNumber(p.availableForSale,
               decimals: _decimalsFor(p.availableForSale)),
           highlight: true),
+      _infoChip(
+        context,
+        'حالة البيع',
+        p.availableForSale > 0 ? 'متاح للبيع' : 'غير متاح للبيع',
+      ),
       if (p.reservedQuantity > 0)
         _infoChip(
             context,

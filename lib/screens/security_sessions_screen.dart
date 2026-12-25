@@ -15,6 +15,9 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
   List<Map<String, dynamic>> _users = const [];
   bool _loading = true;
   String? _error;
+  int _loadGeneration = 0;
+  final Set<String> _busyUserIds = {};
+  final Set<String> _busySessionIds = {};
 
   @override
   void initState() {
@@ -22,40 +25,105 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    if (_loading && _loadGeneration > 0) return;
+    final generation = ++_loadGeneration;
+    final requestToken = ApiService().token;
+    final requestUser = ApiService().currentUser?['user_id'] ??
+        ApiService().currentUser?['username'];
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final response = await ApiService().admin.getSecuritySessions();
       final rows = response['users'];
-      if (rows is! List) throw StateError('استجابة الجلسات غير صالحة');
-      if (!mounted) return;
+      if (rows is! List ||
+          rows.any((row) =>
+              row is! Map ||
+              row['user_id'] == null ||
+              row['username'] is! String ||
+              row['sessions'] is! List)) {
+        throw StateError('استجابة قائمة المستخدمين أو الجلسات غير صالحة');
+      }
+      final users = <Map<String, dynamic>>[];
+      for (final rawUser in rows) {
+        final user = Map<String, dynamic>.from(rawUser as Map);
+        final rawSessions = user['sessions'] as List;
+        if (rawSessions.any(
+            (session) => session is! Map || session['session_id'] is! String)) {
+          throw StateError('استجابة جلسات أحد المستخدمين غير صالحة');
+        }
+        final remaining = user['locked_remaining_seconds'];
+        final parsedRemaining = remaining == null
+            ? null
+            : remaining is num
+                ? remaining.toDouble()
+                : double.tryParse(remaining.toString());
+        if (remaining != null &&
+            (parsedRemaining == null || !parsedRemaining.isFinite)) {
+          throw StateError('مدة قفل الحساب في الاستجابة غير صالحة');
+        }
+        user['sessions'] = rawSessions
+            .map((session) => Map<String, dynamic>.from(session as Map))
+            .toList(growable: false);
+        if (remaining != null) {
+          user['locked_remaining_seconds'] = parsedRemaining!.toInt();
+        }
+        users.add(user);
+      }
+      if (!mounted ||
+          generation != _loadGeneration ||
+          requestToken != ApiService().token ||
+          requestUser !=
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
+        return;
+      }
       setState(() {
-        _users = rows
-            .whereType<Map>()
-            .map((row) => Map<String, dynamic>.from(row))
-            .toList();
+        _users = users;
         _loading = false;
+        _error = null;
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted &&
+          generation == _loadGeneration &&
+          requestToken == ApiService().token &&
+          requestUser ==
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username'])) {
         setState(() {
           _error = error.toString();
           _loading = false;
         });
       }
+    } finally {
+      if (mounted &&
+          generation == _loadGeneration &&
+          requestToken == ApiService().token &&
+          requestUser ==
+              (ApiService().currentUser?['user_id'] ??
+                  ApiService().currentUser?['username']) &&
+          _loading) {
+        setState(() => _loading = false);
+      }
     }
   }
 
   Future<void> _unlock(Map<String, dynamic> user) async {
+    final userId = user['user_id'].toString();
+    if (_busyUserIds.contains(userId)) return;
+    setState(() => _busyUserIds.add(userId));
     try {
-      await ApiService().admin.unlockUser(user['user_id'].toString());
-      await _load();
+      await ApiService().admin.unlockUser(userId);
+      await _load(silent: true);
       if (mounted) AppToast.show(context, 'تم فك قفل الحساب');
     } catch (error) {
       if (mounted) AppToast.show(context, error.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _busyUserIds.remove(userId));
     }
   }
 
@@ -68,7 +136,11 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('إنهاء الجلسة'),
         content: Text(
-          'سيتم تسجيل خروج ${user['full_name'] ?? user['username']} من هذا الجهاز.',
+          'سيتم تسجيل خروج ${user['full_name'] ?? user['username']} من الجهاز: '
+          '${session['device_name']?.toString().trim().isNotEmpty == true ? session['device_name'] : 'جهاز غير معروف'}.\n'
+          'بدء الجلسة: ${_date(session['created_at'])}\n'
+          'آخر نشاط: ${_date(session['last_seen'])}'
+          '${session['is_current'] == true ? '\nهذه جلستك الحالية.' : ''}',
         ),
         actions: [
           TextButton(
@@ -83,12 +155,17 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
       ),
     );
     if (confirmed != true) return;
+    final sessionId = session['session_id'].toString();
+    if (_busySessionIds.contains(sessionId)) return;
+    setState(() => _busySessionIds.add(sessionId));
     try {
-      await ApiService().admin.revokeSession(session['session_id'].toString());
-      await _load();
+      await ApiService().admin.revokeSession(sessionId);
+      await _load(silent: true);
       if (mounted) AppToast.show(context, 'تم إنهاء الجلسة');
     } catch (error) {
       if (mounted) AppToast.show(context, error.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _busySessionIds.remove(sessionId));
     }
   }
 
@@ -105,7 +182,7 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
         title: const Text('الجلسات والأمان'),
         actions: [
           IconButton(
-            onPressed: _load,
+            onPressed: _loading ? null : _load,
             tooltip: 'تحديث',
             icon: const Icon(Icons.refresh),
           ),
@@ -131,18 +208,19 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
                   onRefresh: _load,
                   child: ListView.builder(
                     padding: const EdgeInsets.all(12),
-                    itemCount: _users.length,
+                    itemCount: _users.isEmpty ? 1 : _users.length,
                     itemBuilder: (context, index) {
+                      if (_users.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: Text('لا توجد حسابات لعرضها')),
+                        );
+                      }
                       final user = _users[index];
-                      final sessions = (user['sessions'] is List
-                              ? user['sessions'] as List
-                              : const [])
-                          .whereType<Map>()
-                          .map((row) => Map<String, dynamic>.from(row))
-                          .toList();
+                      final sessions =
+                          user['sessions'] as List<Map<String, dynamic>>;
                       final remaining =
-                          (user['locked_remaining_seconds'] as num?)?.toInt() ??
-                              0;
+                          user['locked_remaining_seconds'] as int? ?? 0;
                       return Card(
                         child: Padding(
                           padding: const EdgeInsets.all(14),
@@ -161,9 +239,26 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
                                   ),
                                   if (remaining > 0)
                                     TextButton.icon(
-                                      onPressed: () => _unlock(user),
-                                      icon: const Icon(Icons.lock_open),
-                                      label: const Text('فك القفل'),
+                                      onPressed: _busyUserIds.contains(
+                                              user['user_id'].toString())
+                                          ? null
+                                          : () => _unlock(user),
+                                      icon: _busyUserIds.contains(
+                                              user['user_id'].toString())
+                                          ? const SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Icon(Icons.lock_open),
+                                      label: Text(
+                                        _busyUserIds.contains(
+                                                user['user_id'].toString())
+                                            ? 'جارٍ فك القفل'
+                                            : 'فك القفل',
+                                      ),
                                     ),
                                 ],
                               ),
@@ -179,7 +274,7 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
                                 const ListTile(
                                   contentPadding: EdgeInsets.zero,
                                   leading: Icon(Icons.devices_other),
-                                  title: Text('لا توجد جلسة نشطة'),
+                                  title: Text('لا توجد جلسات نشطة'),
                                 ),
                               for (final session in sessions)
                                 ListTile(
@@ -194,15 +289,27 @@ class _SecuritySessionsScreenState extends State<SecuritySessionsScreen> {
                                         : 'جهاز غير معروف',
                                   ),
                                   subtitle: Text(
+                                    '${session['is_current'] == true ? 'جلستك الحالية · ' : ''}'
                                     'بدء الجلسة: ${_date(session['created_at'])}\n'
                                     'آخر نشاط: ${_date(session['last_seen'])}',
                                   ),
                                   isThreeLine: true,
                                   trailing: IconButton(
                                     tooltip: 'إنهاء الجلسة',
-                                    onPressed: () =>
-                                        _revokeSession(user, session),
-                                    icon: const Icon(Icons.logout),
+                                    onPressed: _busySessionIds.contains(
+                                            session['session_id'].toString())
+                                        ? null
+                                        : () => _revokeSession(user, session),
+                                    icon: _busySessionIds.contains(
+                                            session['session_id'].toString())
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.logout),
                                   ),
                                 ),
                             ],

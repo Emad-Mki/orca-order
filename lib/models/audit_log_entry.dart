@@ -1,7 +1,22 @@
 import 'dart:convert';
 
+enum AuditOutcome { success, failed, other, unknown }
+
 /// سجل عملية واحد من ورقة AuditLog
 class AuditLogEntry {
+  static final RegExp _sensitiveKey = RegExp(
+    r'password|passwd|token|secret|session|cookie|authorization|credential|'
+    r'api.?key|salt|private.?key|^pin$|otp|email|phone|mobile|address|'
+    r'account.?number|iban|national.?id',
+    caseSensitive: false,
+  );
+  static final RegExp _secretText = RegExp(
+    r'((?:password|passwd|token|secret|session|cookie|authorization|'
+    r'credential|api.?key|salt|private.?key|pin|otp)\s*[:=]\s*)'
+    r'("[^"]*"|[^\s,;]+)',
+    caseSensitive: false,
+  );
+
   final String logId;
   final String timestamp;
   final String timestampDisplay;
@@ -66,7 +81,36 @@ class AuditLogEntry {
     );
   }
 
-  bool get isFailed => status.toLowerCase() == 'failed' || status == 'فشل';
+  AuditOutcome get outcome {
+    final normalized = status.trim().toLowerCase();
+    if (const {'success', 'نجاح', 'succeeded', 'ok'}.contains(normalized)) {
+      return AuditOutcome.success;
+    }
+    if (const {'failed', 'failure', 'فشل'}.contains(normalized)) {
+      return AuditOutcome.failed;
+    }
+    if (normalized.isEmpty ||
+        const {'unknown', 'غير معروف', 'null'}.contains(normalized)) {
+      return AuditOutcome.unknown;
+    }
+    return AuditOutcome.other;
+  }
+
+  bool get isFailed => outcome == AuditOutcome.failed;
+  bool get isSuccess => outcome == AuditOutcome.success;
+  String get outcomeLabel => switch (outcome) {
+        AuditOutcome.success => 'نجاح',
+        AuditOutcome.failed => 'فشل',
+        AuditOutcome.other => 'حالة أخرى: $status',
+        AuditOutcome.unknown => 'غير معروف',
+      };
+
+  String get safeOldValue => _safeRawValue(oldValue);
+  String get safeNewValue => _safeRawValue(newValue);
+  String get safeNotes => isSensitive ? '[محجوب]' : _redactText(notes);
+  String get safeUserName => _redactText(userName);
+  String get safeEntityLabel => _redactText(entityLabel);
+  String get safeDescription => isSensitive ? action : _redactText(description);
 
   Map<String, dynamic> toJson() => {
         'log_id': logId,
@@ -90,8 +134,53 @@ class AuditLogEntry {
       };
 
   /// القيم القديمة والجديدة كخرائط للعرض جنباً إلى جنب
-  Map<String, dynamic> get oldMap => _decodeMap(oldValue);
-  Map<String, dynamic> get newMap => _decodeMap(newValue);
+  Map<String, dynamic> get oldMap => _safeMap(_decodeMap(oldValue));
+  Map<String, dynamic> get newMap => _safeMap(_decodeMap(newValue));
+
+  String _safeRawValue(String value) {
+    if (isSensitive) return '[محجوب للعملية الحساسة]';
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is Map) {
+        return jsonEncode(_safeMap(Map<String, dynamic>.from(decoded)));
+      }
+      if (decoded is List) {
+        return jsonEncode(decoded.map(_safeValue).toList(growable: false));
+      }
+    } on FormatException {
+      // Plain text audit values are redacted below.
+    }
+    return _redactText(value);
+  }
+
+  Map<String, dynamic> _safeMap(Map<String, dynamic> values) {
+    if (isSensitive) return const {'القيم': '[محجوبة للعملية الحساسة]'};
+    return {
+      for (final entry in values.entries)
+        entry.key: _sensitiveKey.hasMatch(entry.key)
+            ? '[محجوب]'
+            : _safeValue(entry.value),
+    };
+  }
+
+  dynamic _safeValue(dynamic value) {
+    if (value is Map) return _safeMap(Map<String, dynamic>.from(value));
+    if (value is List) return value.map(_safeValue).toList(growable: false);
+    if (value is String) return _redactText(value);
+    return value;
+  }
+
+  String _redactText(String value) => value
+      .replaceAllMapped(_secretText, (match) => '${match[1]}[محجوب]')
+      .replaceAll(
+        RegExp(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b',
+            caseSensitive: false),
+        '[محجوب]',
+      )
+      .replaceAll(
+        RegExp(r'(?:\+\d|00\d)[\d\s()-]{7,}\d'),
+        '[محجوب]',
+      );
 
   static Map<String, dynamic> _decodeMap(String raw) {
     if (raw.trim().isEmpty) return <String, dynamic>{};
@@ -117,7 +206,8 @@ class AuditLogSummary {
     required this.topUsers,
   });
 
-  static const empty = AuditLogSummary(todayCount: 0, todayFailed: 0, topUsers: []);
+  static const empty =
+      AuditLogSummary(todayCount: 0, todayFailed: 0, topUsers: []);
 
   factory AuditLogSummary.fromJson(Map<String, dynamic>? json) {
     if (json == null) return empty;
@@ -128,7 +218,8 @@ class AuditLogSummary {
       topUsers: rawUsers is List
           ? rawUsers
               .whereType<Map>()
-              .map((row) => AuditTopUser.fromJson(Map<String, dynamic>.from(row)))
+              .map((row) =>
+                  AuditTopUser.fromJson(Map<String, dynamic>.from(row)))
               .toList()
           : const [],
     );
@@ -154,6 +245,7 @@ class AuditLogPage {
   final int total;
   final bool hasMore;
   final AuditLogSummary summary;
+  final bool summaryAvailable;
 
   const AuditLogPage({
     required this.logs,
@@ -161,23 +253,34 @@ class AuditLogPage {
     required this.total,
     required this.hasMore,
     required this.summary,
+    this.summaryAvailable = true,
   });
 
   factory AuditLogPage.fromJson(Map<String, dynamic> json) {
     final rawLogs = json['logs'];
+    final rawSummary = json['summary'];
+    final validSummary = rawSummary is Map &&
+        rawSummary['today_count'] is int &&
+        (rawSummary['today_count'] as int) >= 0 &&
+        rawSummary['today_failed'] is int &&
+        (rawSummary['today_failed'] as int) >= 0;
     return AuditLogPage(
       logs: rawLogs is List
           ? rawLogs
               .whereType<Map>()
-              .map((row) => AuditLogEntry.fromJson(Map<String, dynamic>.from(row)))
+              .map((row) =>
+                  AuditLogEntry.fromJson(Map<String, dynamic>.from(row)))
               .toList()
           : const [],
       page: _asInt(json['page'], fallback: 1),
       total: _asInt(json['total']),
       hasMore: json['has_more'] == true,
       summary: AuditLogSummary.fromJson(
-        json['summary'] is Map ? Map<String, dynamic>.from(json['summary'] as Map) : null,
+        validSummary
+            ? Map<String, dynamic>.from(rawSummary)
+            : null,
       ),
+      summaryAvailable: validSummary,
     );
   }
 }
@@ -244,7 +347,9 @@ class AuditFilters {
       userId: identical(userId, _unset) ? this.userId : userId as String?,
       role: identical(role, _unset) ? this.role : role as String?,
       module: identical(module, _unset) ? this.module : module as String?,
-      actionType: identical(actionType, _unset) ? this.actionType : actionType as String?,
+      actionType: identical(actionType, _unset)
+          ? this.actionType
+          : actionType as String?,
       status: identical(status, _unset) ? this.status : status as String?,
       sensitiveOnly: sensitiveOnly ?? this.sensitiveOnly,
     );
@@ -263,9 +368,15 @@ class AuditFilters {
         final y = today.subtract(const Duration(days: 1));
         return (from: _fmt(y), to: _fmt(y));
       case AuditDatePreset.last7Days:
-        return (from: _fmt(today.subtract(const Duration(days: 6))), to: _fmt(today));
+        return (
+          from: _fmt(today.subtract(const Duration(days: 6))),
+          to: _fmt(today)
+        );
       case AuditDatePreset.last30Days:
-        return (from: _fmt(today.subtract(const Duration(days: 29))), to: _fmt(today));
+        return (
+          from: _fmt(today.subtract(const Duration(days: 29))),
+          to: _fmt(today)
+        );
       case AuditDatePreset.custom:
         final cf = customFrom;
         final ct = customTo;
@@ -307,7 +418,8 @@ class AuditFilters {
     );
   }
 
-  static DateTime _damascusNow() => DateTime.now().toUtc().add(const Duration(hours: 3));
+  static DateTime _damascusNow() =>
+      DateTime.now().toUtc().add(const Duration(hours: 3));
 
   static String _fmt(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

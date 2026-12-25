@@ -27,6 +27,7 @@ class _AboutScreenState extends State<AboutScreen> {
   PackageInfo? _packageInfo;
   Map<String, dynamic> _legalContent = {};
   String? _contentLastUpdated;
+  String? _contentCacheError;
   bool _checkingUpdates = false;
   bool _copyingDiagnostics = false;
 
@@ -55,7 +56,14 @@ class _AboutScreenState extends State<AboutScreen> {
           _contentLastUpdated = cached?['last_updated']?.toString();
         });
       }
-      final content = await PublicAppContent.refresh();
+      if (_contentCacheError != null && mounted) {
+        setState(() => _contentCacheError = null);
+      }
+      final content = await PublicAppContent.refresh(
+        onCacheError: (error) {
+          if (mounted) setState(() => _contentCacheError = error.toString());
+        },
+      );
       if (!mounted) return;
       final legal = content['legal_content'];
       setState(() {
@@ -330,7 +338,8 @@ class _AboutScreenState extends State<AboutScreen> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 '${AppConfig.companyName} · ${info.packageName}'
-                '${_contentLastUpdated?.isNotEmpty == true ? '\nآخر تحديث لمعلومات التطبيق: ${_formatDate(_contentLastUpdated!)}' : ''}',
+                '${_contentLastUpdated?.isNotEmpty == true ? '\nآخر تحديث لمعلومات التطبيق: ${_formatDate(_contentLastUpdated!)}' : ''}'
+                '${_contentCacheError != null ? '\nتم التحديث من الخادم، لكن تعذر حفظ نسخة للاستخدام دون اتصال.' : ''}',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall,
               ),

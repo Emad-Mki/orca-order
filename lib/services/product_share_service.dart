@@ -7,13 +7,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/product.dart';
 import 'api_service.dart';
+import 'product_image_cache.dart';
 
 class ProductShareService {
   ProductShareService({
@@ -23,12 +23,14 @@ class ProductShareService {
     Future<void> Function(ShareParams)? share,
     Future<Directory> Function()? temporaryDirectory,
     Duration cleanupDelay = const Duration(minutes: 15),
+    Duration imagePreparationTimeout = const Duration(seconds: 25),
   })  : _download = download ?? _downloadImage,
         _downloadIndexed = downloadIndexed ?? _downloadIndexedImage,
         _cachedImage = cachedImage ?? _readCachedImage,
         _share = share ?? _shareWithPlatform,
         _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
-        _cleanupDelay = cleanupDelay;
+        _cleanupDelay = cleanupDelay,
+        _imagePreparationTimeout = imagePreparationTimeout;
 
   final Future<Uint8List> Function(Uri) _download;
   final Future<Uint8List> Function(Product) _downloadIndexed;
@@ -36,6 +38,7 @@ class ProductShareService {
   final Future<void> Function(ShareParams) _share;
   final Future<Directory> Function() _temporaryDirectory;
   final Duration _cleanupDelay;
+  final Duration _imagePreparationTimeout;
   static const _prefix = 'orca_product_share_';
   static const _maxBytes = 10 * 1024 * 1024;
   static const _lifetime = Duration(minutes: 15);
@@ -93,9 +96,25 @@ class ProductShareService {
 
   static Future<Uint8List?> _readCachedImage(String url) async {
     if (kIsWeb) return null;
-    final cached = await DefaultCacheManager().getFileFromCache(url);
-    if (cached == null || await cached.file.length() > _maxBytes) return null;
+    final cached =
+        await ProductImageCacheManager.instance.getFileFromCache(url);
+    if (cached == null ||
+        !cached.validTill.isAfter(DateTime.now()) ||
+        await cached.file.length() > _maxBytes) {
+      return null;
+    }
     return cached.file.readAsBytes();
+  }
+
+  static Future<T> _withinDeadline<T>(
+    Future<T> Function() operation,
+    DateTime deadline,
+  ) {
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      return Future<T>.error(TimeoutException('Image preparation timed out'));
+    }
+    return operation().timeout(remaining);
   }
 
   static List<Uri> imageUrls(String url) {
@@ -183,9 +202,29 @@ class ProductShareService {
     Uint8List? image;
     final originalUrl = product.imageUrl?.trim() ?? '';
     final parsed = Uri.tryParse(originalUrl);
-    if (parsed?.host == 'drive.google.com' && product.code.trim().isNotEmpty) {
+    final deadline = DateTime.now().add(_imagePreparationTimeout);
+
+    for (final cacheKey in productImageCacheLookupKeys(originalUrl)) {
       try {
-        image = await _watermark(await _downloadIndexed(product));
+        final cached =
+            await _withinDeadline(() => _cachedImage(cacheKey), deadline);
+        if (cached != null) {
+          image = await _withinDeadline(() => _watermark(cached), deadline);
+          break;
+        }
+      } catch (error) {
+        debugPrint('Cached product image unavailable: ${error.runtimeType}');
+        if (error is TimeoutException) break;
+      }
+    }
+
+    if (image == null &&
+        parsed?.host == 'drive.google.com' &&
+        product.code.trim().isNotEmpty) {
+      try {
+        final downloaded =
+            await _withinDeadline(() => _downloadIndexed(product), deadline);
+        image = await _withinDeadline(() => _watermark(downloaded), deadline);
       } catch (error) {
         debugPrint('Indexed product image unavailable: ${error.runtimeType}');
       }
@@ -193,17 +232,11 @@ class ProductShareService {
     for (final url in imageUrls(product.imageUrl ?? '')) {
       if (image != null) break;
       try {
-        image = await _watermark(await _download(url));
+        final downloaded =
+            await _withinDeadline(() => _download(url), deadline);
+        image = await _withinDeadline(() => _watermark(downloaded), deadline);
       } catch (error) {
         debugPrint('Product share image unavailable: ${error.runtimeType}');
-      }
-    }
-    if (image == null && originalUrl.isNotEmpty) {
-      try {
-        final cached = await _cachedImage(originalUrl);
-        if (cached != null) image = await _watermark(cached);
-      } catch (error) {
-        debugPrint('Cached product image unavailable: ${error.runtimeType}');
       }
     }
     if (image == null || image.isEmpty) return false;
@@ -215,16 +248,27 @@ class ProductShareService {
             XFile.fromData(image, mimeType: 'image/png', name: 'product.png');
       } else {
         try {
-          final directory = await _temporaryDirectory();
-          await _cleanOldFiles(directory);
+          final directory =
+              await _withinDeadline(_temporaryDirectory, deadline);
+          unawaited(_cleanOldFiles(directory).catchError((Object error) {
+            debugPrint('Product share cleanup failed: ${error.runtimeType}');
+          }));
           if (Platform.isAndroid) {
-            await _cleanOldFiles(Directory(
-                '${directory.path}${Platform.pathSeparator}share_plus'));
+            unawaited(
+              _cleanOldFiles(Directory(
+                '${directory.path}${Platform.pathSeparator}share_plus',
+              )).catchError((Object error) {
+                debugPrint(
+                    'Product share cleanup failed: ${error.runtimeType}');
+              }),
+            );
           }
           file = File(
               '${directory.path}${Platform.pathSeparator}$_prefix${DateTime.now().microsecondsSinceEpoch}.png');
-          await file.writeAsBytes(image, flush: true);
-          if (!await file.exists() || await file.length() == 0) {
+          await _withinDeadline(
+              () => file!.writeAsBytes(image!, flush: true), deadline);
+          if (!await _withinDeadline(() => file!.exists(), deadline) ||
+              await _withinDeadline(() => file!.length(), deadline) == 0) {
             throw const FileSystemException('تعذر تجهيز صورة المشاركة');
           }
         } catch (error) {

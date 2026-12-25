@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../services/api_service.dart';
 import '../models/user.dart';
 
@@ -14,7 +15,7 @@ class AuthRepository {
       }
       return User.fromJson(Map<String, dynamic>.from(userData));
     } catch (e) {
-      print('Login error: $e');
+      debugPrint('Login error: $e');
       rethrow;
     }
   }

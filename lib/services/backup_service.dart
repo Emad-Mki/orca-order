@@ -111,6 +111,7 @@ class BackupService {
   Future<Map<String, dynamic>> restore({
     required String backupId,
     required String password,
+    required String previewToken,
     List<String>? sheets,
   }) {
     return _send({
@@ -118,6 +119,7 @@ class BackupService {
       'backup_id': backupId,
       'confirm_text': restoreConfirmText,
       'password': password,
+      'preview_token': previewToken,
       if (sheets != null) 'sheets': sheets,
     });
   }

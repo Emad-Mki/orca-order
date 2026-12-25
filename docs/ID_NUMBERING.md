@@ -115,6 +115,49 @@ pending operation, then store the server response's official ID after
 synchronization. Existing server flows that do not accept client request keys
 remain online-only and must not be presented as queued offline actions.
 
+Customer receipt retries retain the request key and frozen payload only while
+the screen remains open; leaving an unresolved request requires reconciliation
+before creating another receipt. A failed rollback or conflicting request ID
+requires manual review, not an automatic retry. Receipt allocations use the
+configured currency precision and the `receipt_balances_version: 1` invoice
+listing contract. Deploy the updated Apps Script before the updated app;
+the app blocks receipt saving when that contract is unavailable.
+Receipt postings also reject a pre-existing cash-box balance that cannot be
+represented at the configured currency precision; reconcile it before retrying.
+The server stores the input SYP exchange rate separately from the rate derived
+from the rounded USD equivalent. A retry with a different input rate conflicts,
+even when both rates round to the same equivalent. Legacy SYP receipts without
+the input-rate snapshot require manual reconciliation instead of a duplicate
+success response.
+
+Single-item inventory receipts journal the requested unit and reject a new
+request if the product's base unit changed. Retries with a different unit
+conflict; legacy requests without a unit snapshot require manual review.
+The server adds the receipt snapshot columns to existing sheets under the
+operation lock. It does not backfill unknown historical values.
+
+Cash-box opening requests retain their identifier and exact input locally,
+scoped to the environment, server and account, until the server confirms the
+result or definitively rejects the request. An uncertain result must be retried
+with the same data. The cash-box screen reads balances and Syrian-pound
+equivalents from one server snapshot; an unknown movement, missing conversion,
+or ledger total that does not reconcile with the balance makes the equivalent
+unavailable. The reconciliation check cannot prove that historical entries are
+complete when missing entries happen to cancel each other. Snapshot locking
+coordinates application writers that use the script lock; direct spreadsheet
+edits outside the application are not serialized by it.
+USD opening balances must not supply an exchange rate. A legacy request that
+did so must be reconciled before resubmission. An audit entry without its
+corresponding payment is not proof of a successful opening.
+The entered opening amount is stored independently of the rounded balance,
+so changing it on retry conflicts even if the rounded result is the same.
+Legacy opening payments without this input snapshot require reconciliation.
+
+Cash access remains role-based: admins, managers and accountants can access
+both supported boxes (`cash_box`, `sham_cash`) in either USD or SYP. Other
+roles cannot use these cash-box endpoints. There are no per-account box or
+currency restrictions under the selected policy.
+
 ## Prefix registry
 
 | Prefix | Entity | Example |

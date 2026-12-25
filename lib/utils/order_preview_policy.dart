@@ -134,8 +134,13 @@ Map<String, String> validateOrderForSubmission({
   required String? customerId,
   required bool isStaffOrder,
   required List<OrderItem> items,
+  String currency = 'USD',
+  double discount = 0,
+  double fees = 0,
+  double? shippingCost,
 }) {
   final errors = <String, String>{};
+  final normalizedCurrency = currency.trim().toUpperCase();
 
   if ((customerId ?? '').isEmpty) {
     errors['customer'] = isStaffOrder
@@ -148,6 +153,19 @@ Map<String, String> validateOrderForSubmission({
     return errors;
   }
 
+  if (!const {'USD', 'SYP'}.contains(normalizedCurrency)) {
+    errors['amounts'] = 'عملة المستند غير مدعومة';
+  }
+  if (!discount.isFinite ||
+      discount < 0 ||
+      !fees.isFinite ||
+      fees < 0 ||
+      (shippingCost != null && (!shippingCost.isFinite || shippingCost < 0))) {
+    errors['amounts'] =
+        'الحسم والرسوم وتكلفة الشحن يجب أن تكون أرقامًا غير سالبة';
+  }
+
+  var subtotal = 0.0;
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
     final quantity = item.quantity;
@@ -163,6 +181,30 @@ Map<String, String> validateOrderForSubmission({
       errors['item:$i:unit'] =
           'معامل تحويل الوحدة غير مضبوط للصنف ${item.name}';
     }
+    if (item.currency.trim().toUpperCase() != normalizedCurrency) {
+      errors['amounts'] = 'عملة أحد البنود لا تطابق عملة المستند';
+    }
+    final lineTotal = item.total;
+    if (!lineTotal.isFinite || lineTotal < 0) {
+      errors['amounts'] = 'إجمالي أحد البنود غير صالح';
+    } else {
+      subtotal += lineTotal;
+    }
+  }
+
+  if (discount.isFinite && discount > subtotal) {
+    errors['amounts'] = 'الحسم لا يمكن أن يتجاوز إجمالي المنتجات';
+  }
+  final effectiveShippingCost =
+      shippingCost != null && shippingCost.isFinite && shippingCost >= 0
+          ? shippingCost
+          : 0.0;
+  final net = subtotal -
+      (discount.isFinite ? discount : 0) +
+      (fees.isFinite ? fees : 0) +
+      effectiveShippingCost;
+  if ((!net.isFinite || net < 0) && errors['amounts'] == null) {
+    errors['amounts'] = 'صافي الطلب غير صالح';
   }
 
   return errors;

@@ -192,6 +192,7 @@ class ImageScanProvider extends ChangeNotifier {
   int _generation = 0;
   Future<void>? _loadFuture;
   Future<void> _writeChain = Future<void>.value();
+  String? _persistenceError;
 
   ImageScanSnapshot? _lastComplete;
   ImageScanSnapshot? _partial;
@@ -339,10 +340,9 @@ class ImageScanProvider extends ChangeNotifier {
         final page = await _fetchPageWithRetry(offset);
         if (generation != _generation) return;
 
-        final pageCatalogSignature =
-            page['catalog_signature']?.toString() ?? '';
-        final pageImageSignature =
-            page['image_index_signature']?.toString() ?? '';
+        final pageData = _validatePage(page, offset);
+        final pageCatalogSignature = pageData.catalogSignature;
+        final pageImageSignature = pageData.imageIndexSignature;
         if (offset > 0 &&
             ((catalogSignature.isNotEmpty &&
                     pageCatalogSignature != catalogSignature) ||
@@ -359,20 +359,25 @@ class ImageScanProvider extends ChangeNotifier {
         }
         catalogSignature = pageCatalogSignature;
         imageIndexSignature = pageImageSignature;
-        withImage += (page['page_with_image'] as num?)?.toInt() ?? 0;
-        for (final raw in (page['missing'] as List?) ?? const []) {
-          if (raw is Map) missing.add(ImageMissingItem.fromJson(raw));
+        withImage += pageData.withImage;
+        missing.addAll(pageData.missing);
+        final expectedTotal = pageData.total;
+        final nextOffset = pageData.nextOffset;
+        final processed = pageData.offset;
+        final pageCount = pageData.pageTotal;
+        if (_partial?.expectedTotal != null &&
+            _partial!.expectedTotal != expectedTotal) {
+          throw const FormatException(
+            'تغيّر إجمالي المواد أثناء صفحات فحص الصور.',
+          );
         }
-        final expectedTotal = (page['total'] as num?)?.toInt();
-        final nextOffset = (page['next_offset'] as num?)?.toInt();
-        final processed = (page['offset'] as num?)?.toInt() ?? offset;
-        final pageCount = (page['page_total'] as num?)?.toInt() ?? 0;
-        final lastProcessedCode =
-            page['last_code']?.toString() ?? _partial?.lastProcessedCode ?? '';
+        final lastProcessedCode = pageData.lastCode.isNotEmpty
+            ? pageData.lastCode
+            : _partial?.lastProcessedCode ?? '';
         final batchMs = DateTime.now().difference(batchStarted).inMilliseconds;
 
         if (nextOffset == null) {
-          _lastComplete = ImageScanSnapshot(
+          final completed = ImageScanSnapshot(
             scannedAt: DateTime.now(),
             withImage: withImage,
             missing: List.unmodifiable(missing),
@@ -387,12 +392,32 @@ class ImageScanProvider extends ChangeNotifier {
             imageIndexSignature: imageIndexSignature,
             lastBatchMilliseconds: batchMs,
           );
+          if (completed.total != expectedTotal ||
+              processed + pageCount != expectedTotal) {
+            throw FormatException(
+              'نتيجة الفحص غير مكتملة: المتوقع $expectedTotal مادة، وتم احتساب ${completed.total}.',
+            );
+          }
+          await _persistSnapshot(
+            generation,
+            lastComplete: completed,
+            partial: null,
+            sourceChanged: false,
+          );
+          if (generation != _generation) return;
+          _lastComplete = completed;
           _partial = null;
-          await _persist(generation);
+          _sourceChanged = false;
+          _persistenceError = null;
           _notifyCompletion();
           return;
         }
 
+        if (withImage + missing.length != nextOffset) {
+          throw const FormatException(
+            'عدد المواد المعالجة لا يطابق إزاحة صفحة فحص الصور.',
+          );
+        }
         _partial = ImageScanSnapshot(
           scannedAt: startedAt,
           withImage: withImage,
@@ -419,8 +444,9 @@ class ImageScanProvider extends ChangeNotifier {
     } catch (error, stack) {
       debugPrint('Image scan failed: $error\n$stack');
       if (generation == _generation) {
-        _lastError =
-            'تعذر إكمال الفحص. تم حفظ التقدم، ويمكنك متابعته لاحقاً بعد التحقق من الاتصال.';
+        _lastError = _persistenceError == null
+            ? 'تعذر إكمال الفحص. يمكنك إعادة المحاولة أو متابعة آخر تقدم محفوظ.'
+            : 'تعذر حفظ تقدم فحص الصور على الجهاز. تحقق من مساحة التخزين ثم أعد المحاولة.';
         if (_partial != null) {
           _partial = _copySnapshot(
             _partial!,
@@ -478,15 +504,17 @@ class ImageScanProvider extends ChangeNotifier {
     _partial = null;
     _lastError = null;
     _notify();
-    _writeChain = _writeChain.then((_) async {
+    final operation = _enqueueWrite(() async {
       try {
         final file = await _stateFile();
         if (await file.exists()) await file.delete();
+        final temp = File('${file.path}.tmp');
+        if (await temp.exists()) await temp.delete();
       } catch (error, stack) {
         debugPrint('Image scan state clear failed: $error\n$stack');
       }
     });
-    await _writeChain;
+    await operation;
   }
 
   Future<Map<String, dynamic>> _fetchPageWithRetry(int offset) async {
@@ -519,25 +547,160 @@ class ImageScanProvider extends ChangeNotifier {
 
   /// كتابة ذرّية: ملف مؤقت ثم إعادة تسمية. الكتابات متسلسلة ولا تُنفَّذ بعد مسح الجلسة.
   Future<void> _persist(int generation) {
+    return _persistSnapshot(
+      generation,
+      lastComplete: _lastComplete,
+      partial: _partial,
+      sourceChanged: _sourceChanged,
+    );
+  }
+
+  Future<void> _persistSnapshot(
+    int generation, {
+    required ImageScanSnapshot? lastComplete,
+    required ImageScanSnapshot? partial,
+    required bool sourceChanged,
+  }) {
     final payload = jsonEncode({
       'schema_version': _schemaVersion,
-      'last_complete': _lastComplete?.toJson(),
-      'partial': _partial?.toJson(),
-      'source_changed': _sourceChanged,
+      'last_complete': lastComplete?.toJson(),
+      'partial': partial?.toJson(),
+      'source_changed': sourceChanged,
     });
-    _writeChain = _writeChain.then((_) async {
+    return _enqueueWrite(() async {
       if (generation != _generation) return;
       try {
         final file = await _stateFile();
         final temp = File('${file.path}.tmp');
         await temp.writeAsString(payload, flush: true);
         await temp.rename(file.path);
+        _persistenceError = null;
       } catch (error, stack) {
+        _persistenceError = error.toString();
         debugPrint('Image scan state save failed: $error\n$stack');
         rethrow;
       }
     });
-    return _writeChain;
+  }
+
+  Future<void> _enqueueWrite(Future<void> Function() write) {
+    final operation = _writeChain.then((_) => write());
+    _writeChain = operation.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) {},
+    );
+    return operation;
+  }
+
+  _ValidatedImageScanPage _validatePage(
+    Map<String, dynamic> page,
+    int requestedOffset,
+  ) {
+    int requiredInt(String key) {
+      final value = page[key];
+      if (value is! num ||
+          !value.isFinite ||
+          value != value.truncateToDouble()) {
+        throw FormatException(
+            'استجابة فحص الصور لا تحتوي قيمة صالحة للحقل $key.');
+      }
+      return value.toInt();
+    }
+
+    final offset = requiredInt('offset');
+    final total = requiredInt('total');
+    final limit = requiredInt('limit');
+    final pageTotal = requiredInt('page_total');
+    final withImage = requiredInt('page_with_image');
+    final withoutImage = requiredInt('page_without_image');
+    final rawNextOffset = page['next_offset'];
+    if (!page.containsKey('next_offset') ||
+        (rawNextOffset != null &&
+            (rawNextOffset is! num ||
+                !rawNextOffset.isFinite ||
+                rawNextOffset != rawNextOffset.truncateToDouble()))) {
+      throw const FormatException(
+        'استجابة فحص الصور لا تحتوي إزاحة تالية صالحة.',
+      );
+    }
+    final nextOffset = rawNextOffset?.toInt();
+    final rawMissing = page['missing'];
+    if (rawMissing is! List) {
+      throw const FormatException(
+        'استجابة فحص الصور لا تحتوي قائمة المواد بلا صور.',
+      );
+    }
+    final missing = <ImageMissingItem>[];
+    for (final raw in rawMissing) {
+      if (raw is! Map ||
+          raw['code'] == null ||
+          raw['code'].toString().trim().isEmpty ||
+          raw['suggestions'] is! List) {
+        throw const FormatException(
+          'تحتوي استجابة فحص الصور على مادة بلا صور غير صالحة.',
+        );
+      }
+      missing.add(ImageMissingItem.fromJson(raw));
+    }
+    final catalogSignature = page['catalog_signature'];
+    final imageSignature = page['image_index_signature'];
+    if (catalogSignature is! String ||
+        catalogSignature.isEmpty ||
+        imageSignature is! String ||
+        imageSignature.isEmpty) {
+      throw const FormatException(
+        'بصمات مصدر فحص الصور مفقودة أو غير صالحة.',
+      );
+    }
+    final lastCode = page['last_code'];
+    if (lastCode is! String || (pageTotal > 0 && lastCode.trim().isEmpty)) {
+      throw const FormatException(
+        'رمز آخر مادة في صفحة الفحص مفقود أو غير صالح.',
+      );
+    }
+
+    if (offset != requestedOffset ||
+        total < 0 ||
+        pageTotal < 0 ||
+        limit != _pageSize ||
+        pageTotal > limit ||
+        withImage < 0 ||
+        withoutImage < 0 ||
+        pageTotal != withImage + withoutImage ||
+        missing.length != withoutImage ||
+        offset > total ||
+        pageTotal > total - offset) {
+      throw const FormatException(
+        'أعداد صفحة فحص الصور غير متسقة مع الإزاحة أو الإجمالي.',
+      );
+    }
+    final expectedNextOffset = offset + pageTotal;
+    if (nextOffset == null) {
+      if (expectedNextOffset != total) {
+        throw const FormatException(
+          'انتهت صفحات فحص الصور قبل معالجة إجمالي المواد.',
+        );
+      }
+    } else if (nextOffset <= offset ||
+        nextOffset != offset + limit ||
+        pageTotal != limit ||
+        nextOffset >= total) {
+      throw const FormatException(
+        'إزاحة صفحة فحص الصور لا تتقدم بصورة صحيحة.',
+      );
+    }
+
+    return _ValidatedImageScanPage(
+      offset: offset,
+      total: total,
+      pageTotal: pageTotal,
+      withImage: withImage,
+      missing: missing,
+      nextOffset: nextOffset,
+      lastCode: lastCode,
+      catalogSignature: catalogSignature,
+      imageIndexSignature: imageSignature,
+    );
   }
 
   ImageScanSnapshot _copySnapshot(
@@ -586,4 +749,28 @@ class ImageScanProvider extends ChangeNotifier {
     _stopRequested = true;
     super.dispose();
   }
+}
+
+class _ValidatedImageScanPage {
+  const _ValidatedImageScanPage({
+    required this.offset,
+    required this.total,
+    required this.pageTotal,
+    required this.withImage,
+    required this.missing,
+    required this.nextOffset,
+    required this.lastCode,
+    required this.catalogSignature,
+    required this.imageIndexSignature,
+  });
+
+  final int offset;
+  final int total;
+  final int pageTotal;
+  final int withImage;
+  final List<ImageMissingItem> missing;
+  final int? nextOffset;
+  final String lastCode;
+  final String catalogSignature;
+  final String imageIndexSignature;
 }

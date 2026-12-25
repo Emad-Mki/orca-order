@@ -17,6 +17,7 @@ import '../services/warehouse_preparation_draft_store.dart';
 import '../utils/permissions.dart';
 import '../widgets/entity_audit_button.dart';
 import '../utils/order_edit_policy.dart';
+import '../utils/recoverable_write_queue.dart';
 import '../utils/shipment_summary.dart';
 import '../utils/number_utils.dart';
 import '../utils/app_toast.dart';
@@ -44,6 +45,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   String? _role;
   bool _isInitialized = false;
   bool _isCancelling = false;
+  bool _markingOrderRead = false;
+  bool _orderReadMarked = false;
 
   @override
   void initState() {
@@ -59,13 +62,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final repository = OrderRepository(db: context.read<AppDatabase>());
     _provider = OrderDetailProvider(repository);
 
-    // Start fetching
     _fetchDetails();
-
-    // Mark as read for management roles
-    if (['admin', 'manager', 'accountant'].contains(_role)) {
-      _markOrderAsRead();
-    }
   }
 
   @override
@@ -86,7 +83,38 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       setState(() => _isInitialized = true);
       if (!_provider!.isStale && _provider!.currentOrder != null) {
         unawaited(_cacheOrderImages(_provider!));
+        await _markOrderAsRead(_provider!.currentOrder!);
       }
+    }
+  }
+
+  Future<void> _markOrderAsRead(Order order) async {
+    if (!const {'admin', 'manager', 'accountant'}.contains(_role) ||
+        order.orderId != widget.orderId ||
+        _markingOrderRead ||
+        _orderReadMarked ||
+        (order.isRead && !order.isNew)) {
+      return;
+    }
+    _markingOrderRead = true;
+    try {
+      final response = await ApiService().orders.markOrderAsRead(order.orderId);
+      if (response['success'] != true && response['ok'] != true) {
+        throw StateError('لم يؤكد الخادم تعليم الطلب كمقروء');
+      }
+      if (!mounted) return;
+      _orderReadMarked = true;
+      context.read<OrdersProvider>().markOrderAsReadLocally(order.orderId);
+    } catch (error) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          'تعذر تعليم الطلب كمقروء: $error',
+          isError: true,
+        );
+      }
+    } finally {
+      _markingOrderRead = false;
     }
   }
 
@@ -110,14 +138,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       await store.cache('order-${widget.orderId}', urls);
     } catch (error) {
       debugPrint('Order image caching failed: ${error.runtimeType}');
-    }
-  }
-
-  Future<void> _markOrderAsRead() async {
-    try {
-      // Logic for marking order as read could be added here or in provider
-    } catch (e) {
-      debugPrint('Error marking order as read: $e');
     }
   }
 
@@ -484,7 +504,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     String? errorText;
     String? draftSaveError;
     Timer? draftTimer;
-    var draftWrites = Future<void>.value();
+    final draftWrites = RecoverableWriteQueue();
 
     Future<void> persistDraft() {
       if (draftScope == null) return Future<void>.value();
@@ -504,10 +524,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ],
         'warehouse_note': generalNoteController.text.trim(),
       };
-      final nextWrite =
-          draftWrites.then((_) => draftStore.save(draftScope, draft));
-      draftWrites = nextWrite;
-      return nextWrite;
+      return draftWrites.enqueue(() => draftStore.save(draftScope, draft));
     }
 
     final saved = await showDialog<bool>(
@@ -1079,6 +1096,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 onCancel: () => _showCancelConfirmation(provider),
                 onPrepare: () => _startOrResumeWarehousePrep(provider),
                 onShip: () => _showShippingDialog(provider),
+                onDeliver: () => _updateStatus('delivered'),
                 onPrint: () => _exportOrderPdf(provider),
                 onEdit: () => _editOrder(provider, userRole),
               ),

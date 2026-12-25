@@ -741,24 +741,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             },
                     ),
                   ]),
-                if (const {
-                      AppRole.admin,
-                      AppRole.manager,
-                      AppRole.accountant,
-                      AppRole.salesperson,
-                    }.contains(role) &&
-                    (session['user_id']?.toString().trim().isNotEmpty ?? false))
-                  ListTile(
-                    leading: const Icon(Icons.receipt_long_outlined),
-                    title: const Text('إعادة شرح الفاتورة'),
-                    onTap: _guideControlsBusy
-                        ? null
-                        : () => _replayPageGuide(
-                              session['user_id'].toString(),
-                              'invoice',
-                              'افتح فاتورة جديدة لعرض الشرح مجددًا.',
-                            ),
-                  ),
                 target(
                   1,
                   'اختر فئات الإشعارات التي ترغب باستلامها.',

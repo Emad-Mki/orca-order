@@ -144,15 +144,19 @@ class MainActivity : FlutterFragmentActivity() {
             packageManager.getPackageArchiveInfo(
                 apk.absolutePath,
                 android.content.pm.PackageManager.PackageInfoFlags.of(
-                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                        android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    else
+                        android.content.pm.PackageManager.GET_SIGNATURES).toLong()
                 )
             )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageArchiveInfo(
-                apk.absolutePath,
+            val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
                 android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
-            )
+            else
+                android.content.pm.PackageManager.GET_SIGNATURES
+            packageManager.getPackageArchiveInfo(apk.absolutePath, flag)
         } ?: error("الملف ليس حزمة APK صالحة")
 
         val actualBuild = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -172,21 +176,25 @@ class MainActivity : FlutterFragmentActivity() {
             packageManager.getPackageInfo(
                 packageName,
                 android.content.pm.PackageManager.PackageInfoFlags.of(
-                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                        android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    else
+                        android.content.pm.PackageManager.GET_SIGNATURES).toLong()
                 )
             )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(
-                packageName,
+            val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
                 android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
-            )
+            else
+                android.content.pm.PackageManager.GET_SIGNATURES
+            packageManager.getPackageInfo(packageName, flag)
         }
         val archiveSigners = signerDigests(archiveInfo)
         val installedSigners = signerDigests(installedInfo)
         require(archiveSigners.isNotEmpty() &&
             installedSigners.isNotEmpty() &&
-            archiveSigners.intersect(installedSigners).isNotEmpty()
+            matchSigners(archiveSigners, installedSigners)
         ) {
             "توقيع APK لا يطابق توقيع التطبيق المثبت"
         }
@@ -199,15 +207,37 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun signerDigests(
         packageInfo: android.content.pm.PackageInfo
-    ): Set<String> {
+    ): List<Set<String>> {
+        // Returns a list where each element is a set of digests representing a valid signing state.
+        // For multiple signers (non-rotated), the set contains multiple digests.
+        // For rotated signers, we return a list of sets, each containing one digest from the history.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             @Suppress("DEPRECATION")
-            val signatures = packageInfo.signatures ?: return emptySet()
-            return signatures.map { digest(it.toByteArray()) }.toSet()
+            val signatures = packageInfo.signatures ?: return emptyList()
+            // Old Android versions: Multiple signatures means multiple signers (no rotation support).
+            return listOf(signatures.map { digest(it.toByteArray()) }.toSet())
         }
-        val signingInfo = packageInfo.signingInfo ?: return emptySet()
-        val signatures = signingInfo.signingCertificateHistory
-        return signatures.map { digest(it.toByteArray()) }.toSet()
+        val signingInfo = packageInfo.signingInfo ?: return emptyList()
+        if (signingInfo.hasMultipleSigners()) {
+            // Multiple signers: The APK is signed by all of these. History is not supported/relevant here.
+            return listOf(signingInfo.apkContentsSigners.map { digest(it.toByteArray()) }.toSet())
+        }
+        // Single signer with potential history (rotation).
+        // Any single cert in the history is a valid identity for the app.
+        return signingInfo.signingCertificateHistory.map { setOf(digest(it.toByteArray())) }
+    }
+
+    private fun matchSigners(
+        archive: List<Set<String>>,
+        installed: List<Set<String>>
+    ): Boolean {
+        // If the archive's current/past identity matches the installed current/past identity.
+        for (aSet in archive) {
+            for (iSet in installed) {
+                if (aSet == iSet) return true
+            }
+        }
+        return false
     }
 
     private fun digest(bytes: ByteArray): String =

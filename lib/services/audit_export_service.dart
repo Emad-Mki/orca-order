@@ -5,7 +5,8 @@ import 'csv_export.dart';
 
 const List<String> _csvHeaders = [
   'log_id',
-  'timestamp',
+  'timestamp_utc',
+  'timestamp_display',
   'user_name',
   'role',
   'action',
@@ -27,20 +28,21 @@ String buildAuditCsv(List<AuditLogEntry> logs) {
     _csvHeaders,
     logs.map((entry) => [
           entry.logId,
+          entry.timestamp,
           entry.timestampDisplay,
-          entry.userName,
+          entry.safeUserName,
           entry.role,
           entry.action,
           entry.module,
           entry.entity,
           entry.entityId,
-          entry.entityLabel,
+          entry.safeEntityLabel,
           entry.status,
           entry.isSensitive ? 'نعم' : 'لا',
-          entry.description,
-          entry.oldValue,
-          entry.newValue,
-          entry.notes,
+          entry.safeDescription,
+          entry.safeOldValue,
+          entry.safeNewValue,
+          entry.safeNotes,
         ]),
   );
 }

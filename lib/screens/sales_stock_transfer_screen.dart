@@ -21,13 +21,13 @@ class SalesStockTransferScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Text(
-                'يستخدم جميع المندوبين المخزون العام الموحد.',
+                'تم إلغاء تخصيص المخزون للمندوبين؛ ويستخدم الجميع المخزون العام الموحد.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
               Text(
-                'أرصدة التخصيص السابقة محفوظة كسجل تاريخي ولا تضاف إلى رصيد المخزون العام.',
+                'لا تتوفر عمليات تحويل أو تخصيص للمخزون. أرصدة التخصيص السابقة محفوظة كسجل تاريخي فقط، ولا تضاف إلى رصيد المخزون العام.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
