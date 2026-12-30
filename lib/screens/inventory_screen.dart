@@ -1114,6 +1114,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           'isolated_quantity': isolated,
                           'damaged_quantity': damaged,
                           'expected_inbound_quantity': inbound,
+                          'expected_version': product.version,
                           'note': noteController.text.trim(),
                         });
                         navigator.pop();

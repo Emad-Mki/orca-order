@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/currency_provider.dart';
+import '../services/currency_service.dart';
 import '../models/order_offer.dart';
 import '../providers/drafts_provider.dart';
 import '../providers/products_provider.dart';
@@ -90,6 +91,18 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           ?.displayCurrency
           .code ??
       (_cart.isEmpty ? 'USD' : _cart.first.currency);
+
+  String _formatPriceLabel(double? amount, String sourceCurrency) {
+    if (amount == null) return 'غير مضبوط';
+    final provider = Provider.of<CurrencyProvider?>(context, listen: false);
+    if (provider == null) {
+      return '${amount.toStringAsFixed(0)} $sourceCurrency';
+    }
+    return CurrencyService.formatPrice(
+      provider.convertPrice(amount, sourceCurrency),
+      provider.displayCurrency,
+    );
+  }
 
   List<OrderItem> _itemsInDocumentCurrency(String currency) {
     final currencyProvider =
@@ -1082,10 +1095,12 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                                   fontWeight: FontWeight.bold, fontSize: 18)),
                           Text(
                             offer != null
-                                ? 'سعر العرض: ${offer.price} ${offer.currency}'
+                                ? 'سعر العرض: ${_formatPriceLabel(offer.price, offer.currency)}'
                                 : product.priceForUnit(selectedUnit) == null
                                     ? 'سعر هذه الوحدة غير مضبوط'
-                                    : '${product.currency} ${product.priceForUnit(selectedUnit)}',
+                                    : _formatPriceLabel(
+                                        product.priceForUnit(selectedUnit)!,
+                                        product.currency),
                             style: TextStyle(
                               color: product.priceForUnit(selectedUnit) == null
                                   ? Theme.of(context).colorScheme.error
@@ -1185,7 +1200,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                     child: Text(
                       product.priceForUnit(selectedUnit) == null
                           ? 'لا يمكن إرسال الطلب قبل ضبط سعر هذه الوحدة'
-                          : 'السعر للوحدة المختارة: ${product.priceForUnit(selectedUnit)} ${product.currency}',
+                          : 'السعر للوحدة المختارة: ${_formatPriceLabel(product.priceForUnit(selectedUnit)!, product.currency)}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: product.priceForUnit(selectedUnit) == null
                                 ? Theme.of(context).colorScheme.error
@@ -1390,7 +1405,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                             Expanded(
                               child: Text(
                                 '${component.quantity} × ${component.product.name} (${component.unit})\n'
-                                '${component.oldPrice} ← ${component.offerPrice} ${offer.currency} للقطعة',
+                                '${_formatPriceLabel(component.oldPrice, offer.currency)} ← ${_formatPriceLabel(component.offerPrice, offer.currency)} للقطعة',
                               ),
                             ),
                           ],
@@ -1413,7 +1428,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'السعر الإجمالي للحزمة: ${offer.price} ${offer.currency}',
+                    'السعر الإجمالي للحزمة: ${_formatPriceLabel(offer.price, offer.currency)}',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.bold,
                           color: Theme.of(context).colorScheme.primary,
@@ -1568,7 +1583,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             overridePrice: price,
             expectedUnitPrice: price);
         messages.add(
-            '${item.name}: السعر العادي الحالي $price ${item.currency} لكل $unit (السابق ${item.expectedUnitPrice}).');
+            '${item.name}: السعر العادي الحالي ${_formatPriceLabel(price, item.currency)} لكل $unit (السابق ${_formatPriceLabel(item.expectedUnitPrice, item.currency)}).');
         continue;
       }
       final current = offers[previous.id];
@@ -1638,8 +1653,8 @@ class _NewOrderScreenState extends State<NewOrderScreen>
                 line.copyWith(offer: current, priceOffer: price);
           }
           messages.add(previous.sameTerms(current)
-              ? '${previous.data['title'] ?? 'الحزمة'}: السعر الحالي للحزمة ${current.price} ${current.currency}.'
-              : '${previous.data['title'] ?? 'الحزمة'}: تغيرت شروط الحزمة؛ السعر الجديد ${current.price} ${current.currency}.');
+              ? '${previous.data['title'] ?? 'الحزمة'}: السعر الحالي للحزمة ${_formatPriceLabel(current.price, current.currency)}.'
+              : '${previous.data['title'] ?? 'الحزمة'}: تغيرت شروط الحزمة؛ السعر الجديد ${_formatPriceLabel(current.price, current.currency)}.');
         } else {
           for (final lineIndex in indices) {
             final line = _cart[lineIndex];
@@ -1670,10 +1685,10 @@ class _NewOrderScreenState extends State<NewOrderScreen>
           replacements[index] =
               item.copyWith(offer: current, priceOffer: current.price);
           messages.add(
-              '${item.name}: سعر العرض ${previous.price} ← ${current.price} ${item.currency} لكل $unit (الحد الأدنى ${current.minimum}).');
+              '${item.name}: سعر العرض ${_formatPriceLabel(previous.price, item.currency)} ← ${_formatPriceLabel(current.price, item.currency)} لكل $unit (الحد الأدنى ${current.minimum}).');
         } else {
           messages.add(
-              '${item.name}: سعر العرض الحالي ${current.price} ${item.currency} لكل $unit (الحد الأدنى ${current.minimum}).');
+              '${item.name}: سعر العرض الحالي ${_formatPriceLabel(current.price, item.currency)} لكل $unit (الحد الأدنى ${current.minimum}).');
         }
       } else {
         final product = await freshProduct(item, unit);
@@ -1690,7 +1705,7 @@ class _NewOrderScreenState extends State<NewOrderScreen>
             ? 'الكمية أقل من الحد الأدنى ${current.minimum} $unit'
             : 'العرض متوقف أو منتهي أو تغيرت شروطه';
         messages.add(
-            '${item.name}: $reason. السعر العادي المقترح $regularPrice ${item.currency} لكل $unit بدلاً من ${previous.price}.');
+            '${item.name}: $reason. السعر العادي المقترح ${_formatPriceLabel(regularPrice, item.currency)} لكل $unit بدلاً من ${_formatPriceLabel(previous.price, item.currency)}.');
       }
     }
     if (!mounted) return false;

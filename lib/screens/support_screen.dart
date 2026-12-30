@@ -727,6 +727,9 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
   late String _expectedUpdatedAt;
   Uint8List? _attachmentBytes;
   bool _invalidAttachmentEncoding = false;
+  bool _attachmentLoaded = false;
+  bool _loadingAttachment = false;
+  bool _attachmentFailed = false;
   bool _responseConflict = false;
   bool _statusConflict = false;
   bool _saving = false;
@@ -739,16 +742,11 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
     _baselineResponse = widget.ticket['response']?.toString() ?? '';
     _expectedUpdatedAt = widget.ticket['updated_at']?.toString() ?? '';
     _responseController = TextEditingController(text: _baselineResponse);
-    _decodeAttachment();
   }
 
   @override
   void didUpdateWidget(covariant _AdminTicketCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldAttachment =
-        oldWidget.ticket['attachment_base64']?.toString() ?? '';
-    final newAttachment = widget.ticket['attachment_base64']?.toString() ?? '';
-    if (oldAttachment != newAttachment) _decodeAttachment();
 
     final newStatus = widget.ticket['status']?.toString() ?? 'open';
     final newResponse = widget.ticket['response']?.toString() ?? '';
@@ -774,19 +772,45 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
     }
   }
 
-  void _decodeAttachment() {
-    final encoded = widget.ticket['attachment_base64']?.toString().trim() ?? '';
+  void _decodeAttachment(String encoded) {
+    final trimmed = encoded.trim();
     _invalidAttachmentEncoding = false;
     _attachmentBytes = null;
-    if (encoded.isEmpty) return;
-    if (encoded.length > 40000) {
+    if (trimmed.isEmpty) return;
+    if (trimmed.length > 40000) {
       _invalidAttachmentEncoding = true;
       return;
     }
     try {
-      _attachmentBytes = base64Decode(encoded);
+      _attachmentBytes = base64Decode(trimmed);
     } on FormatException {
       _invalidAttachmentEncoding = true;
+    }
+  }
+
+  Future<void> _loadAttachment() async {
+    if (_loadingAttachment || _attachmentLoaded) return;
+    setState(() {
+      _loadingAttachment = true;
+      _attachmentFailed = false;
+    });
+    try {
+      final response = await ApiService().post({
+        'action': 'support_ticket_attachment',
+        'ticket_id': widget.ticket['ticket_id']?.toString() ?? '',
+      });
+      if (!mounted) return;
+      setState(() {
+        _decodeAttachment(response['attachment_base64']?.toString() ?? '');
+        _attachmentLoaded = true;
+        _loadingAttachment = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingAttachment = false;
+        _attachmentFailed = true;
+      });
     }
   }
 
@@ -821,8 +845,7 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
   @override
   Widget build(BuildContext context) {
     final ticketId = widget.ticket['ticket_id']?.toString() ?? '';
-    final attachment =
-        widget.ticket['attachment_base64']?.toString().trim() ?? '';
+    final hasAttachment = widget.ticket['has_attachment'] == true;
     final diagnostics = widget.ticket['diagnostics_json']?.toString() ?? '';
     final conflicts = _responseConflict || _statusConflict;
     return Card(
@@ -831,6 +854,9 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
         subtitle: Text(
           '${widget.ticket['username'] ?? 'حساب'} · ${widget.ticket['type'] ?? ''}',
         ),
+        onExpansionChanged: (expanded) {
+          if (expanded && hasAttachment) _loadAttachment();
+        },
         childrenPadding: const EdgeInsets.all(16),
         children: [
           Align(
@@ -857,6 +883,22 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
               }()),
             ),
           ],
+          if (hasAttachment && !_attachmentLoaded)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: _loadingAttachment
+                  ? const Center(child: CircularProgressIndicator())
+                  : Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: _loadAttachment,
+                        icon: const Icon(Icons.attach_file),
+                        label: Text(_attachmentFailed
+                            ? 'تعذر تحميل المرفق؛ إعادة المحاولة'
+                            : 'عرض المرفق'),
+                      ),
+                    ),
+            ),
           if (_attachmentBytes != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -867,7 +909,7 @@ class _AdminTicketCardState extends State<_AdminTicketCard> {
                     'ترميز المرفق صالح، لكن البيانات لا تمثل صورة قابلة للعرض.'),
               ),
             ),
-          if (attachment.isNotEmpty && _invalidAttachmentEncoding)
+          if (_invalidAttachmentEncoding)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text('ترميز المرفق غير صالح أو يتجاوز الحجم المسموح.'),

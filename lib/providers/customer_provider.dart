@@ -127,14 +127,19 @@ class CustomerProvider extends ChangeNotifier with AsyncSessionNotifier {
     notifyListeners();
   }
 
-  /// تسجيل دفعة جديدة
+  /// تسجيل دفعة جديدة (يمرر معرف العملية كما هو عند إعادة المحاولة)
   Future<bool> recordPayment(String customerId, double amount,
-      {String? notes}) async {
+      {required String clientRequestId, String? notes}) async {
     _isLoading = true;
     notifyListeners();
 
     try {
-      await _customerRepository.recordPayment(customerId, amount, notes: notes);
+      await _customerRepository.recordPayment(
+        customerId,
+        amount,
+        clientRequestId: clientRequestId,
+        notes: notes,
+      );
       await fetchCustomerById(customerId, forceRefresh: true);
       _isLoading = false;
       notifyListeners();

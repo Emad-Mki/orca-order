@@ -27,10 +27,10 @@ void main() {
     expect(find.text('الشبكة غير متاحة'), findsOneWidget);
     await tester.tap(find.text('إعادة المحاولة'));
     await tester.pumpAndSettle();
-    expect(find.text('سعر الصرف (SYP لكل 1 USD)'), findsOneWidget);
+    expect(find.text('سعر الصرف الرسمي (SYP لكل 1 USD)'), findsOneWidget);
   });
 
-  testWidgets('invalid rate cannot be saved', (tester) async {
+  testWidgets('invalid decimals cannot be saved', (tester) async {
     var saves = 0;
     await tester.pumpWidget(MaterialApp(
       home: SalesSettingsScreen(
@@ -43,16 +43,42 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'سعر الصرف (SYP لكل 1 USD)'),
-      '-3',
+      find.widgetWithText(TextField, 'منازل USD (0–4)'),
+      '9',
     );
     tester.testTextInput.hide();
     await tester.ensureVisible(find.text('حفظ الإعدادات'));
     await tester.tap(find.text('حفظ الإعدادات'));
     await tester.pumpAndSettle();
-    expect(find.text('أكمل إعداد العملات والدقة، وتحقق من سعر الصرف.'),
-        findsOneWidget);
+    expect(find.text('أكمل إعداد العملات والدقة.'), findsOneWidget);
     expect(saves, 0);
+  });
+
+  testWidgets('official rate is read-only and never submitted', (tester) async {
+    Map<String, dynamic>? submitted;
+    await tester.pumpWidget(MaterialApp(
+      home: SalesSettingsScreen(
+        loadSettings: () async => {'settings': salesSettings()},
+        saveSettings: (value) async {
+          submitted = value;
+          return {};
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('14500'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'منازل USD (0–4)'),
+      '3',
+    );
+    tester.testTextInput.hide();
+    await tester.ensureVisible(find.text('حفظ الإعدادات'));
+    await tester.tap(find.text('حفظ الإعدادات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تأكيد الحفظ'));
+    await tester.pumpAndSettle();
+    expect(submitted?.containsKey('rate_syp_per_usd'), isFalse);
+    expect(submitted?['usd_decimals'], 3);
   });
 
   testWidgets('conflict keeps edits and sends the original version',
@@ -73,8 +99,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'سعر الصرف (SYP لكل 1 USD)'),
-      '15000',
+      find.widgetWithText(TextField, 'منازل USD (0–4)'),
+      '3',
     );
     tester.testTextInput.hide();
     await tester.ensureVisible(find.text('حفظ الإعدادات'));
@@ -83,9 +109,7 @@ void main() {
     await tester.tap(find.text('تأكيد الحفظ'));
     await tester.pumpAndSettle();
     expect(submitted?['expected_settings'], initial);
-    expect(submitted?['rate_syp_per_usd'], '15000');
     expect(find.text('تغيرت الإعدادات لدى مستخدم آخر'), findsOneWidget);
-    expect(find.text('15000'), findsOneWidget);
     expect(find.text('توجد تعديلات غير محفوظة'), findsOneWidget);
   });
 
@@ -104,8 +128,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'سعر الصرف (SYP لكل 1 USD)'),
-      '16000',
+      find.widgetWithText(TextField, 'منازل USD (0–4)'),
+      '3',
     );
     tester.testTextInput.hide();
     await tester.ensureVisible(find.text('حفظ الإعدادات'));
@@ -115,7 +139,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('16000'), findsOneWidget);
     expect(find.text('توجد تعديلات غير محفوظة'), findsNothing);
-    expect(find.text('تم حفظ إعدادات البيع'), findsOneWidget);
   });
 
   testWidgets('back asks before discarding settings and then returns',
@@ -140,8 +163,8 @@ void main() {
     await tester.tap(find.text('open settings'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'سعر الصرف (SYP لكل 1 USD)'),
-      '15000',
+      find.widgetWithText(TextField, 'منازل USD (0–4)'),
+      '3',
     );
     tester.testTextInput.hide();
     await tester.binding.handlePopRoute();

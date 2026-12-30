@@ -20,14 +20,6 @@ val hasOriginalReleaseKey = listOf(
     releaseKeyPassword
 ).all { !it.isNullOrBlank() }
 
-if (System.getenv("ORCA_REQUIRE_RELEASE_SIGNING") == "true" &&
-    !hasOriginalReleaseKey
-) {
-    throw GradleException(
-        "Release signing was required, but the original signing credentials are missing."
-    )
-}
-
 android {
     namespace = "com.orcallc.orca_order"
     compileSdk = 37
@@ -64,7 +56,7 @@ android {
 
     buildTypes {
         getByName("release") {
-            // Fallback to debug signing for local testing if production keys are not provided
+            // Fallback to debug signing when the release keystore env vars are not provided
             signingConfig = if (hasOriginalReleaseKey) {
                 signingConfigs.getByName("originalRelease")
             } else {

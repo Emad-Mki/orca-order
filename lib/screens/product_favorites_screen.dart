@@ -148,68 +148,126 @@ class _ProductFavoritesScreenState extends State<ProductFavoritesScreen> {
                             ? const Center(
                                 child: Text('لا توجد منتجات مطابقة في المفضلة'))
                             : ListView.builder(
+                                padding: const EdgeInsets.only(bottom: 16),
                                 itemCount: codes.length,
                                 itemBuilder: (context, index) {
                                   final code = codes[index];
                                   final product = products[code];
-                                  return ListTile(
-                                    leading: ProductImageWidget(
-                                      imageUrl: product?.imageUrl,
-                                      productName: product?.name,
-                                      productCode: product?.code,
-                                      width: 56,
-                                      height: 56,
-                                      borderRadius: BorderRadius.circular(8),
-                                      onTapImage: product == null
+                                  final theme = Theme.of(context);
+                                  final muted =
+                                      theme.colorScheme.onSurfaceVariant;
+                                  return Card(
+                                    margin: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 6),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      onTap: product == null
                                           ? null
-                                          : () => showProductImageViewer(
+                                          : () => Navigator.push(
                                                 context,
-                                                imageUrl: product.imageUrl,
-                                                productName: product.name,
-                                                productCode: product.code,
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      ProductDetailScreen(
+                                                          product: product,
+                                                          session:
+                                                              widget.session),
+                                                ),
                                               ),
-                                    ),
-                                    title: Text(
-                                        product?.name ??
-                                            'منتج غير موجود في القائمة الحالية',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis),
-                                    subtitle: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(code),
-                                        if (product != null) ...[
-                                          ProductAvailabilityBadge(
-                                            availability:
-                                                productAvailabilityFrom(
-                                                    value: product
-                                                        .availabilityStatus),
-                                            compact: true,
-                                          ),
-                                          if (canPrice)
-                                            ProductPriceDisplay(
-                                                product: product),
-                                        ],
-                                      ],
-                                    ),
-                                    trailing: IconButton(
-                                      tooltip: 'إزالة من المفضلة',
-                                      icon: const Icon(Icons.favorite),
-                                      onPressed: () => _remove(code),
-                                    ),
-                                    onTap: product == null
-                                        ? null
-                                        : () => Navigator.push(
-                                              context,
-                                              MaterialPageRoute<void>(
-                                                builder: (_) =>
-                                                    ProductDetailScreen(
-                                                        product: product,
-                                                        session:
-                                                            widget.session),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            ProductImageWidget(
+                                              imageUrl: product?.imageUrl,
+                                              productName: product?.name,
+                                              productCode: product?.code,
+                                              width: 64,
+                                              height: 64,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              onTapImage: product == null
+                                                  ? null
+                                                  : () => showProductImageViewer(
+                                                        context,
+                                                        imageUrl:
+                                                            product.imageUrl,
+                                                        productName:
+                                                            product.name,
+                                                        productCode:
+                                                            product.code,
+                                                      ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    product?.name ??
+                                                        'منتج غير موجود في القائمة الحالية',
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: theme
+                                                        .textTheme.titleSmall
+                                                        ?.copyWith(
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .bold),
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    'الكود: $code',
+                                                    style: theme
+                                                        .textTheme.bodySmall
+                                                        ?.copyWith(
+                                                            color: muted),
+                                                  ),
+                                                  if (product != null) ...[
+                                                    const SizedBox(height: 8),
+                                                    Wrap(
+                                                      spacing: 8,
+                                                      runSpacing: 6,
+                                                      crossAxisAlignment:
+                                                          WrapCrossAlignment
+                                                              .center,
+                                                      children: [
+                                                        ProductAvailabilityBadge(
+                                                          availability:
+                                                              productAvailabilityFrom(
+                                                                  value: product
+                                                                      .availabilityStatus),
+                                                          compact: true,
+                                                        ),
+                                                        if (canPrice)
+                                                          ProductPriceDisplay(
+                                                            product: product,
+                                                            style: theme
+                                                                .textTheme
+                                                                .titleSmall
+                                                                ?.copyWith(
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ],
                                               ),
                                             ),
+                                            IconButton(
+                                              tooltip: 'إزالة من المفضلة',
+                                              icon: const Icon(Icons.favorite),
+                                              onPressed: () => _remove(code),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   );
                                 },
                               ),

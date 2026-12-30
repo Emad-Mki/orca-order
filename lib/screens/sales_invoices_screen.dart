@@ -43,6 +43,10 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
   Map<String, dynamic> _summary = {};
   bool _loading = true;
   bool _offline = false;
+  bool _hasMoreInvoices = false;
+  bool _loadingMore = false;
+  static const _invoicePageSize = 50;
+  Future<Map<String, dynamic>> Function(int offset)? _fetchInvoicePage;
   String? _storageError;
   int _loadGeneration = 0;
   bool _requestedInvoiceOpened = false;
@@ -82,6 +86,43 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadMoreInvoices() async {
+    final fetch = _fetchInvoicePage;
+    if (fetch == null ||
+        _loadingMore ||
+        _loading ||
+        _offline ||
+        !_hasMoreInvoices) {
+      return;
+    }
+    final generation = _loadGeneration;
+    final offset = _invoices.length;
+    setState(() => _loadingMore = true);
+    try {
+      final result = await fetch(offset);
+      final rows = result['invoices'];
+      if (rows is! List) throw StateError('استجابة الفواتير غير صالحة');
+      final page = rows
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _invoices = [..._invoices, ...page];
+        _hasMoreInvoices = result['has_more'] == true;
+      });
+    } catch (error) {
+      debugPrint('Invoice page unavailable: ${error.runtimeType}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تحميل المزيد من الفواتير')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
   }
 
   Future<void> _load() async {
@@ -126,6 +167,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
       _storageError = null;
       _offline = false;
       _invoices = [];
+      _hasMoreInvoices = false;
       _summary = {};
     });
     bool active() => mounted && generation == _loadGeneration && authorized();
@@ -170,16 +212,21 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
     }
     if (!active()) return;
     try {
-      final result = await api.sales.getInvoices(
-        query: query,
-        fromDate: from?.toIso8601String(),
-        toDate: to?.toIso8601String(),
-        paymentMethod: payment,
-        status: status,
-        financialStatus: financial,
-        sellerId: seller,
-        customerId: customer,
-      );
+      Future<Map<String, dynamic>> fetchPage(int offset) =>
+          api.sales.getInvoices(
+            query: query,
+            fromDate: from?.toIso8601String(),
+            toDate: to?.toIso8601String(),
+            paymentMethod: payment,
+            status: status,
+            financialStatus: financial,
+            sellerId: seller,
+            customerId: customer,
+            limit: _invoicePageSize,
+            offset: offset,
+          );
+      _fetchInvoicePage = fetchPage;
+      final result = await fetchPage(0);
       final invoiceRows = result['invoices'];
       if (invoiceRows is! List) {
         throw StateError('استجابة الفواتير غير صالحة');
@@ -191,6 +238,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
           .toList();
       setState(() {
         _invoices = invoices;
+        _hasMoreInvoices = result['has_more'] == true;
         _offline = false;
         _loading = false;
       });
@@ -1339,6 +1387,20 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                     );
                   },
                   childCount: _invoices.length,
+                ),
+              ),
+            ),
+          if (_hasMoreInvoices || _loadingMore)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
+                child: Center(
+                  child: _loadingMore
+                      ? const CircularProgressIndicator()
+                      : OutlinedButton(
+                          onPressed: _loadMoreInvoices,
+                          child: const Text('تحميل المزيد'),
+                        ),
                 ),
               ),
             ),

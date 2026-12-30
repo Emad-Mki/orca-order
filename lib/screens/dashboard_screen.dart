@@ -370,7 +370,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   void _openStat(String title) {
     final Widget? screen = switch (title) {
       'إجمالي العملاء' => CustomersScreen(session: widget.session),
-      'إجمالي التحصيلات' => const CashBoxesScreen(),
+      'صافي المقبوضات' => const CashBoxesScreen(),
       'منتجات منخفضة المخزون' => InventoryScreen(session: widget.session),
       'الطلبات الجديدة' || 'طلباتي' => OrdersScreen(session: widget.session),
       'إجمالي المدفوعات' => PaymentsScreen(session: widget.session),

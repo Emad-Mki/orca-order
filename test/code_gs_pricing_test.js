@@ -18,7 +18,12 @@ function createServer(products) {
   return context;
 }
 
-function createCsvImportServer(csv) {
+function createCsvImportServer(csv, {
+  existingRows = [],
+  scriptProperties = { CSV_FILE_ID: 'configured-file' },
+  driveError = null,
+  busy = false,
+} = {}) {
   const headers = [
     'code',
     'name',
@@ -37,28 +42,58 @@ function createCsvImportServer(csv) {
     'currency',
     'quantity',
     'minimum_stock',
+    'isolated_quantity',
+    'damaged_quantity',
+    'barcode',
     'updated_at',
     'updated_by',
   ];
   const rows = [headers];
+  existingRows.forEach(values => {
+    rows.push(headers.map(header => values[header] ?? ''));
+  });
   const sheet = {
     getDataRange: () => ({ getValues: () => rows }),
+    getMaxRows: () => rows.length,
     getRange: (rowIndex) => ({
-      setValues: (values) => { rows[rowIndex - 1] = values[0]; },
+      setValues: (values) => {
+        values.forEach((row, offset) => { rows[rowIndex - 1 + offset] = row; });
+      },
+      setNumberFormat: () => {},
     }),
     appendRow: (row) => rows.push(row),
   };
   const server = createServer([]);
+  const movements = [];
+  const audits = [];
+  const requestedFileIds = [];
   server._ss = () => ({ getSheetByName: () => sheet });
-  server.DriveApp = {
-    getFileById: () => ({
-      getBlob: () => ({ getDataAsString: () => csv }),
+  server._ensureProductVersionColumn_ = () => 0;
+  server._add = (name, entry) => {
+    if (name === 'Inventory_Movements') movements.push(entry);
+  };
+  server.generateId = (prefix) => prefix + '-TEST';
+  server.writeAudit = (entry) => { audits.push(entry); };
+  server.Logger = { log: () => {} };
+  server.LockService = {
+    getScriptLock: () => ({ tryLock: () => !busy, releaseLock: () => {} }),
+  };
+  server.PropertiesService = {
+    getScriptProperties: () => ({
+      getProperty: (key) => scriptProperties[key] || null,
     }),
+  };
+  server.DriveApp = {
+    getFileById: (id) => {
+      requestedFileIds.push(id);
+      if (driveError) throw driveError;
+      return { getBlob: () => ({ getDataAsString: () => csv }) };
+    },
   };
   server.Utilities = {
     parseCsv: (content) => content.split(/\r?\n/).map(line => line.split(',')),
   };
-  return { server, rows, headers };
+  return { server, rows, headers, movements, audits, requestedFileIds };
 }
 
 const product = {
@@ -226,6 +261,22 @@ test('CSV import validates and imports all price tiers and conversion columns', 
   assert.equal(result.details.warnings.length, 2);
 });
 
+test('CSV import stores formula-like text as literal text', () => {
+  const csv = [
+    'code,name,unit_1,display_price',
+    'P9,=IMPORTDATA("x"),piece,10',
+  ].join('\n');
+  const { server, rows, headers } = createCsvImportServer(csv);
+  const result = server._handleSyncFromDrive(
+    { csv_file_id: 'drive-file' },
+    { role: 'admin', user_id: 'admin-1' },
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(rows[1][headers.indexOf('name')], "'=IMPORTDATA(\"x\")");
+  assert.equal(rows[1][headers.indexOf('display_price')], 10);
+});
+
 test('CSV import rejects invalid factors without writing and gates tier prices', () => {
   const invalidCsv = [
     'code,name,unit_1,unit_2,factor_2,display_price',
@@ -256,4 +307,78 @@ test('CSV import rejects invalid factors without writing and gates tier prices',
     ),
     error => error.code === 'FORBIDDEN',
   );
+});
+
+test('CSV sync reads only the configured Drive file and hides Drive errors', () => {
+  const admin = { role: 'admin', user_id: 'admin-1' };
+  const csv = 'code,name,unit_1\nP5,Configured,piece';
+  const configured = createCsvImportServer(csv, {
+    scriptProperties: { CSV_FILE_ID: 'configured-file' },
+  });
+  configured.server._handleSyncFromDrive({ csv_file_id: 'client-file' }, admin);
+  assert.deepEqual(configured.requestedFileIds, ['configured-file']);
+
+  const failing = createCsvImportServer(csv, {
+    driveError: new Error('secret /private/path'),
+  });
+  assert.throws(
+    () => failing.server._handleSyncFromDrive({}, admin),
+    error => error.code === 'DRIVE_SYNC_FAILED' &&
+      !error.message.includes('secret'),
+  );
+});
+
+test('CSV sync keeps existing values for blank cells and writes signed movements', () => {
+  const existing = {
+    code: 'P6', name: 'Stocked', unit_1: 'piece', display_price: 10,
+    quantity: 5, minimum_stock: 1,
+  };
+  const unchanged = createCsvImportServer('code,name,unit_1,display_price,quantity\nP6,,,,', {
+    existingRows: [existing],
+  });
+  const blankResult = unchanged.server._handleSyncFromDrive({}, { role: 'admin', user_id: 'admin-1' });
+  assert.equal(blankResult.success, true);
+  assert.equal(unchanged.rows[1][unchanged.headers.indexOf('name')], 'Stocked');
+  assert.equal(unchanged.rows[1][unchanged.headers.indexOf('quantity')], 5);
+  assert.equal(unchanged.movements.length, 0);
+
+  const csv = [
+    'code,name,unit_1,quantity',
+    'P6,Stocked,piece,8',
+    'P7,New,piece,4',
+  ].join('\n');
+  const { server, movements, audits } = createCsvImportServer(csv, {
+    existingRows: [existing],
+  });
+  const result = server._handleSyncFromDrive({}, { role: 'admin', user_id: 'admin-1' });
+  assert.equal(result.success, true);
+  assert.equal(result.details.batch_id, 'SYNC-TEST');
+  assert.equal(movements.length, 2);
+  assert.equal(movements[0].code, 'P6');
+  assert.equal(movements[0].delta, 3);
+  assert.equal(movements[1].code, 'P7');
+  assert.equal(movements[1].type, 'receipt');
+  assert.equal(audits[0].action, 'SYNC_PRODUCTS_FROM_DRIVE');
+});
+
+test('CSV sync rejects quantity below isolated or damaged stock and duplicate barcodes', () => {
+  const admin = { role: 'admin', user_id: 'admin-1' };
+  const lowStock = createCsvImportServer('code,name,unit_1,quantity\nP9,,,3', {
+    existingRows: [{
+      code: 'P9', name: 'Held', unit_1: 'piece', quantity: 5,
+      isolated_quantity: 3, damaged_quantity: 1,
+    }],
+  });
+  const lowResult = lowStock.server._handleSyncFromDrive({}, admin);
+  assert.equal(lowResult.success, false);
+  assert.match(lowResult.details.errors[0].message, /المعزول والتالف/);
+  assert.equal(lowStock.rows[1][lowStock.headers.indexOf('quantity')], 5);
+
+  const duplicateBarcode = createCsvImportServer(
+    'code,name,unit_1,barcode\nP11,New,piece,BC-1',
+    { existingRows: [{ code: 'P10', name: 'Other', unit_1: 'piece', barcode: 'BC-1' }] },
+  );
+  const barcodeResult = duplicateBarcode.server._handleSyncFromDrive({}, admin);
+  assert.equal(barcodeResult.success, false);
+  assert.match(barcodeResult.details.errors[0].message, /barcode/);
 });

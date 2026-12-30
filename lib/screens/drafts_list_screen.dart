@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../providers/drafts_provider.dart';
 import '../models/order_draft.dart';
+import '../utils/app_toast.dart';
 import 'new_order_screen.dart';
 import 'sales_invoice_pdf_screen.dart';
 
@@ -122,6 +123,14 @@ class _DraftsListScreenState extends State<DraftsListScreen> {
     await showDialog<void>(
       context: context,
       builder: (_) => _RenameDraftDialog(draft: draft),
+    );
+  }
+
+  void _showPendingSubmissionMessage() {
+    AppToast.show(
+      context,
+      'لا يمكن تعديل أو حذف مسودة إرسالها غير مؤكد. افتحها لإعادة الإرسال أو التأكد.',
+      isError: true,
     );
   }
 
@@ -280,6 +289,8 @@ class _DraftsListScreenState extends State<DraftsListScreen> {
                 );
               }
               final draft = provider.drafts[afterBanner - invalidCount];
+              final isPendingSubmission = draft.clientRequestId != null;
+              final muted = Theme.of(context).colorScheme.onSurfaceVariant;
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
@@ -342,16 +353,19 @@ class _DraftsListScreenState extends State<DraftsListScreen> {
                         },
                       ),
                       IconButton(
-                          icon: const Icon(Icons.edit_outlined),
-                          onPressed: draft.clientRequestId == null
-                              ? () => _renameDraft(draft)
-                              : null),
+                          tooltip: isPendingSubmission
+                              ? 'إرسال غير مؤكد'
+                              : 'تعديل الاسم',
+                          icon: Icon(Icons.edit_outlined,
+                              color: isPendingSubmission ? muted : null),
+                          onPressed: isPendingSubmission
+                              ? _showPendingSubmissionMessage
+                              : () => _renameDraft(draft)),
                       IconButton(
+                          tooltip: 'حذف المسودة',
                           icon: const Icon(Icons.delete_outline,
                               color: Colors.red),
-                          onPressed: draft.clientRequestId == null
-                              ? () => _confirmDelete(draft)
-                              : null),
+                          onPressed: () => _confirmDelete(draft)),
                     ],
                   ),
                   onTap: () {

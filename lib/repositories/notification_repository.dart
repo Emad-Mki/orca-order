@@ -14,6 +14,8 @@ class NotificationUnreadSummary {
 }
 
 class NotificationRepository {
+  static const _notificationPageSize = 100;
+
   final ApiService _apiService;
 
   NotificationRepository({ApiService? apiService})
@@ -30,22 +32,30 @@ class NotificationRepository {
       lastReceived = preferences.getString(lastReceivedKey);
     }
 
-    final response = await _apiService.notifications.getNotifications(
-      sinceTime: lastReceived,
-    );
+    final notifications = <NotificationModel>[];
+    var page = 1;
+    while (true) {
+      final response = await _apiService.notifications.getNotifications(
+        sinceTime: lastReceived,
+        page: page,
+        pageSize: _notificationPageSize,
+      );
 
-    final records = response['notifications'];
-    if (records is! List) {
-      throw const FormatException('استجابة الإشعارات غير صالحة');
+      final records = response['notifications'];
+      if (records is! List) {
+        throw const FormatException('استجابة الإشعارات غير صالحة');
+      }
+
+      notifications.addAll(records
+          .whereType<Map>()
+          .map((item) => NotificationModel.fromJson(
+                Map<String, dynamic>.from(item),
+              ))
+          .where((item) => item.id.isNotEmpty));
+
+      if (response['has_more'] != true || records.isEmpty) break;
+      page++;
     }
-
-    final notifications = records
-        .whereType<Map>()
-        .map((item) => NotificationModel.fromJson(
-              Map<String, dynamic>.from(item),
-            ))
-        .where((item) => item.id.isNotEmpty)
-        .toList();
 
     // تحديث طابع آخر استلام
     final latest = notifications

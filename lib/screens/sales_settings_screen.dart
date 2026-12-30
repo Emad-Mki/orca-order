@@ -23,7 +23,6 @@ class SalesSettingsScreen extends StatefulWidget {
 }
 
 class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
-  final _rate = TextEditingController();
   final _usdDecimals = TextEditingController();
   final _sypDecimals = TextEditingController();
   String? _invoiceCurrency;
@@ -35,12 +34,12 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
   String? _error;
   Map<String, dynamic>? _loadedSettings;
   String? _baseline;
+  String _officialRate = '';
 
   Map<String, dynamic> get _formValues => {
         'invoice_currency': _invoiceCurrency,
         'sham_cash_currency': _shamCurrency,
         'default_product_currency': _productCurrency,
-        'rate_syp_per_usd': _rate.text.trim(),
         'usd_decimals': _usdDecimals.text.trim(),
         'syp_decimals': _sypDecimals.text.trim(),
       };
@@ -55,7 +54,6 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
 
   @override
   void dispose() {
-    _rate.dispose();
     _usdDecimals.dispose();
     _sypDecimals.dispose();
     super.dispose();
@@ -78,7 +76,7 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
                 : null;
         _shamCurrency = _validCurrency(settings['sham_cash_currency']);
         _productCurrency = _validCurrency(settings['default_product_currency']);
-        _rate.text = settings['rate_syp_per_usd']?.toString() ?? '';
+        _officialRate = settings['rate_syp_per_usd']?.toString() ?? '';
         _usdDecimals.text = settings['usd_decimals']?.toString() ?? '';
         _sypDecimals.text = settings['syp_decimals']?.toString() ?? '';
         _loadedSettings = settings;
@@ -125,16 +123,12 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
   Future<void> _save() async {
     final usd = tryParseFormattedInteger(_usdDecimals.text.trim());
     final syp = tryParseFormattedInteger(_sypDecimals.text.trim());
-    final rateText = _rate.text.trim();
-    final rate = rateText.isEmpty ? null : tryParseFormattedNumber(rateText);
     if (!SettingDefinitions.invoiceCurrency.isValid(_invoiceCurrency) ||
         !SettingDefinitions.shamCurrency.isValid(_shamCurrency) ||
         !SettingDefinitions.productCurrency.isValid(_productCurrency) ||
         !SettingDefinitions.usdDecimals.isValid(usd) ||
-        !SettingDefinitions.sypDecimals.isValid(syp) ||
-        (rateText.isNotEmpty && rate == null) ||
-        !SettingDefinitions.exchangeRate.isValid(rate)) {
-      setState(() => _error = 'أكمل إعداد العملات والدقة، وتحقق من سعر الصرف.');
+        !SettingDefinitions.sypDecimals.isValid(syp)) {
+      setState(() => _error = 'أكمل إعداد العملات والدقة.');
       return;
     }
 
@@ -168,7 +162,6 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
         'invoice_currency': _invoiceCurrency,
         'sham_cash_currency': _shamCurrency,
         'default_product_currency': _productCurrency,
-        'rate_syp_per_usd': rate,
         'usd_decimals': usd,
         'syp_decimals': syp,
         'expected_settings': _loadedSettings,
@@ -265,8 +258,8 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
                     padding: const EdgeInsets.all(16),
                     children: [
                       Text(
-                        'حدد العملة صراحةً. سعر الصرف باتجاه ليرة سورية لكل دولار. '
-                        'اتركه فارغًا إن لم تعتمد تحويلًا بين العملتين.',
+                        'حدد العملة صراحةً. سعر الصرف الرسمي يُدار من إعدادات '
+                        'العملة ويُعرض هنا للقراءة فقط.',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       if (_dirty) const Text('توجد تعديلات غير محفوظة'),
@@ -293,18 +286,13 @@ class _SalesSettingsScreenState extends State<SalesSettingsScreen> {
                             setState(() => _shamCurrency = value),
                       ),
                       const SizedBox(height: 12),
-                      TextField(
-                        controller: _rate,
-                        inputFormatters: const [
-                          ThousandsSeparatorInputFormatter(),
-                        ],
-                        onChanged: (_) => setState(() {}),
-                        enabled: !_saving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
+                      InputDecorator(
                         decoration: const InputDecoration(
-                          labelText: 'سعر الصرف (SYP لكل 1 USD)',
-                          helperText: 'مطلوب عند اختلاف عملة الدفع عن الفاتورة',
+                          labelText: 'سعر الصرف الرسمي (SYP لكل 1 USD)',
+                          helperText: 'للقراءة فقط. يُعدَّل من إعدادات العملة',
+                        ),
+                        child: Text(
+                          _officialRate.isEmpty ? '—' : _officialRate,
                         ),
                       ),
                       const SizedBox(height: 12),

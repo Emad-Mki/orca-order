@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import 'arithmetic_expression.dart';
+
 // أدوات آمنة للتعامل مع الأرقام والعملات.
 // تمنع أخطاء null عند استخدام toStringAsFixed وتحوّل القيم النصية والـ dynamic بشكل آمن.
 
@@ -9,11 +11,15 @@ class ThousandsSeparatorInputFormatter extends TextInputFormatter {
 
   final bool allowDecimal;
 
+  static final RegExp _operatorPattern = RegExp(r'[+*/×÷()xX]|(?<=.)-');
+
   @override
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
+    // تعبير حسابي مثل 5×150 يُترك كما هو ليُحسب عند الحفظ.
+    if (_operatorPattern.hasMatch(newValue.text)) return newValue;
     final selectionOffset =
         newValue.selection.isValid ? newValue.selection.extentOffset : -1;
     final source = newValue.text;
@@ -99,7 +105,9 @@ double? tryParseFormattedNumber(dynamic value) {
           .replaceAll('٬', '')
           .replaceAll(' ', '') ??
       '');
-  return normalized.isEmpty ? null : double.tryParse(normalized);
+  return normalized.isEmpty
+      ? null
+      : double.tryParse(normalized) ?? evaluateArithmeticExpression(normalized);
 }
 
 int? tryParseFormattedInteger(dynamic value) {
@@ -111,7 +119,13 @@ int? tryParseFormattedInteger(dynamic value) {
           .replaceAll('٬', '')
           .replaceAll(' ', '') ??
       '');
-  return normalized.isEmpty ? null : int.tryParse(normalized);
+  if (normalized.isEmpty) return null;
+  final parsed = int.tryParse(normalized);
+  if (parsed != null) return parsed;
+  final evaluated = evaluateArithmeticExpression(normalized);
+  return evaluated != null && evaluated == evaluated.roundToDouble()
+      ? evaluated.toInt()
+      : null;
 }
 
 String _normalizeInputDigits(String value) => value.replaceAllMapped(

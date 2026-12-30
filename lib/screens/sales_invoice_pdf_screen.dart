@@ -142,7 +142,7 @@ class _SalesInvoicePdfScreenState extends State<SalesInvoicePdfScreen> {
         !{'order', 'order_draft', 'sales_return'}.contains(kind);
     if (shouldReconcile) {
       try {
-        final response = await api.sales.getInvoices(query: invoiceId);
+        final response = await api.sales.getInvoices(invoiceId: invoiceId);
         final rows = response['invoices'];
         Map<String, dynamic>? saved;
         if (rows is List) {

@@ -359,7 +359,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
     if (customerId.isEmpty || invoiceId.isEmpty) return 0;
     final response = await ApiService()
         .sales
-        .getInvoices(customerId: customerId, status: 'posted');
+        .getAllInvoices(customerId: customerId, status: 'posted');
     final rows = response['invoices'];
     if (rows is! List) {
       throw const FormatException('قائمة الفواتير غير صالحة');
@@ -600,7 +600,7 @@ class _SalesReturnsScreenState extends State<SalesReturnsScreen> {
     try {
       final response = await ApiService()
           .sales
-          .getInvoices(customerId: customerId, status: 'posted');
+          .getAllInvoices(customerId: customerId, status: 'posted');
       final rawInvoices = response['invoices'];
       if (rawInvoices is! List) {
         throw const FormatException('قائمة الفواتير غير صالحة');

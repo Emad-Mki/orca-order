@@ -71,6 +71,33 @@ class CurrencyApiService {
         .map((row) => ExchangeRate.fromJson(Map<String, dynamic>.from(row)))
         .toList(growable: false);
   }
+
+  Future<Map<String, dynamic>> getExchangeRate() =>
+      _apiService.post({'action': 'getExchangeRate'});
+
+  Future<Map<String, dynamic>> setExchangeRate({
+    required double rate,
+    String note = '',
+    bool confirmLargeChange = false,
+  }) =>
+      _apiService.post({
+        'action': 'setExchangeRate',
+        'rate': rate,
+        'note': note,
+        'confirm_large_change': confirmLargeChange,
+      });
+
+  Future<Map<String, dynamic>> getAnalytics({
+    String? fromDate,
+    String? toDate,
+    String group = 'day',
+  }) =>
+      _apiService.post({
+        'action': 'getAnalytics',
+        if (fromDate != null) 'from_date': fromDate,
+        if (toDate != null) 'to_date': toDate,
+        'group': group,
+      });
 }
 
 class _TimedProductResponse {
@@ -1551,6 +1578,9 @@ class SalesApiService implements VouchersApi {
     String? customerId,
     String? sellerId,
     bool receiptBalances = false,
+    String? invoiceId,
+    int? limit,
+    int? offset,
   }) =>
       _apiService.post({
         'action': 'sales_invoice_list',
@@ -1563,7 +1593,38 @@ class SalesApiService implements VouchersApi {
         if (customerId != null) 'customer_id': customerId,
         if (sellerId != null) 'seller_id': sellerId,
         if (receiptBalances) 'receipt_balances': true,
+        if (invoiceId != null) 'invoice_id': invoiceId,
+        if (limit != null) 'limit': limit,
+        if (offset != null) 'offset': offset,
       });
+
+  /// Fetches every page of [getInvoices] and returns the last response with
+  /// all invoice rows combined.
+  Future<Map<String, dynamic>> getAllInvoices({
+    String? status,
+    String? customerId,
+    bool receiptBalances = false,
+  }) async {
+    const pageSize = 200;
+    final rows = <dynamic>[];
+    while (true) {
+      final page = await getInvoices(
+        status: status,
+        customerId: customerId,
+        receiptBalances: receiptBalances,
+        limit: pageSize,
+        offset: rows.length,
+      );
+      final pageRows = page['invoices'];
+      if (pageRows is! List) {
+        throw const FormatException('قائمة الفواتير غير صالحة');
+      }
+      rows.addAll(pageRows);
+      if (page['has_more'] != true || pageRows.isEmpty) {
+        return {...page, 'invoices': rows, 'has_more': false};
+      }
+    }
+  }
 
   Future<Map<String, dynamic>> getSummary({
     String? fromDate,
@@ -1594,10 +1655,16 @@ class NotificationApiService {
     }, useCache: false);
   }
 
-  Future<Map<String, dynamic>> getNotifications({String? sinceTime}) async {
+  Future<Map<String, dynamic>> getNotifications({
+    String? sinceTime,
+    int? page,
+    int? pageSize,
+  }) async {
     return _apiService.post({
       'action': 'notification_list',
       if (sinceTime != null) 'since_time': sinceTime,
+      if (page != null) 'page': page,
+      if (pageSize != null) 'page_size': pageSize,
     });
   }
 
@@ -2360,10 +2427,16 @@ class ApiService {
       );
     }
 
-    data['ok'] = true;
-    data['success'] = true;
-    data.putIfAbsent('api_version', () => 'legacy');
-    if (data['session_revoked'] == true &&
+    // الخادم يعيد الحمولة في data فقط؛ نعيد مفاتيحها إلى الجذر ليبقى شكل الاستجابة للمستدعين كما هو.
+    final payload = data['data'];
+    final normalized = <String, dynamic>{
+      if (payload is Map) ...Map<String, dynamic>.from(payload),
+      ...data,
+    };
+    normalized['ok'] = true;
+    normalized['success'] = true;
+    normalized.putIfAbsent('api_version', () => 'legacy');
+    if (normalized['session_revoked'] == true &&
         body['token'] != null &&
         body['token'] == _sessionToken) {
       try {
@@ -2375,8 +2448,7 @@ class ApiService {
     if (useCache &&
         body['action'] == 'product_list' &&
         body['token'] == _sessionToken) {
-      final resultData = data['data'] is Map ? data['data'] : data;
-      final products = resultData['products'] ?? data['products'];
+      final products = normalized['products'];
       if (products is List && products.every((item) => item is Map)) {
         await cacheProducts(
           products
@@ -2386,6 +2458,6 @@ class ApiService {
       }
     }
 
-    return data;
+    return normalized;
   }
 }

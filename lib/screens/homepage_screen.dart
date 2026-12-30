@@ -10,6 +10,8 @@ import '../providers/notification_provider.dart';
 import '../main.dart';
 import '../widgets/action_fab_label.dart';
 import '../widgets/backup_stale_banner.dart';
+import 'analytics_screen.dart';
+import 'currency_history_screen.dart';
 import '../widgets/notification_badge.dart';
 import '../widgets/sham_cash_entry.dart';
 import 'package:provider/provider.dart';
@@ -683,6 +685,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             () => _navigate(const CashBoxesScreen())),
         _buildMenuOption(Icons.assessment, 'التقارير',
             () => _navigate(ReportsScreen(session: widget.session))),
+        _buildMenuOption(Icons.currency_exchange, 'سعر الصرف',
+            () => _navigate(CurrencyHistoryScreen(session: widget.session))),
+        _buildMenuOption(Icons.analytics, 'التحليل',
+            () => _navigate(AnalyticsScreen(session: widget.session))),
         _buildMenuOption(Icons.manage_accounts, 'إدارة المستخدمين',
             () => _navigate(UserManagementScreen(session: widget.session))),
         _buildMenuOption(Icons.notification_important, 'التنبيهات الأمنية',
@@ -727,6 +733,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ]);
     } else if (userRole == AppRole.accountant) {
       options.addAll([
+        _buildMenuOption(Icons.currency_exchange, 'سعر الصرف',
+            () => _navigate(CurrencyHistoryScreen(session: widget.session))),
         _buildMenuOption(Icons.people, 'العملاء',
             () => _navigate(CustomersScreen(session: widget.session))),
         _buildMenuOption(Icons.mark_email_unread_outlined, 'الطلبات الجديدة',

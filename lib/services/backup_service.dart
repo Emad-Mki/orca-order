@@ -108,20 +108,25 @@ class BackupService {
   }
 
   /// يتطلب كتابة كلمة "استعادة" وكلمة مرور المدير.
+  /// الاستعادة تُنفَّذ على خطوات؛ نكرر الطلب نفسه حتى يكتمل (has_more = false).
   Future<Map<String, dynamic>> restore({
     required String backupId,
     required String password,
     required String previewToken,
     List<String>? sheets,
-  }) {
-    return _send({
-      'action': 'backup_restore',
+  }) async {
+    final Map<String, dynamic> body = {
       'backup_id': backupId,
       'confirm_text': restoreConfirmText,
       'password': password,
       'preview_token': previewToken,
       if (sheets != null) 'sheets': sheets,
-    });
+    };
+    var res = await _send(body);
+    while (res['has_more'] == true) {
+      res = await _send(body);
+    }
+    return res;
   }
 
   static Map<String, dynamic> _cast(Map source) =>

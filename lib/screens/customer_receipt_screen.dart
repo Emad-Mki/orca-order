@@ -284,7 +284,7 @@ class _CustomerReceiptScreenState extends State<CustomerReceiptScreen> {
     });
     try {
       final response = await (widget.loadInvoices?.call(requestedCustomerId) ??
-          ApiService().sales.getInvoices(
+          ApiService().sales.getAllInvoices(
                 customerId: requestedCustomerId,
                 receiptBalances: true,
               ));

@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
 test('managed user roles normalize aliases without hiding unknown roles', () => {
   const context = vm.createContext({});
   vm.runInContext(source, context);
-  assert.equal(context._managedUserView_({ role: 'user' }).role, 'salesperson');
+  assert.equal(context._managedUserView_({ role: 'user' }).role, 'user');
   assert.equal(context._managedUserView_({ role: ' custom_role ' }).role, 'custom_role');
 });
 
@@ -60,6 +60,7 @@ function createServer() {
     PropertiesService: {
       getScriptProperties: () => scriptProperties,
     },
+    Session: { getScriptTimeZone: () => 'UTC' },
     Utilities: {
       getUuid: () => 'uuid-12345678',
       formatDate: (_date, _zone, pattern) =>
@@ -312,6 +313,27 @@ test('feature-sheet setup creates missing sheets and safely adds new columns', (
   assert.equal(tables.Support_Tickets[0].at(-1), 'client_request_id');
   assert.equal(tables.Support_Tickets[1][0], 'legacy-ticket');
   assert.equal(tables.Support_Tickets[1].at(-1), '');
+});
+
+test('admin ticket list omits attachment payloads and fetches them on demand', () => {
+  const { context, tables } = createServer();
+  tables.Support_Tickets.push([
+    'ticket-2', 'user-1', 'user-one', '2026-01-02', 'bug', 'with image',
+    '', 'iVBORw0KGgo=', 'open', '', '', '', '',
+  ]);
+  const admin = { user_id: 'admin-1', username: 'admin', role: 'admin' };
+  const tickets = context._handleSupportTicketAdminList_({}, admin).tickets;
+  const withImage = tickets.find(ticket => ticket.ticket_id === 'ticket-2');
+  assert.equal(withImage.has_attachment, true);
+  assert.equal('attachment_base64' in withImage, false);
+  assert.equal(
+    context._handleSupportTicketAttachment_({ ticket_id: 'ticket-2' }, admin).attachment_base64,
+    'iVBORw0KGgo=',
+  );
+  assert.throws(() => context._handleSupportTicketAttachment_(
+    { ticket_id: 'ticket-2' },
+    { user_id: 'user-1', username: 'user-one', role: 'customer' },
+  ));
 });
 
 test('support tickets are private, retry-safe, and accept bounded images', () => {

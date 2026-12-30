@@ -7,6 +7,8 @@ import '../services/currency_service.dart';
 import '../utils/permissions.dart';
 
 class CurrencyProvider extends ChangeNotifier {
+  static const largeRateChangeThreshold = 0.25;
+
   CurrencyProvider({CurrencyApiService? api})
       : _api = api ?? ApiService().currency {
     if (ApiService().currentUser != null) unawaited(load());
@@ -57,7 +59,7 @@ class CurrencyProvider extends ChangeNotifier {
       _applySettings(response['settings']);
       final role = PermissionHelper.fromString(
           ApiService().currentUser?['role']?.toString() ?? '');
-      if (role == AppRole.admin) {
+      if (role == AppRole.admin || role == AppRole.accountant) {
         _rates = await _api.getRateHistory();
       }
     } catch (error) {
@@ -73,6 +75,7 @@ class CurrencyProvider extends ChangeNotifier {
     required double exchangeRate,
     required Currency customerDisplayCurrency,
     required int rounding,
+    bool confirmLargeChange = false,
   }) async {
     if (!exchangeRate.isFinite || exchangeRate <= 0) {
       throw ArgumentError.value(exchangeRate, 'exchangeRate');
@@ -82,6 +85,7 @@ class CurrencyProvider extends ChangeNotifier {
       'exchange_rate': exchangeRate,
       'customer_display_currency': customerDisplayCurrency.code,
       'rounding': rounding,
+      'confirm_large_change': confirmLargeChange,
     });
     _applySettings(response['settings']);
     _error = null;
@@ -89,6 +93,27 @@ class CurrencyProvider extends ChangeNotifier {
     _rates = await _api.getRateHistory();
     notifyListeners();
   }
+
+  Future<void> addExchangeRate({
+    required double rate,
+    String note = '',
+    bool confirmLargeChange = false,
+  }) async {
+    if (!rate.isFinite || rate <= 0) {
+      throw ArgumentError.value(rate, 'rate');
+    }
+    await _api.setExchangeRate(
+      rate: rate,
+      note: note,
+      confirmLargeChange: confirmLargeChange,
+    );
+    await load();
+  }
+
+  bool isLargeRateChange(double newRate) =>
+      _exchangeRate > 0 &&
+      (newRate - _exchangeRate).abs() / _exchangeRate >
+          largeRateChangeThreshold;
 
   ExchangeRate? getRateAt(DateTime date) =>
       CurrencyService.getRateAt(_rates, date);
@@ -118,6 +143,6 @@ class CurrencyProvider extends ChangeNotifier {
     }
     _exchangeRate = rate;
     final rounding = int.tryParse(settings['rounding']?.toString() ?? '');
-    _rounding = const {1, 100, 500}.contains(rounding) ? rounding! : 1;
+    _rounding = const {1, 2, 5, 10}.contains(rounding) ? rounding! : 1;
   }
 }

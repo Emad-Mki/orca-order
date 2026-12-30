@@ -10,7 +10,6 @@ function loadBackend() {
     SPREADSHEET_ID: 'test',
     SALES_USD_DECIMALS: '2',
     SALES_SYP_DECIMALS: '0',
-    SALES_RATE_SYP_PER_USD: '10000',
     getProperty(key) {
       return this[key] || null;
     },
@@ -42,6 +41,7 @@ function loadBackend() {
             return {
               getLastRow: () => tables[name].length,
               getLastColumn: () => (tables[name][0] || []).length,
+              getMaxRows: () => tables[name].length,
               isSheetHidden: () => false,
               hideSheet: () => {},
               getProtections: () => [],
@@ -71,6 +71,7 @@ function loadBackend() {
               },
               getRange(row, column, rowCount = 1, columnCount = 1) {
                 return {
+                  setNumberFormat() {},
                   getValues() {
                     return Array.from({ length: rowCount }, (_, r) =>
                       Array.from({ length: columnCount }, (_, c) =>
@@ -109,6 +110,7 @@ function loadBackend() {
     LockService: {
       getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }),
     },
+    Session: { getScriptTimeZone: () => 'UTC' },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       formatDate(date, _zone, format) {
@@ -371,10 +373,10 @@ for (const failingSheet of ['Inventory_Movements', 'Sales_Invoice_Audit']) {
     assert.equal(backend._all('Inventory_Movements').length, 0);
     assert.equal(backend._all('Sales_Invoice_Audit').length, 0);
     const result = backend._handleReceiveSalesReturn_(request, user);
-    assert.equal(backend._all('Products')[0].quantity, 12);
+    assert.equal(backend._all('Products')[0].quantity, 34);
     assert.equal(backend._all('Inventory_Movements').length, 1);
     assert.equal(backend._handleReceiveSalesReturn_(request, user).movement_id, result.movement_id);
-    assert.equal(backend._all('Products')[0].quantity, 12);
+    assert.equal(backend._all('Products')[0].quantity, 34);
   });
 }
 
@@ -604,6 +606,7 @@ test('a return whose recalculated net is zero can be approved without a money al
 for (const reference of ['CASH-REF-701', '']) {
 test(`cash refund settles debt first and records SYP rate with ${reference ? 'supplied' : 'automatic'} reference`, () => {
   const backend = loadBackend();
+  backend._currencySettings_ = () => ({ exchange_rate: 10000 });
   const invoice = {
     invoice_id: 'SIV-A2600000007',
     invoice_number: 'INV-7',

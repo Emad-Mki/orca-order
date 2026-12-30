@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/api_service.dart';
 import '../utils/app_toast.dart';
@@ -27,6 +28,11 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     'accountant',
     'manager',
     'admin',
+  ];
+  static const _nonAdminManagedRoles = <String>[
+    'customer',
+    'salesperson',
+    'warehouse',
   ];
   static const _customerTypes = <String>[
     'زبون جملة',
@@ -127,7 +133,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     final availableRoles = isAdmin
         ? _roles
         : _roles
-            .where((value) => value != 'admin' && value != 'manager')
+            .where((value) => _nonAdminManagedRoles.contains(value))
             .toList();
 
     // التأكد من وجود الدور الحالي في القائمة لتجنب خطأ حقل الاختيار
@@ -290,7 +296,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                         const Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: Text(
-                            'كلمة المرور المؤقتة: 654321 — يجب تغييرها عند أول دخول',
+                            'تُولَّد كلمة مرور مؤقتة عشوائية تظهر مرة واحدة بعد الحفظ، ويجب تغييرها عند أول دخول',
                             style: TextStyle(fontSize: 12),
                           ),
                         ),
@@ -351,14 +357,33 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                             pendingCreateRequest = request;
                             setDialogState(() => createRequestLocked = true);
                           }
-                          await ApiService().post(request);
+                          final response = await ApiService().post(request);
                           if (!mounted) return;
+                          final temporaryPassword =
+                              response['temporary_password']?.toString();
+                          final createdAccount = response['user'];
+                          final createdUsername = (createdAccount is Map
+                                  ? createdAccount['username']?.toString()
+                                  : null) ??
+                              username.text.trim();
                           if (dialogContext.mounted) {
                             Navigator.pop(dialogContext);
                           }
                           await _fetchUsers();
                           if (!mounted) return;
-                          AppToast.show(this.context, 'تم حفظ الحساب');
+                          if (temporaryPassword == null ||
+                              temporaryPassword.isEmpty) {
+                            AppToast.show(
+                              this.context,
+                              'تم حفظ الحساب. الحساب موجود مسبقاً، وكلمة المرور المؤقتة لا تُعرض مرة أخرى؛ أعد تعيينها من قائمة الحسابات',
+                            );
+                          } else {
+                            AppToast.show(this.context, 'تم حفظ الحساب');
+                            await _showOneTimeCredentials(
+                              createdUsername,
+                              temporaryPassword,
+                            );
+                          }
                         } catch (error) {
                           if (dialogContext.mounted) {
                             final retryable = error is! ApiException ||
@@ -411,6 +436,64 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     cashBox.dispose();
   }
 
+  Future<void> _showOneTimeCredentials(
+    String username,
+    String password,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('بيانات الدخول المؤقتة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'تظهر كلمة المرور مرة واحدة فقط. انسخها وأرسلها لصاحب الحساب، '
+              'وسيُطلب منه تغييرها عند أول دخول.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            _credentialRow('اسم المستخدم', username),
+            _credentialRow('كلمة المرور', password),
+          ],
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Clipboard.setData(ClipboardData(
+              text: 'اسم المستخدم: $username\nكلمة المرور: $password',
+            )),
+            icon: const Icon(Icons.copy_all),
+            label: const Text('نسخ المعلومات'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('تم'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _credentialRow(String label, String value) {
+    return Row(
+      children: [
+        Expanded(
+          child: SelectableText('$label: $value'),
+        ),
+        IconButton(
+          tooltip: 'نسخ $label',
+          icon: const Icon(Icons.copy, size: 18),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: value));
+            AppToast.show(context, 'تم نسخ $label');
+          },
+        ),
+      ],
+    );
+  }
+
   Future<void> _resetPassword(Map<String, dynamic> user) async {
     final userId = user['user_id'].toString();
     if (_busyResetIds.contains(userId)) return;
@@ -420,8 +503,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       builder: (context) => AlertDialog(
         title: const Text('إعادة تعيين كلمة المرور'),
         content: Text(
-          'ستُعاد كلمة مرور ${user['full_name']} إلى 654321، '
-          'وسيُطلب منه تغييرها عند الدخول التالي وتُبطل جلساته الحالية.',
+          'ستُولَّد كلمة مرور مؤقتة جديدة لـ ${user['full_name']} '
+          'وتظهر مرة واحدة فقط، وسيُطلب منه تغييرها عند الدخول التالي '
+          'وتُبطل جلساته الحالية.',
         ),
         actions: [
           TextButton(
@@ -439,16 +523,24 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     
     setState(() => _busyResetIds.add(userId));
     try {
-      await ApiService().post({
+      final response = await ApiService().post({
         'action': 'user_reset_password',
         'user_id': userId,
       });
       if (mounted) {
+        final temporaryPassword =
+            response['temporary_password']?.toString() ?? '';
         AppToast.show(
           context,
-          'تمت إعادة التعيين إلى 654321 وإبطال الجلسات',
+          'تمت إعادة التعيين وإبطال الجلسات',
         );
         await _fetchUsers();
+        if (mounted && temporaryPassword.isNotEmpty) {
+          await _showOneTimeCredentials(
+            user['username']?.toString() ?? '',
+            temporaryPassword,
+          );
+        }
       }
     } catch (error) {
       if (mounted) {

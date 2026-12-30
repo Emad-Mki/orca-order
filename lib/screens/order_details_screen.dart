@@ -7,9 +7,11 @@ import 'package:intl/intl.dart';
 import '../app_config.dart';
 import '../order_status_mapper.dart';
 import '../models/order.dart';
+import '../providers/currency_provider.dart';
 import '../providers/order_detail_provider.dart';
 import '../providers/orders_provider.dart';
 import '../repositories/order_repository.dart';
+import '../services/currency_service.dart';
 import '../services/api_service.dart';
 import '../services/database_service.dart';
 import '../services/invoice_product_images.dart';
@@ -1403,12 +1405,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ..add(const SizedBox(height: 12))
         ..add(_summaryRow(
           'رصيد الحساب السابق',
-          _formatCustomerMoney(order.previousBalance!, 'USD'),
+          _formatCustomerMoney(order.previousBalance!, order.currency),
         ))
         ..add(const SizedBox(height: 6))
         ..add(_summaryRow(
           'الرصيد النهائي المتوقع',
-          _formatCustomerMoney(order.currentBalance!, 'USD'),
+          _formatCustomerMoney(order.currentBalance!, order.currency),
           isBold: true,
           color: theme.colorScheme.primary,
         ));
@@ -1416,8 +1418,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     return rows;
   }
 
-  String _formatCustomerMoney(num amount, String currency) =>
-      '$currency ${formatGroupedNumber(amount, decimals: 2)}';
+  String _formatCustomerMoney(num amount, String currency) {
+    final provider = Provider.of<CurrencyProvider?>(context, listen: false);
+    if (provider == null) {
+      return '$currency ${formatGroupedNumber(amount, decimals: 2)}';
+    }
+    return CurrencyService.formatPrice(
+      provider.convertPrice(amount.toDouble(), currency),
+      provider.displayCurrency,
+    );
+  }
 
   String? _formatDueDate(String? value) {
     if (value == null || value.trim().isEmpty) return null;

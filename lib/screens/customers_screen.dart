@@ -629,6 +629,8 @@ class _CustomerDetails extends StatelessWidget {
         ),
     };
     var creditEnabled = customer['credit_limit_enabled'] == true;
+    var displayCurrency = customer['display_currency']?.toString().trim().toUpperCase() ?? '';
+    if (!const {'', 'SYP', 'USD'}.contains(displayCurrency)) displayCurrency = '';
     var saving = false;
     final route = DialogRoute<bool>(
       context: context,
@@ -683,6 +685,25 @@ class _CustomerDetails extends StatelessWidget {
                         ? null
                         : (value) =>
                             setDialogState(() => creditEnabled = value),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(displayCurrency),
+                    initialValue: displayCurrency,
+                    decoration: const InputDecoration(
+                      labelText: 'عملة عرض الأسعار للزبون',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: '', child: Text('حسب الإعداد العام')),
+                      DropdownMenuItem(
+                          value: 'SYP', child: Text('ليرة سورية (ل.س)')),
+                      DropdownMenuItem(value: 'USD', child: Text('دولار (USD)')),
+                    ],
+                    onChanged: saving
+                        ? null
+                        : (value) => setDialogState(
+                            () => displayCurrency = value ?? ''),
                   ),
                 ],
               ),
@@ -742,6 +763,7 @@ class _CustomerDetails extends StatelessWidget {
                               'credit_limit_enabled': creditEnabled,
                               'credit_margin_percent': margin ?? '',
                               'payment_term_days': paymentTermDays,
+                              'display_currency': displayCurrency,
                             },
                           );
                           if (context.mounted) Navigator.pop(context, true);

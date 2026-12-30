@@ -146,14 +146,19 @@ class CustomerRepository {
     }).toList();
   }
 
-  /// تسجيل دفعة
+  /// تسجيل دفعة (قبض نقدي بالدولار). يجب تمرير معرف ثابت لكل محاولة إرسال
+  /// لمنع تكرار القبض عند إعادة الإرسال.
   Future<void> recordPayment(String customerId, double amount,
-      {String? notes}) async {
+      {required String clientRequestId, String? notes}) async {
     await _apiService.post({
       'action': 'record_payment',
+      'action_type': 'receive',
+      'client_request_id': clientRequestId,
       'customer_id': customerId,
       'amount': amount,
-      'notes': notes,
+      'currency': 'USD',
+      'box_type': 'cash_box',
+      'note': notes ?? '',
     });
   }
 }

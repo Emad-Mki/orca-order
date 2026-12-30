@@ -55,17 +55,44 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    final provider = context.read<CurrencyProvider>();
+    final newRate = double.parse(_rate.text.trim());
+    final confirmLargeChange = provider.isLargeRateChange(newRate);
+    if (confirmLargeChange) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('تأكيد تغيير سعر الصرف'),
+          content: Text(
+            'التغيير يتجاوز ${(CurrencyProvider.largeRateChangeThreshold * 100).round()}% '
+            'من السعر الحالي (${provider.exchangeRate} ل.س). تأكد من القيمة قبل الحفظ.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('تأكيد الحفظ'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await context.read<CurrencyProvider>().saveSettings(
-            baseCurrency: _base,
-            exchangeRate: double.parse(_rate.text.trim()),
-            customerDisplayCurrency: _customerDisplay,
-            rounding: _rounding,
-          );
+      await provider.saveSettings(
+        baseCurrency: _base,
+        exchangeRate: newRate,
+        customerDisplayCurrency: _customerDisplay,
+        rounding: _rounding,
+        confirmLargeChange: confirmLargeChange,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('تم حفظ إعدادات العملة')),
@@ -155,8 +182,9 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
               decoration: const InputDecoration(labelText: 'تقريب الليرة إلى'),
               items: const [
                 DropdownMenuItem(value: 1, child: Text('1')),
-                DropdownMenuItem(value: 100, child: Text('100')),
-                DropdownMenuItem(value: 500, child: Text('500')),
+                DropdownMenuItem(value: 2, child: Text('2')),
+                DropdownMenuItem(value: 5, child: Text('5')),
+                DropdownMenuItem(value: 10, child: Text('10')),
               ],
               onChanged: _saving
                   ? null

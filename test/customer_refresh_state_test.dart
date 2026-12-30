@@ -27,7 +27,7 @@ class _FakeCustomerRepository extends CustomerRepository {
 
   @override
   Future<void> recordPayment(String customerId, double amount,
-      {String? notes}) async {
+      {required String clientRequestId, String? notes}) async {
     paymentRecorded = true;
   }
 }
@@ -40,7 +40,11 @@ void main() {
     await provider.fetchCustomers();
     expect(provider.customers.single.balance, 100);
 
-    final success = await provider.recordPayment('customer-1', 25);
+    final success = await provider.recordPayment(
+      'customer-1',
+      25,
+      clientRequestId: 'customer-payment-0001',
+    );
 
     expect(success, isTrue);
     expect(repository.paymentRecorded, isTrue);

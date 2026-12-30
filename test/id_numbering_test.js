@@ -50,6 +50,7 @@ function createBackend(options = {}) {
             if (!rows[row - 1]) rows[row - 1] = [];
             rows[row - 1][column - 1] = value;
           },
+          setNumberFormat() {},
         };
       },
       appendRow(row) {
@@ -98,11 +99,12 @@ function createBackend(options = {}) {
     PropertiesService: { getScriptProperties: () => scriptProperties },
     Utilities: {
       formatDate: (_date, zone, pattern) => {
-        assert.equal(zone, 'UTC');
+        assert.equal(zone, 'Asia/Riyadh');
         assert.equal(pattern, 'yyyy');
         return String(year);
       },
     },
+    Session: { getScriptTimeZone: () => 'Asia/Riyadh' },
     LockService: {
       getScriptLock: () => ({
         tryLock() {
@@ -139,6 +141,20 @@ function createBackend(options = {}) {
     get maximumLocks() { return maximumLocks; },
   };
 }
+
+test('updates a matching row in place and reports missing keys', () => {
+  const backend = createBackend();
+  const { context, sheets } = backend;
+  assert.equal(
+    context._updateByField('Users', 'user_id', 'USR-00001', { username: 'renamed' }),
+    true,
+  );
+  assert.deepEqual(sheets.get('Users').rows[1], ['USR-00001', 'renamed']);
+  assert.equal(
+    context._updateByField('Users', 'user_id', 'USR-99999', { username: 'x' }),
+    false,
+  );
+});
 
 test('generates sequential, padded IDs independently per prefix and year', () => {
   const backend = createBackend();
